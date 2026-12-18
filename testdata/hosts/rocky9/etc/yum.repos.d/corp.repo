@@ -1,0 +1,6 @@
+# Company mirror (internal). "enabled" is omitted on purpose: the default is enabled=1.
+[corp-baseos]
+name=Corp mirror - Rocky Linux $releasever BaseOS
+baseurl=http://yum.corp/rocky/$releasever/BaseOS/$basearch/os/
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9

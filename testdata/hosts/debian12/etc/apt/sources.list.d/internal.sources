@@ -1,0 +1,6 @@
+# Company mirror (internal). scve test fixture.
+Types: deb
+URIs: http://apt.example.internal/debian
+Suites: bookworm
+Components: main
+Signed-By: /usr/share/keyrings/example-internal.gpg

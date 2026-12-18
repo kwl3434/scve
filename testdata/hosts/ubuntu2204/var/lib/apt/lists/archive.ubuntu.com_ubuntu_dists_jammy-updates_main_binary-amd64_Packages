@@ -1,0 +1,33 @@
+Package: libc6
+Architecture: amd64
+Version: 2.35-0ubuntu3.10
+Multi-Arch: same
+Priority: optional
+Section: libs
+Source: glibc
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Original-Maintainer: GNU Libc Maintainers <debian-glibc@lists.debian.org>
+Installed-Size: 13592
+Depends: libgcc-s1, libcrypt1 (>= 1:4.4.10-10ubuntu4)
+Filename: pool/main/g/glibc/libc6_2.35-0ubuntu3.10_amd64.deb
+Size: 3235000
+SHA256: 0000000000000000000000000000000000000000000000000000000000000021
+Description: GNU C Library: Shared libraries
+Homepage: https://www.gnu.org/software/libc/libc.html
+
+Package: openssl
+Architecture: amd64
+Version: 3.0.2-0ubuntu1.16
+Multi-Arch: foreign
+Priority: important
+Section: utils
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Installed-Size: 2072
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.2-0ubuntu1.2)
+Filename: pool/main/o/openssl/openssl_3.0.2-0ubuntu1.16_amd64.deb
+Size: 1183000
+SHA256: 0000000000000000000000000000000000000000000000000000000000000022
+Description: Secure Sockets Layer toolkit - cryptographic utility
+Homepage: https://www.openssl.org/

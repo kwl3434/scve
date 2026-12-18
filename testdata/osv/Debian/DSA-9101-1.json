@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.6.0",
+  "id": "DSA-9101-1",
+  "modified": "2026-12-10T08:00:00Z",
+  "published": "2026-12-09T20:00:00Z",
+  "aliases": [
+    "CVE-2026-90002",
+    "CVE-2026-90001"
+  ],
+  "summary": "glibc - security update (scve test fixture)",
+  "details": "Fixture record. Two vulnerabilities were found in the GNU C Library.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Debian:12",
+        "name": "glibc",
+        "purl": "pkg:deb/debian/glibc?arch=source&distro=bookworm"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "2.36-9+deb12u8"}
+          ]
+        }
+      ]
+    }
+  ],
+  "references": [
+    {"type": "ADVISORY", "url": "https://www.debian.org/security/2026/dsa-9101"}
+  ]
+}

@@ -1,0 +1,2 @@
+# Company mirror on a private address (internal). scve test fixture.
+deb [arch=amd64 signed-by=/usr/share/keyrings/corp-archive.gpg] http://10.20.30.40/ubuntu jammy-updates main

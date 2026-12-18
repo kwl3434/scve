@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.6.0",
+  "id": "USN-9205-1",
+  "modified": "2026-12-13T11:00:00Z",
+  "published": "2026-12-13T11:00:00Z",
+  "aliases": ["CVE-2026-91011"],
+  "summary": "Fixture record whose ecosystem lacks the mandatory :LTS suffix. Must not match Ubuntu:22.04:LTS.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Ubuntu:22.04",
+        "name": "sudo"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "9.9.9-1"}
+          ]
+        }
+      ]
+    }
+  ]
+}

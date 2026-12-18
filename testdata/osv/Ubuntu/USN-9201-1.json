@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.6.0",
+  "id": "USN-9201-1",
+  "modified": "2026-12-11T10:00:00Z",
+  "published": "2026-12-11T09:00:00Z",
+  "aliases": ["CVE-2026-91001"],
+  "upstream": ["CVE-2026-91001"],
+  "summary": "glibc vulnerability (scve test fixture)",
+  "details": "Fixture record.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Ubuntu:22.04:LTS",
+        "name": "glibc",
+        "purl": "pkg:deb/ubuntu/glibc@2.35-0ubuntu3.10?arch=source&distro=jammy"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "2.35-0ubuntu3.10"}
+          ]
+        }
+      ],
+      "ecosystem_specific": {
+        "binaries": [
+          {"binary_name": "libc6", "binary_version": "2.35-0ubuntu3.10"},
+          {"binary_name": "libc-bin", "binary_version": "2.35-0ubuntu3.10"}
+        ],
+        "availability": "No subscription required"
+      }
+    }
+  ],
+  "references": [
+    {"type": "ADVISORY", "url": "https://ubuntu.com/security/notices/USN-9201-1"}
+  ]
+}

@@ -1,0 +1,72 @@
+openapi: 3.1.0
+info:
+  title: scve scan report
+  version: '1.0.0'
+components:
+  schemas:
+    Report:
+      type: object
+      required: [schema, generated_at, host, db, repos, findings, notes]
+      properties:
+        schema:
+          type: string
+          const: scve.report/v1
+        generated_at: {type: string, format: date-time}
+        host:
+          type: object
+          required: [os, ecosystem]
+          properties:
+            os: {type: string}
+            ecosystem: {type: string}
+        db:
+          type: object
+          required: [osv_updated_at, kev_updated_at, epss_updated_at]
+          properties:
+            osv_updated_at: {type: string, format: date-time}
+            kev_updated_at: {type: string, format: date-time}
+            epss_updated_at: {type: string, format: date-time}
+        repos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Repo'
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        notes:
+          type: array
+          items: {type: string}
+    Finding:
+      type: object
+      required: [package, installed_version, id, cves, kev, epss, priority, due, fix]
+      properties:
+        package: {type: string}
+        source: {type: string}
+        installed_version: {type: string}
+        id: {type: string}
+        cves:
+          type: array
+          uniqueItems: true
+          items: {type: string}
+        fixed_version: {type: string}
+        kev: {type: boolean}
+        epss: {type: number, minimum: 0, maximum: 1}
+        priority:
+          type: string
+          enum: [urgent, high, normal]
+        due: {type: string, format: date-time}
+        fix:
+          type: string
+          enum: [no-fix, fixable-internal, fixable-external, needs-import]
+    Repo:
+      type: object
+      required: [kind, url, location, enabled]
+      properties:
+        kind:
+          type: string
+          enum: [apt, yum]
+        url: {type: string}
+        location:
+          type: string
+          enum: [internal, external, unknown]
+        enabled: {type: boolean}

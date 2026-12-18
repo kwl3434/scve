@@ -1,0 +1,60 @@
+Package: curl
+Version: 7.88.1-10+deb12u6
+Installed-Size: 500
+Maintainer: Alessandro Ghedini <ghedo@debian.org>
+Architecture: amd64
+Depends: libc6 (>= 2.34), libcurl4 (= 7.88.1-10+deb12u6), zlib1g (>= 1:1.1.4)
+Description: command line tool for transferring data with URL syntax
+Homepage: https://curl.se/
+Section: web
+Priority: optional
+Filename: pool/main/c/curl/curl_7.88.1-10+deb12u6_amd64.deb
+Size: 315300
+SHA256: 0000000000000000000000000000000000000000000000000000000000000011
+
+Package: libc6
+Source: glibc
+Version: 2.36-9+deb12u8
+Installed-Size: 12988
+Maintainer: GNU Libc Maintainers <debian-glibc@lists.debian.org>
+Architecture: amd64
+Multi-Arch: same
+Depends: libgcc-s1
+Description: GNU C Library: Shared libraries
+Homepage: https://www.gnu.org/software/libc/libc.html
+Section: libs
+Priority: optional
+Filename: pool/main/g/glibc/libc6_2.36-9+deb12u8_amd64.deb
+Size: 2758000
+SHA256: 0000000000000000000000000000000000000000000000000000000000000012
+
+Package: libcurl4
+Source: curl
+Version: 7.88.1-10+deb12u6
+Installed-Size: 1124
+Maintainer: Alessandro Ghedini <ghedo@debian.org>
+Architecture: amd64
+Multi-Arch: same
+Depends: libc6 (>= 2.34), zlib1g (>= 1:1.1.4)
+Description: easy-to-use client-side URL transfer library (OpenSSL flavour)
+Homepage: https://curl.se/
+Section: libs
+Priority: optional
+Filename: pool/main/c/curl/libcurl4_7.88.1-10+deb12u6_amd64.deb
+Size: 390000
+SHA256: 0000000000000000000000000000000000000000000000000000000000000013
+
+Package: tar
+Version: 1.34+dfsg-1.2+deb12u1
+Installed-Size: 3152
+Maintainer: Janos Lenart <ocsi@debian.org>
+Architecture: amd64
+Multi-Arch: foreign
+Description: GNU version of the tar archiving utility
+Homepage: https://www.gnu.org/software/tar/
+Section: utils
+Priority: required
+Essential: yes
+Filename: pool/main/t/tar/tar_1.34+dfsg-1.2+deb12u1_amd64.deb
+Size: 838000
+SHA256: 0000000000000000000000000000000000000000000000000000000000000014

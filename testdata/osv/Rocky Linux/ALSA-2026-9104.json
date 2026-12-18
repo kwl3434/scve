@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.6.0",
+  "id": "ALSA-2026:9104",
+  "modified": "2026-12-13T13:00:00Z",
+  "published": "2026-12-12T13:00:00Z",
+  "aliases": ["CVE-2026-92010"],
+  "summary": "AlmaLinux record placed in the Rocky fixture set (scve test fixture). Must not match Rocky Linux:9.",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "AlmaLinux:9",
+        "name": "sudo"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "9.9.9-1.el9"}
+          ]
+        }
+      ]
+    }
+  ]
+}

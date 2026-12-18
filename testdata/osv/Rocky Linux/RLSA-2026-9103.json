@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.6.0",
+  "id": "RLSA-2026:9103",
+  "modified": "2026-12-13T12:00:00Z",
+  "published": "2026-12-12T12:00:00Z",
+  "aliases": ["CVE-2026-92003"],
+  "summary": "Low: python3.9 security update (scve test fixture)",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "python3.9"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "3.9.18-3.el9_4.1"}
+          ]
+        }
+      ]
+    }
+  ]
+}

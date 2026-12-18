@@ -1,0 +1,3 @@
+# See http://help.ubuntu.com/community/UpgradeNotes for how to upgrade to
+# newer versions of the distribution. scve test fixture: public mirror (external).
+deb http://archive.ubuntu.com/ubuntu jammy-updates main

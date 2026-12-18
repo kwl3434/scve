@@ -1,0 +1,60 @@
+{
+  "title": "CISA Catalog of Known Exploited Vulnerabilities",
+  "catalogVersion": "2026.12.17",
+  "dateReleased": "2026-12-17T15:00:00.0000Z",
+  "count": 4,
+  "vulnerabilities": [
+    {
+      "cveID": "CVE-2021-44228",
+      "vendorProject": "Apache",
+      "product": "Log4j2",
+      "vulnerabilityName": "Apache Log4j2 Remote Code Execution Vulnerability",
+      "dateAdded": "2021-12-10",
+      "shortDescription": "Apache Log4j2 contains a vulnerability where JNDI features do not protect against attacker-controlled JNDI-related endpoints, allowing for remote code execution.",
+      "requiredAction": "For all affected software assets for which updates exist, the only acceptable remediation actions are: 1) Apply updates; OR 2) remove affected assets from agency networks.",
+      "dueDate": "2021-12-24",
+      "knownRansomwareCampaignUse": "Known",
+      "notes": "https://nvd.nist.gov/vuln/detail/CVE-2021-44228",
+      "cwes": ["CWE-20", "CWE-400", "CWE-502"]
+    },
+    {
+      "cveID": "CVE-2026-90002",
+      "vendorProject": "GNU",
+      "product": "GNU C Library",
+      "vulnerabilityName": "GNU C Library Fixture Vulnerability (scve test fixture)",
+      "dateAdded": "2026-12-15",
+      "shortDescription": "Fixture entry.",
+      "requiredAction": "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2027-01-05",
+      "knownRansomwareCampaignUse": "Unknown",
+      "notes": "",
+      "cwes": ["CWE-787"]
+    },
+    {
+      "cveID": "CVE-2026-91002",
+      "vendorProject": "OpenSSL",
+      "product": "OpenSSL",
+      "vulnerabilityName": "OpenSSL Fixture Vulnerability (scve test fixture)",
+      "dateAdded": "2026-12-16",
+      "shortDescription": "Fixture entry.",
+      "requiredAction": "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2027-01-06",
+      "knownRansomwareCampaignUse": "Known",
+      "notes": "",
+      "cwes": []
+    },
+    {
+      "cveID": "CVE-2026-92002",
+      "vendorProject": "GNU",
+      "product": "GNU C Library",
+      "vulnerabilityName": "GNU C Library Second Fixture Vulnerability (scve test fixture)",
+      "dateAdded": "2026-12-17",
+      "shortDescription": "Fixture entry.",
+      "requiredAction": "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable.",
+      "dueDate": "2027-01-07",
+      "knownRansomwareCampaignUse": "Unknown",
+      "notes": "",
+      "cwes": ["CWE-122"]
+    }
+  ]
+}

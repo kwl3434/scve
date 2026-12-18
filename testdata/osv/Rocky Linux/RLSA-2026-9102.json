@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.6.0",
+  "id": "RLSA-2026:9102",
+  "modified": "2026-12-12T12:00:00Z",
+  "published": "2026-12-11T12:00:00Z",
+  "aliases": ["CVE-2026-92002"],
+  "summary": "Important: glibc security update (scve test fixture)",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Rocky Linux:9",
+        "name": "glibc"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {"introduced": "0"},
+            {"fixed": "2.34-100.el9_4.2"}
+          ]
+        }
+      ]
+    }
+  ]
+}

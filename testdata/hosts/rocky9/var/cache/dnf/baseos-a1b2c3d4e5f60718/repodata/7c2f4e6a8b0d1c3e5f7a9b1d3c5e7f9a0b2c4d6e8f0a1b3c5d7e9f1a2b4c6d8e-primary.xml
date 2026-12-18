@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="3">
+<package type="rpm">
+  <name>glibc</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="2.34" rel="100.el9_4.2"/>
+  <checksum type="sha256" pkgid="YES">0000000000000000000000000000000000000000000000000000000000000051</checksum>
+  <summary>The GNU libc libraries</summary>
+  <description>The glibc package contains standard libraries which are used by multiple programs on the system.</description>
+  <packager>Rocky Linux Build System (Peridot) &lt;releng@rockylinux.org&gt;</packager>
+  <url>http://www.gnu.org/software/glibc/</url>
+  <time file="1735100000" build="1735000000"/>
+  <size package="2000000" installed="6000000" archive="6100000"/>
+  <location href="Packages/g/glibc-2.34-100.el9_4.2.x86_64.rpm"/>
+  <format>
+    <rpm:license>LGPLv2+ and LGPLv2+ with exceptions and GPLv2+</rpm:license>
+    <rpm:vendor>Rocky Enterprise Software Foundation</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>example-build-host</rpm:buildhost>
+    <rpm:sourcerpm>glibc-2.34-100.el9_4.2.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="74733"/>
+  </format>
+</package>
+<package type="rpm">
+  <name>glibc-common</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="2.34" rel="100.el9_4.2"/>
+  <checksum type="sha256" pkgid="YES">0000000000000000000000000000000000000000000000000000000000000052</checksum>
+  <summary>Common binaries and locale data for glibc</summary>
+  <description>The glibc-common package includes common binaries for the GNU libc libraries.</description>
+  <packager>Rocky Linux Build System (Peridot) &lt;releng@rockylinux.org&gt;</packager>
+  <url>http://www.gnu.org/software/glibc/</url>
+  <time file="1735100000" build="1735000000"/>
+  <size package="300000" installed="1000000" archive="1100000"/>
+  <location href="Packages/g/glibc-common-2.34-100.el9_4.2.x86_64.rpm"/>
+  <format>
+    <rpm:license>LGPLv2+ and LGPLv2+ with exceptions and GPLv2+</rpm:license>
+    <rpm:vendor>Rocky Enterprise Software Foundation</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>example-build-host</rpm:buildhost>
+    <rpm:sourcerpm>glibc-2.34-100.el9_4.2.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="20000"/>
+  </format>
+</package>
+<package type="rpm">
+  <name>python3.9</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="3.9.18" rel="3.el9"/>
+  <checksum type="sha256" pkgid="YES">0000000000000000000000000000000000000000000000000000000000000053</checksum>
+  <summary>Version 3.9 of the Python interpreter</summary>
+  <description>Python 3.9 is an accessible, high-level, dynamically typed, interpreted programming language.</description>
+  <packager>Rocky Linux Build System (Peridot) &lt;releng@rockylinux.org&gt;</packager>
+  <url>https://www.python.org/</url>
+  <time file="1735100000" build="1735000000"/>
+  <size package="30000" installed="40000" archive="41000"/>
+  <location href="Packages/p/python3.9-3.9.18-3.el9.x86_64.rpm"/>
+  <format>
+    <rpm:license>Python</rpm:license>
+    <rpm:vendor>Rocky Enterprise Software Foundation</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>example-build-host</rpm:buildhost>
+    <rpm:sourcerpm>python3.9-3.9.18-3.el9.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="9000"/>
+  </format>
+</package>
+</metadata>

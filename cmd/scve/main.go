@@ -1,0 +1,185 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"time"
+
+	"github.com/kwl3434/scve/internal/i18n"
+	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/vulndb"
+)
+
+func main() { os.Exit(run(os.Args[1:])) }
+
+type options struct {
+	lang, root, data, rpm, sbom, out string
+	json, offline                    bool
+	suffixes, ecosystems             []string
+}
+
+func (o options) t(key string, args ...any) string { return i18n.T(o.lang, key, args...) }
+
+func repeat(dst *[]string) func(string) error {
+	return func(s string) error {
+		if s == "" {
+			return os.ErrInvalid
+		}
+		*dst = append(*dst, s)
+		return nil
+	}
+}
+
+func run(args []string) int {
+	var o options
+	usage := func() int {
+		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(o.lang), "usage"))
+		return 2
+	}
+	if len(args) == 0 {
+		return usage()
+	}
+	command, args := args[0], args[1:]
+	if command == "db" {
+		if len(args) == 0 {
+			return usage()
+		}
+		command, args = "db "+args[0], args[1:]
+	}
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&o.lang, "lang", "", "")
+	if command != "version" {
+		fs.StringVar(&o.data, "data", os.Getenv("SCVE_DATA"), "")
+	}
+	if command == "scan" || command == "doctor" {
+		fs.StringVar(&o.root, "root", "/", "")
+	}
+	var source string
+	switch command {
+	case "scan":
+		fs.StringVar(&o.rpm, "rpm-list", "", "")
+		fs.StringVar(&o.sbom, "sbom", "", "")
+		fs.StringVar(&o.out, "out", "", "")
+		fs.BoolVar(&o.json, "json", false, "")
+		fs.Func("internal-suffix", "", repeat(&o.suffixes))
+	case "doctor":
+		fs.BoolVar(&o.offline, "offline", false, "")
+	case "db update":
+		fs.Func("ecosystem", "", repeat(&o.ecosystems))
+	case "db import":
+		if len(args) == 0 || args[0] == "" || args[0][0] == '-' {
+			return usage()
+		}
+		source, args = args[0], args[1:]
+	case "db status", "version":
+	default:
+		return usage()
+	}
+	if fs.Parse(args) != nil || fs.NArg() != 0 || o.sbom != "" && o.rpm != "" {
+		return usage()
+	}
+	o.lang = i18n.Lang(o.lang)
+	if command == "version" {
+		version := "dev"
+		if info, ok := debug.ReadBuildInfo(); ok {
+			version = cmp.Or(info.Main.Version, version)
+		}
+		fmt.Println("scve", version)
+		return 0
+	}
+	if o.data == "" {
+		o.data = defaultDir()
+	}
+	if o.data == "" {
+		fmt.Fprintln(os.Stderr, o.t("dataHint"))
+		return 3
+	}
+	store := vulndb.Store{Dir: o.data}
+	var failure string
+	switch command {
+	case "scan":
+		failure = o.scan(store)
+	case "doctor":
+		return o.doctor(store)
+	case "db import":
+		if store.Import(source) != nil {
+			failure = "importError"
+		}
+	case "db update":
+		if len(o.ecosystems) == 0 {
+			info, _, _ := inventory.Collect("/", nil)
+			eco, ok := info.Ecosystem()
+			if !ok {
+				failure = "ecoHint"
+				break
+			}
+			o.ecosystems = []string{eco}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		if store.Update(ctx, &http.Client{Timeout: 15 * time.Minute}, o.ecosystems) != nil {
+			failure = "updateError"
+		}
+	case "db status":
+		meta, err := store.Status()
+		if err != nil || len(meta.Files) == 0 {
+			failure = "dbHint"
+			break
+		}
+		fmt.Println(o.t("status"))
+		for _, name := range slices.Sorted(maps.Keys(meta.Files)) {
+			f := meta.Files[name]
+			fmt.Println(name, f.FetchedAt.UTC().Format(time.RFC3339), f.Size, f.SHA256)
+		}
+	}
+	if failure != "" {
+		fmt.Fprintln(os.Stderr, o.t(failure))
+		return 3
+	}
+	if command == "db update" || command == "db import" {
+		fmt.Println(o.t("saved", o.data))
+	}
+	return 0
+}
+
+func defaultDir() string {
+	if writable("/var/lib/scve") {
+		return "/var/lib/scve"
+	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(config, "scve")
+}
+
+// Probe the nearest existing parent without creating a data directory during a scan.
+func writable(dir string) bool {
+	for {
+		_, err := os.Lstat(dir)
+		if !os.IsNotExist(err) {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+	f, err := os.CreateTemp(dir, ".scve-check-*")
+	if err != nil {
+		return false
+	}
+	err = f.Close()
+	return os.Remove(f.Name()) == nil && err == nil
+}

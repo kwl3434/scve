@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="4">
+<package type="rpm">
+  <name>glibc</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="2.34" rel="100.el9_4.1"/>
+  <checksum type="sha256" pkgid="YES">0000000000000000000000000000000000000000000000000000000000000041</checksum>
+  <summary>The GNU libc libraries</summary>
+  <description>The glibc package contains standard libraries which are used by multiple programs on the system.</description>
+  <packager>Rocky Linux Build System (Peridot) &lt;releng@rockylinux.org&gt;</packager>
+  <url>http://www.gnu.org/software/glibc/</url>
+  <time file="1735000000" build="1734900000"/>
+  <size package="2000000" installed="6000000" archive="6100000"/>
+  <location href="Packages/g/glibc-2.34-100.el9_4.1.x86_64.rpm"/>
+  <format>
+    <rpm:license>LGPLv2+ and LGPLv2+ with exceptions and GPLv2+</rpm:license>
+    <rpm:vendor>Rocky Enterprise Software Foundation</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>example-build-host</rpm:buildhost>
+    <rpm:sourcerpm>glibc-2.34-100.el9_4.1.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="74733"/>
+  </format>
+</package>
+<package type="rpm">
+  <name>openssl</name>
+  <arch>x86_64</arch>
+  <version epoch="1" ver="3.2.2" rel="6.el9_5"/>
+  <checksum type="sha256" pkgid="YES">0000000000000000000000000000000000000000000000000000000000000042</checksum>
+  <summary>Utilities from the general purpose cryptography library with TLS implementation</summary>
+  <description>The OpenSSL toolkit provides support for secure communications between machines.</description>
+  <packager>Rocky Linux Build System (Peridot) &lt;releng@rockylinux.org&gt;</packager>
+  <url>http://www.openssl.org/</url>
+  <time file="1735000000" build="1734900000"/>
+  <size package="1400000" installed="2000000" archive="2100000"/>
+  <location href="Packages/o/openssl-3.2.2-6.el9_5.x86_64.rpm"/>
+  <format>
+    <rpm:license>ASL 2.0</rpm:license>
+    <rpm:vendor>Rocky Enterprise Software Foundation</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>example-build-host</rpm:buildhost>
+    <rpm:sourcerpm>openssl-3.2.2-6.el9_5.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="30000"/>
+  </format>
+</package>
+<package type="rpm">
+  <name>openssl-libs</name>
+  <arch>x86_64</arch>
+  <version epoch="1" ver="3.2.2" rel="6.el9_5"/>
+  <checksum type="sha256" pkgid="YES">0000000000000000000000000000000000000000000000000000000000000043</checksum>
+  <summary>A general purpose cryptography library with TLS implementation</summary>
+  <description>OpenSSL is a toolkit for supporting cryptography.</description>
+  <packager>Rocky Linux Build System (Peridot) &lt;releng@rockylinux.org&gt;</packager>
+  <url>http://www.openssl.org/</url>
+  <time file="1735000000" build="1734900000"/>
+  <size package="2200000" installed="6800000" archive="6900000"/>
+  <location href="Packages/o/openssl-libs-3.2.2-6.el9_5.x86_64.rpm"/>
+  <format>
+    <rpm:license>ASL 2.0</rpm:license>
+    <rpm:vendor>Rocky Enterprise Software Foundation</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>example-build-host</rpm:buildhost>
+    <rpm:sourcerpm>openssl-3.2.2-6.el9_5.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="40000"/>
+  </format>
+</package>
+<package type="rpm">
+  <name>sudo</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="1.9.5p2" rel="10.el9_3"/>
+  <checksum type="sha256" pkgid="YES">0000000000000000000000000000000000000000000000000000000000000044</checksum>
+  <summary>Allows restricted root access for specified users</summary>
+  <description>Sudo (superuser do) allows a system administrator to give certain users the ability to run some commands as root.</description>
+  <packager>Rocky Linux Build System (Peridot) &lt;releng@rockylinux.org&gt;</packager>
+  <url>https://www.sudo.ws</url>
+  <time file="1735000000" build="1734900000"/>
+  <size package="1000000" installed="4000000" archive="4100000"/>
+  <location href="Packages/s/sudo-1.9.5p2-10.el9_3.x86_64.rpm"/>
+  <format>
+    <rpm:license>ISC</rpm:license>
+    <rpm:vendor>Rocky Enterprise Software Foundation</rpm:vendor>
+    <rpm:group>Unspecified</rpm:group>
+    <rpm:buildhost>example-build-host</rpm:buildhost>
+    <rpm:sourcerpm>sudo-1.9.5p2-10.el9_3.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="50000"/>
+  </format>
+</package>
+</metadata>

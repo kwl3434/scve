@@ -1,0 +1,74 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:7f0c1b52-5d2e-4c1a-9e7a-1c2d3e4f5a6b",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-17T10:00:00Z",
+    "tools": {
+      "components": [
+        {"type": "application", "author": "anchore", "name": "syft", "version": "1.18.1"}
+      ]
+    },
+    "component": {
+      "bom-ref": "af63bd4c8601b7f1",
+      "type": "file",
+      "name": "/"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u7?arch=amd64&upstream=glibc&distro=debian-12&package-id=1a2b3c4d5e6f7a8b",
+      "type": "library",
+      "publisher": "GNU Libc Maintainers <debian-glibc@lists.debian.org>",
+      "name": "libc6",
+      "version": "2.36-9+deb12u7",
+      "cpe": "cpe:2.3:a:libc6:libc6:2.36-9\\+deb12u7:*:*:*:*:*:*:*",
+      "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u7?arch=amd64&upstream=glibc&distro=debian-12",
+      "properties": [
+        {"name": "syft:package:foundBy", "value": "dpkg-db-cataloger"},
+        {"name": "syft:package:type", "value": "deb"},
+        {"name": "syft:metadata:source", "value": "glibc"},
+        {"name": "syft:location:0:path", "value": "/var/lib/dpkg/status"}
+      ]
+    },
+    {
+      "bom-ref": "pkg:deb/debian/libfoo1@1.2-3%2Bb1?arch=amd64&upstream=foo%401.2-3&distro=debian-12&package-id=2b3c4d5e6f7a8b9c",
+      "type": "library",
+      "name": "libfoo1",
+      "version": "1.2-3+b1",
+      "purl": "pkg:deb/debian/libfoo1@1.2-3%2Bb1?arch=amd64&upstream=foo%401.2-3&distro=debian-12",
+      "properties": [
+        {"name": "syft:package:foundBy", "value": "dpkg-db-cataloger"},
+        {"name": "syft:package:type", "value": "deb"},
+        {"name": "syft:metadata:source", "value": "foo"},
+        {"name": "syft:metadata:sourceVersion", "value": "1.2-3"}
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/lodash@4.17.21?package-id=3c4d5e6f7a8b9c0d",
+      "type": "library",
+      "name": "lodash",
+      "version": "4.17.21",
+      "purl": "pkg:npm/lodash@4.17.21",
+      "properties": [
+        {"name": "syft:package:type", "value": "npm"}
+      ]
+    },
+    {
+      "bom-ref": "os:debian@12",
+      "type": "operating-system",
+      "name": "debian",
+      "version": "12",
+      "description": "Debian GNU/Linux 12 (bookworm)",
+      "swid": {"tagId": "debian", "name": "debian", "version": "12"},
+      "properties": [
+        {"name": "syft:distro:id", "value": "debian"},
+        {"name": "syft:distro:prettyName", "value": "Debian GNU/Linux 12 (bookworm)"},
+        {"name": "syft:distro:versionCodename", "value": "bookworm"},
+        {"name": "syft:distro:versionID", "value": "12"}
+      ]
+    }
+  ]
+}
