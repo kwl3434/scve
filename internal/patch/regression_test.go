@@ -108,6 +108,7 @@ func TestRunningKernelAndExtraVersion(t *testing.T) {
 }
 
 func TestReloadLocalChecks(t *testing.T) {
+	patch.TrustTestConfigOwner(t)
 	for _, manual := range []bool{true, false} {
 		e := newEnv(t)
 		e.eng.ConfigPath = filepath.Join(t.TempDir(), "checks.json")

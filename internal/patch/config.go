@@ -51,7 +51,7 @@ func LoadLocalConfig(path string) (LocalConfig, error) {
 	if err != nil {
 		return LocalConfig{}, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !ownedByRoot(info) {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !ownerCheck(info) {
 		return LocalConfig{}, fmt.Errorf("%s: %w", path, ErrUnsafeConfig)
 	}
 	return ParseLocalConfig(io.LimitReader(f, 1<<20))
