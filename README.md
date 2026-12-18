@@ -8,6 +8,16 @@ scve finds vulnerable packages on Linux servers, ranks how urgent each one is, i
 
 > **Status: early development.** Finding vulnerabilities (M1) and the manager server (M2) work. Automatic patching with rollback (M3a) passes its tests but has **not yet been tried on real servers**. Do not use it on production systems yet.
 
+## Demo
+
+A real run on Ubuntu 24.04 (time compressed): scve finds the vulnerable nginx, patches it, a health check fails after the install, and scve puts the previous versions back on its own.
+
+![scve demo: patch, failed health check, automatic rollback](docs/media/demo-rollback.svg)
+
+## Download
+
+Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](https://github.com/kwl3434/scve/releases) page, with `SHA256SUMS`.
+
 ## What it does
 
 - **Find** — reads the installed packages (dpkg, rpm, or a CycloneDX SBOM) and matches them against OSV vulnerability data.
