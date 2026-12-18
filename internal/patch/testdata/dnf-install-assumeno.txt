@@ -1,0 +1,23 @@
+Last metadata expiration check: 0:01:02 ago on Fri 18 Dec 2026 09:00:00 AM UTC.
+Dependencies resolved.
+================================================================================
+ Package                    Arch       Version              Repository     Size
+================================================================================
+Upgrading:
+ curl                       x86_64     7.76.1-29.el9        corp-baseos   294 k
+ libcurl                    x86_64     7.76.1-29.el9        corp-baseos   284 k
+Installing dependencies:
+ libcurl-common             x86_64     7.76.1-29.el9        corp-baseos    10 k
+ a-package-with-a-very-long-name-that-wraps
+                            noarch     1:2.0-1.el9          corp-appstream 12 k
+Removing dependent packages:
+ libcurl-compat             x86_64     7.76.1-26.el9        @baseos       500 k
+
+Transaction Summary
+================================================================================
+Install  2 Packages
+Upgrade  2 Packages
+Remove   1 Package
+
+Total download size: 600 k
+Operation aborted.

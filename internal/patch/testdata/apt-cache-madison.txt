@@ -1,0 +1,5 @@
+   libssl3 | 3.0.2-0ubuntu1.13 | http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+   libssl3 | 3.0.2-0ubuntu1.12 | http://mirror.corp.example/ubuntu jammy-security/main amd64 Packages
+   libssl3 | 3.0.2-0ubuntu1 | http://mirror.corp.example/ubuntu jammy/main amd64 Packages
+   openssl | 3.0.2-0ubuntu1.12 | http://mirror.corp.example/ubuntu jammy-security/main amd64 Packages
+   openssl | 3.0.2-0ubuntu1 | http://mirror.corp.example/ubuntu jammy/main Sources

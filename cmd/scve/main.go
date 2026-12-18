@@ -52,6 +52,9 @@ func run(args []string) int {
 	if command == "serve" || command == "agent" {
 		return manager(command, args)
 	}
+	if command == "fix" || command == "rollback" || command == "tx" {
+		return patchMain(command, args)
+	}
 	if command == "db" {
 		if len(args) == 0 {
 			return usage()

@@ -1,0 +1,3 @@
+curl	0:7.76.1-26.el9	x86_64	corp-baseos
+curl	0:7.76.1-29.el9	x86_64	corp-baseos
+libcurl	0:7.76.1-29.el9	x86_64	corp-baseos

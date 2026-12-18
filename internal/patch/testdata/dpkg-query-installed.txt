@@ -1,0 +1,8 @@
+libssl3:amd64	3.0.2-0ubuntu1.10	ii
+openssl	3.0.2-0ubuntu1.10	ii
+nginx	1.18.0-6ubuntu14.4	hi
+libc6:i386	2.35-0ubuntu3.8	ii
+zlib1g:amd64	1:1.2.11.dfsg-2ubuntu9.2	ii
+linux-image-5.15.0-91-generic	5.15.0-91.101	rc
+halfconf	2.0-1	iU
+ghost		un

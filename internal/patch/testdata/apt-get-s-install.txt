@@ -1,0 +1,23 @@
+NOTE: This is only a simulation!
+      apt-get needs root privileges for real execution.
+      Keep also in mind that locking is deactivated,
+      so don't depend on the relevance to the real current situation!
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages will be REMOVED:
+  libfoo-old
+The following NEW packages will be installed:
+  libfoo2
+The following packages will be upgraded:
+  libbar:i386 libssl3 openssl
+3 upgraded, 1 newly installed, 1 to remove and 0 not upgraded.
+Remv libfoo-old [1.0-1]
+Inst libssl3 [3.0.2-0ubuntu1.10] (3.0.2-0ubuntu1.12 Ubuntu:22.04/jammy-security [amd64]) []
+Inst openssl [3.0.2-0ubuntu1.10] (3.0.2-0ubuntu1.12 Ubuntu:22.04/jammy-security [amd64])
+Inst libfoo2 (2.0-1 Ubuntu:22.04/jammy [amd64])
+Inst libbar:i386 [1:1.0-1] (1:1.1-1 Ubuntu:22.04/jammy-updates [i386])
+Conf libssl3 (3.0.2-0ubuntu1.12 Ubuntu:22.04/jammy-security [amd64])
+Conf openssl (3.0.2-0ubuntu1.12 Ubuntu:22.04/jammy-security [amd64])
+Conf libfoo2 (2.0-1 Ubuntu:22.04/jammy [amd64])
+Conf libbar:i386 (1:1.1-1 Ubuntu:22.04/jammy-updates [i386])

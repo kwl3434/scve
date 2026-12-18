@@ -1,0 +1,3 @@
+Loaded plugins: fastestmirror, versionlock
+0:openssl-1.0.2k-26.el7_9.*
+versionlock list done

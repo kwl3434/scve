@@ -1,0 +1,2 @@
+'http://mirror.corp.example/ubuntu/pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.12_amd64.deb' libssl3_3.0.2-0ubuntu1.12_amd64.deb 1902384 SHA256:6d5f4e2c
+'http://mirror.corp.example/ubuntu/pool/main/o/openssl/openssl_3.0.2-0ubuntu1.12_amd64.deb' openssl_3.0.2-0ubuntu1.12_amd64.deb 1186528 SHA256:0c1e9a77
