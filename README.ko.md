@@ -1,0 +1,83 @@
+<p align="center"><img src="docs/brand/logo.svg" alt="scve" width="320"></p>
+
+[English](README.md) · **한국어** · [日本語](README.ja.md)
+
+# scve
+
+scve는 리눅스 서버에서 취약한 패키지를 찾아 얼마나 급한지 순서를 매기고, 서버가 이미 쓰는 저장소에서 고친 버전을 설치합니다. 패치 뒤 서비스가 멈추면 스스로 이전 버전으로 되돌립니다.
+
+> **상태: 개발 초기.** 취약점 찾기(M1)와 관리 서버(M2)는 동작합니다. 자동 패치와 되돌리기(M3a)는 테스트를 통과했지만 **실제 서버에서는 아직 시험하지 않았습니다.** 아직 운영 서버에는 쓰지 마세요.
+
+## 하는 일
+
+- **찾기** — 설치된 패키지(dpkg, rpm, CycloneDX SBOM)를 읽어 OSV 취약점 정보와 맞춰 봅니다.
+- **순위 매기기** — CISA KEV(실제 공격에 쓰이는지)와 FIRST EPSS(공격될 확률)로 *긴급*, *높음*, *보통*과 조치 기한을 정합니다.
+- **패치** — apt나 dnf/yum으로 고친 버전을 설치합니다. 내부 저장소를 먼저 쓰고, 외부 공식 저장소는 서버가 닿을 수 있고 허용한 경우에만 씁니다.
+- **되돌리기** — 패치 전후로 서비스를 검사합니다(systemd 상태, 포트, HTTP, 직접 정한 명령). 검사에 실패하면 이전 버전으로 되돌립니다. 데이터베이스처럼 데이터를 가진 서버는 자동으로 되돌리지 않고 사람이 보도록 표시합니다.
+- **관리** — 보안 담당자용 웹 관리 화면(한국어, 영어, 일본어)과 서버마다 설치하는 에이전트. 관리 서버가 각 서버에 임의 명령을 실행시킬 수는 없습니다.
+- **폐쇄망** — 취약점 정보를 내려받는 대신 파일로 가져올 수 있습니다.
+
+지원: Debian, Ubuntu, RHEL, Rocky Linux, AlmaLinux
+
+## 빌드
+
+Go가 필요합니다(버전은 `go.mod` 참고). 웹 관리 화면은 실행 파일 안에 이미 들어 있습니다.
+
+```sh
+go build -o scve ./cmd/scve
+```
+
+웹 관리 화면을 다시 만들려면: `cd web && npm ci && npm run build`
+
+## 빠른 시작
+
+```sh
+# 1. 취약점 정보 받기 (인터넷이 안 되는 서버는 scve db import 파일)
+scve db update
+
+# 2. 이 서버 점검
+scve doctor
+scve scan
+
+# 3. 패치하면 무엇이 바뀌는지 미리 보기 (아무것도 바꾸지 않음)
+sudo scve fix --plan
+
+# 4. 패치 (서비스 검사가 실패하면 자동으로 되돌림)
+sudo scve fix
+
+# 마지막 패치 되돌리기, 지난 패치 목록 보기
+sudo scve rollback --last
+scve tx list
+```
+
+관리 서버와 에이전트:
+
+```sh
+scve serve init-admin
+scve serve --listen :8443
+scve agent enroll --server https://manager:8443 --token 토큰
+scve agent run
+```
+
+모든 옵션은 `scve`만 입력하면 나옵니다. `--lang ko`를 붙이면 한국어로 표시합니다.
+
+### `scve fix` 종료 코드
+
+| 코드 | 뜻 |
+|---|---|
+| 0 | 패치하고 모든 검사 통과 |
+| 2 | 할 일 없음 |
+| 3 | 아무것도 바꾸기 전에 거절 |
+| 4 | 검사가 실패해서 이전 버전으로 되돌림 |
+| 5 | 되돌리기 실패 또는 사람이 확인해야 함 |
+| 1 | 그 밖의 오류 |
+
+## 문서
+
+- [M1 — 찾기](docs/spec/m1-find.md)
+- [M2 — 서버와 관리 화면](docs/spec/m2-server.md)
+- [M3 — 패치와 되돌리기](docs/spec/m3-patch.md)
+
+## 라이선스
+
+[PolyForm Internal Use License 1.0.0](LICENSE). 회사 내부 업무에는 무료로 쓰고 고칠 수 있습니다. scve를 판매하거나, 다른 회사에 서비스로 제공하거나, 다른 제품에 넣으려면 별도 상업 라이선스가 필요합니다. GitHub로 연락해 주세요.
