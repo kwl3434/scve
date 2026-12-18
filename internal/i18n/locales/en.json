@@ -1,5 +1,5 @@
 {
-  "usage": "Usage\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]...\n  scve db import PATH [--data DIR]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version",
+  "usage": "Usage\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]...\n  scve db import PATH [--data DIR] [--ecosystem E]...\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version",
   "priority": "Priority",
   "due": "Due (UTC)",
   "package": "Package",

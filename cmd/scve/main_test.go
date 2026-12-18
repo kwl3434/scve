@@ -140,7 +140,7 @@ func importSource(t *testing.T) string {
 func dataDir(t *testing.T) string {
 	t.Helper()
 	data := filepath.Join(t.TempDir(), "data")
-	r := scve(t, cleanEnv(t), "db", "import", importSource(t), "--data", data)
+	r := scve(t, cleanEnv(t), "db", "import", importSource(t), "--data", data, "--ecosystem", "Debian:12", "--ecosystem", "Ubuntu:22.04:LTS", "--ecosystem", "Rocky Linux:9")
 	if r.code != 0 {
 		t.Fatalf("db import: exit %d\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
 	}
@@ -162,6 +162,7 @@ func TestUsageErrorsExit2(t *testing.T) {
 		{"db"},
 		{"db", "no-such-subcommand"},
 		{"db", "import"},
+		{"db", "import", "all.zip", "--ecosystem"},
 	} {
 		if r := scve(t, cleanEnv(t), args...); r.code != 2 {
 			t.Errorf("scve %v: exit %d, want 2 (stderr %q)", args, r.code, r.stderr)
@@ -527,5 +528,17 @@ func TestDoctorOfflineAllLanguages(t *testing.T) {
 	}
 	if counts["en"] != counts["ko"] || counts["en"] != counts["ja"] {
 		t.Errorf("check counts differ by language: %v", counts)
+	}
+}
+
+func TestImportReleaseHint(t *testing.T) {
+	data := t.TempDir()
+	r := scve(t, cleanEnv(t), "db", "import", importSource(t), "--data", data, "--ecosystem", "Debian:11")
+	if r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	r = scve(t, cleanEnv(t), "scan", "--root", filepath.Join(hostsRoot, "debian12"), "--data", data, "--lang", "ko")
+	if r.code != 3 || !strings.Contains(r.stderr, "scve db update") || !strings.Contains(r.stderr, "scve db import") {
+		t.Fatalf("missing release hint: %+v", r)
 	}
 }

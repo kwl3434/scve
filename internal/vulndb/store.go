@@ -1,6 +1,7 @@
 package vulndb
 
 import (
+	"archive/zip"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
@@ -11,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,6 +31,7 @@ const (
 
 type Store struct{ Dir string }
 type FileMeta struct {
+	Releases  []string  `json:"releases,omitempty"`
 	FetchedAt time.Time `json:"fetched_at"`
 	Size      int64     `json:"size"`
 	SHA256    string    `json:"sha256"`
@@ -69,18 +73,20 @@ func supported(bucket string) bool {
 	}
 	return false
 }
-func buckets(ecosystems []string) ([]string, error) {
-	var out []string
-	seen := map[string]bool{}
+func buckets(ecosystems []string) (map[string][]string, error) {
+	out := make(map[string][]string)
 	for _, eco := range ecosystems {
-		bucket, _, _ := strings.Cut(eco, ":")
-		if !supported(bucket) {
+		bucket, release, _ := strings.Cut(eco, ":")
+		if !supported(bucket) || release == "" {
 			return nil, fs.ErrInvalid
 		}
-		if !seen[bucket] {
-			out = append(out, bucket)
-			seen[bucket] = true
+		name := "osv/" + bucket + ".zip"
+		if !slices.Contains(out[name], eco) {
+			out[name] = append(out[name], eco)
 		}
+	}
+	if len(out) == 0 {
+		return nil, fs.ErrInvalid
 	}
 	return out, nil
 }
@@ -95,9 +101,18 @@ func (s Store) Load(ecosystems []string) (*DB, map[string]KEV, map[string]float6
 		return nil, nil, nil, err
 	}
 	defer root.Close()
+	meta, err := status(root, false)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	db := New()
-	for _, bucket := range names {
-		f, err := root.Open("osv/" + bucket + ".zip")
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		for _, release := range names[name] {
+			if !slices.ContainsFunc(meta.Files[name].Releases, func(stored string) bool { return covers(stored, release) }) {
+				return nil, nil, nil, fmt.Errorf("missing OSV data for %s: run scve db update or scve db import", release)
+			}
+		}
+		f, err := root.Open(name)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -126,59 +141,105 @@ func (s Store) Load(ecosystems []string) (*DB, map[string]KEV, map[string]float6
 }
 
 type stage struct {
-	root   *os.Root
-	prefix string
-	files  []string
-	meta   Meta
-	left   int64
+	root    *os.Root
+	prefix  string
+	files   []string
+	meta    Meta
+	left    int64
+	budget  zipBudget
+	pending map[string][]string
 }
 
+// Downloads and nested archives need a seekable file for the ZIP directory.
 func (t *stage) put(name string, r io.Reader) error {
-	tmp := t.prefix + name
+	if _, ok := t.pending[name]; !ok {
+		return t.save(name, r, nil)
+	}
+	tmp := t.prefix + "all.zip"
 	f, err := t.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer t.root.Remove(tmp)
+	defer f.Close()
+	n, err := io.Copy(f, io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return err
+	}
+	if n > maxBytes {
+		return fmt.Errorf("ZIP download exceeds 32 GiB")
+	}
+	return t.fromFile(name, f)
+}
+
+func (t *stage) fromFile(name string, f *os.File) error {
+	if _, ok := t.pending[name]; !ok {
+		return t.save(name, f, nil)
+	}
+	z, err := t.budget.open(f)
+	if err != nil {
+		return err
+	}
+	return t.save(name, nil, z)
+}
+
+func (t *stage) save(name string, r io.Reader, z *zip.Reader) error {
+	f, err := t.root.OpenFile(t.prefix+name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(r, t.left+1))
-	if err != nil {
-		return err
-	}
-	if size > t.left {
-		return fs.ErrInvalid
-	}
-	t.left -= size
-	if _, err = f.Seek(0, 0); err != nil {
-		return err
-	}
+	w := io.MultiWriter(f, hash)
 	now := time.Now().UTC()
-	switch name {
-	case "kev.json":
-		_, err = LoadKEV(f)
-		t.meta.KEVUpdatedAt = now
-	case "epss.csv":
-		_, err = LoadEPSS(f)
-		t.meta.EPSSUpdatedAt = now
-	default:
-		db := New()
-		err = db.readZip(f)
-		if err == nil && len(db.byID) == 0 {
-			return fs.ErrInvalid
+	releases := t.pending[name]
+	if z != nil {
+		if err = filterZip(z, w, releases); err != nil {
+			return err
 		}
 		t.meta.OSVUpdatedAt = now
+		delete(t.pending, name)
+	} else {
+		size, err := io.Copy(w, io.LimitReader(r, t.left+1))
+		if err != nil {
+			return err
+		}
+		if size > t.left {
+			return fs.ErrInvalid
+		}
+		t.left -= size
+		if _, err = f.Seek(0, 0); err != nil {
+			return err
+		}
+		switch name {
+		case "kev.json":
+			_, err = LoadKEV(f)
+			t.meta.KEVUpdatedAt = now
+		case "epss.csv":
+			_, err = LoadEPSS(f)
+			t.meta.EPSSUpdatedAt = now
+		default:
+			return fs.ErrInvalid
+		}
+		if err != nil {
+			return err
+		}
 	}
+	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	t.meta.Files[name] = FileMeta{now, size, hex.EncodeToString(hash.Sum(nil))}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	t.meta.Files[name] = FileMeta{Releases: releases, FetchedAt: now, Size: info.Size(), SHA256: hex.EncodeToString(hash.Sum(nil))}
 	t.files = append(t.files, name)
 	return nil
 }
 
 // Finish validation before replacing any existing feed. Keep backups until
 // the metadata rename succeeds, so an ordinary rename failure can roll back.
-func (s Store) write(fill func(*stage) error) error {
+func (s Store) write(names map[string][]string, fill func(*stage) error) error {
 	if err := os.MkdirAll(s.Dir, 0755); err != nil {
 		return err
 	}
@@ -202,12 +263,12 @@ func (s Store) write(fill func(*stage) error) error {
 	if err = root.Mkdir(dir+"/osv", 0700); err != nil {
 		return err
 	}
-	t := stage{root: root, prefix: dir + "/", meta: meta, left: maxBytes}
+	t := stage{pending: maps.Clone(names), root: root, prefix: dir + "/", meta: meta, left: maxBytes}
 	if err = fill(&t); err != nil {
 		return err
 	}
-	if len(t.files) == 0 {
-		return fs.ErrInvalid
+	if len(t.pending) > 0 {
+		return fmt.Errorf("missing OSV files: %v", slices.Sorted(maps.Keys(t.pending)))
 	}
 	b, err := json.MarshalIndent(t.meta, "", "  ")
 	if err != nil {
@@ -253,17 +314,18 @@ func (s Store) write(fill func(*stage) error) error {
 	return err
 }
 
-func (s Store) Import(path string) error {
+func (s Store) Import(path string, ecosystems []string) error {
+	names, err := buckets(ecosystems)
+	if err != nil {
+		return err
+	}
 	st, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
-	return s.write(func(t *stage) error {
+	return s.write(names, func(t *stage) error {
 		accept := func(name string) bool {
-			if name == "kev.json" || name == "epss.csv" {
-				return true
-			}
-			return strings.HasPrefix(name, "osv/") && strings.HasSuffix(name, ".zip") && supported(strings.TrimSuffix(strings.TrimPrefix(name, "osv/"), ".zip"))
+			return name == "kev.json" || name == "epss.csv" || names[name] != nil
 		}
 		if !st.IsDir() {
 			f, err := os.Open(path)
@@ -271,7 +333,22 @@ func (s Store) Import(path string) error {
 				return err
 			}
 			defer f.Close()
-			return walkZip(f, func(n string, r io.Reader) error {
+			z, err := t.budget.open(f)
+			if err != nil {
+				return err
+			}
+			layout := slices.ContainsFunc(z.File, func(entry *zip.File) bool {
+				return accept(entry.Name) || strings.HasPrefix(entry.Name, "osv/") && strings.HasSuffix(entry.Name, ".zip")
+			})
+			if !layout {
+				if len(names) != 1 {
+					return fmt.Errorf("all.zip requires one OSV bucket")
+				}
+				for name := range names {
+					return t.save(name, nil, z)
+				}
+			}
+			return walkZip(z, func(n string, r io.Reader) error {
 				if !accept(n) {
 					return nil
 				}
@@ -304,7 +381,7 @@ func (s Store) Import(path string) error {
 				return err
 			}
 			defer f.Close()
-			return t.put(n, f)
+			return t.fromFile(n, f)
 		})
 	})
 }
@@ -327,7 +404,7 @@ func (s Store) Update(ctx context.Context, client *http.Client, ecosystems []str
 		}
 		return nil
 	}
-	return s.write(func(t *stage) error {
+	return s.write(names, func(t *stage) error {
 		fetch := func(name, endpoint string) error {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 			if err != nil {
@@ -351,8 +428,9 @@ func (s Store) Update(ctx context.Context, client *http.Client, ecosystems []str
 			}
 			return t.put(name, resp.Body)
 		}
-		for _, bucket := range names {
-			if err := fetch("osv/"+bucket+".zip", OSVURL+url.PathEscape(bucket)+"/all.zip"); err != nil {
+		for _, name := range slices.Sorted(maps.Keys(names)) {
+			bucket, _, _ := strings.Cut(names[name][0], ":")
+			if err := fetch(name, OSVURL+url.PathEscape(bucket)+"/all.zip"); err != nil {
 				return err
 			}
 		}

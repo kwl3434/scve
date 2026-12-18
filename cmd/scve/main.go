@@ -77,6 +77,7 @@ func run(args []string) int {
 	case "db update":
 		fs.Func("ecosystem", "", repeat(&o.ecosystems))
 	case "db import":
+		fs.Func("ecosystem", "", repeat(&o.ecosystems))
 		if len(args) == 0 || args[0] == "" || args[0][0] == '-' {
 			return usage()
 		}
@@ -111,11 +112,7 @@ func run(args []string) int {
 		failure = o.scan(store)
 	case "doctor":
 		return o.doctor(store)
-	case "db import":
-		if store.Import(source) != nil {
-			failure = "importError"
-		}
-	case "db update":
+	case "db import", "db update":
 		if len(o.ecosystems) == 0 {
 			info, _, _ := inventory.Collect("/", nil)
 			eco, ok := info.Ecosystem()
@@ -124,6 +121,12 @@ func run(args []string) int {
 				break
 			}
 			o.ecosystems = []string{eco}
+		}
+		if command == "db import" {
+			if store.Import(source, o.ecosystems) != nil {
+				failure = "importError"
+			}
+			break
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()

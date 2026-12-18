@@ -402,7 +402,7 @@ func checkLoaded(t *testing.T, s vulndb.Store) {
 func TestStoreImportDirectory(t *testing.T) {
 	src := importLayout(t)
 	s := vulndb.Store{Dir: t.TempDir()}
-	if err := s.Import(src); err != nil {
+	if err := s.Import(src, []string{"Debian:12"}); err != nil {
 		t.Fatal(err)
 	}
 	checkLoaded(t, s)
@@ -450,7 +450,7 @@ func TestStoreImportZip(t *testing.T) {
 	z := filepath.Join(t.TempDir(), "scve-data.zip")
 	zipDir(t, src, z)
 	s := vulndb.Store{Dir: t.TempDir()}
-	if err := s.Import(z); err != nil {
+	if err := s.Import(z, []string{"Debian:12"}); err != nil {
 		t.Fatal(err)
 	}
 	checkLoaded(t, s)
@@ -461,7 +461,7 @@ func TestStoreImportZipRejectsSlip(t *testing.T) {
 	z := filepath.Join(t.TempDir(), "scve-data.zip")
 	zipDir(t, src, z, zipEntry{name: "../escape.json", body: "{}"})
 	s := vulndb.Store{Dir: filepath.Join(t.TempDir(), "data")}
-	if err := s.Import(z); err == nil {
+	if err := s.Import(z, []string{"Debian:12"}); err == nil {
 		t.Error("Import accepted a zip with a ../ entry")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(s.Dir), "escape.json")); err == nil {
@@ -561,7 +561,7 @@ func TestStoreUpdate(t *testing.T) {
 // A failed update must leave the previous data usable (temp file, then rename).
 func TestStoreUpdateFailureKeepsOldData(t *testing.T) {
 	s := vulndb.Store{Dir: t.TempDir()}
-	if err := s.Import(importLayout(t)); err != nil {
+	if err := s.Import(importLayout(t), []string{"Debian:12"}); err != nil {
 		t.Fatal(err)
 	}
 	ft := newFake(t)
@@ -578,5 +578,110 @@ func TestStoreUpdateCanceledContext(t *testing.T) {
 	s := vulndb.Store{Dir: t.TempDir()}
 	if err := s.Update(ctx, &http.Client{Transport: newFake(t)}, []string{"Debian:12"}); err == nil {
 		t.Error("Update with a canceled context returned nil")
+	}
+}
+
+func TestReleaseStorage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "all.zip")
+	old := affected("Debian:11", "glibc")
+	writeZip(t, path, []zipEntry{
+		{name: "mixed.json", body: osvRecord("mixed", false, nil, old, affected("Debian:12", "glibc"))},
+		{name: "old.json", body: osvRecord("old", false, nil, old)},
+	})
+	ft := newFake(t)
+	var err error
+	ft.osvZip, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releases := []string{"Debian:12"}
+	for _, mode := range []string{"update", "raw", "layout"} {
+		t.Run(mode, func(t *testing.T) {
+			s := vulndb.Store{Dir: t.TempDir()}
+			switch mode {
+			case "update":
+				err = s.Update(context.Background(), &http.Client{Transport: ft}, releases)
+			case "raw":
+				if err := s.Import(importLayout(t), releases); err != nil {
+					t.Fatal(err)
+				}
+				err = s.Import(path, releases)
+			case "layout":
+				src := vulndb.Store{Dir: t.TempDir()}
+				if err := src.Update(context.Background(), &http.Client{Transport: ft}, []string{"Debian:11", "Debian:12"}); err != nil {
+					t.Fatal(err)
+				}
+				err = s.Import(src.Dir, releases)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			z, err := zip.OpenReader(filepath.Join(s.Dir, "osv", "Debian.zip"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer z.Close()
+			if len(z.File) != 1 || z.File[0].Name != "mixed.json" {
+				t.Fatal("expected only mixed.json")
+			}
+			db, _, _, err := s.Load(releases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vs := db.Lookup("Debian:12", "glibc")
+			if len(vs) != 1 || len(vs[0].Affected) != 1 || len(db.Lookup("Debian:11", "glibc")) != 0 {
+				t.Fatalf("unexpected affected packages: %+v", vs)
+			}
+			if _, _, _, err := s.Load([]string{"Debian:11"}); err == nil || !strings.Contains(err.Error(), "scve db update") {
+				t.Fatalf("missing release hint: %v", err)
+			}
+		})
+	}
+}
+
+func TestImportRedHatStreams(t *testing.T) {
+	const base = "Red Hat:enterprise_linux:9"
+	path := filepath.Join(t.TempDir(), "all.zip")
+	writeZip(t, path, []zipEntry{{name: "rh.json", body: osvRecord("rh", false, nil,
+		affected(base+"::baseos", "pkg"), affected(base+":variant", "pkg"), affected(base+"0::baseos", "pkg"))}})
+	s := vulndb.Store{Dir: t.TempDir()}
+	if err := s.Import(path, []string{base}); err != nil {
+		t.Fatal(err)
+	}
+	db := vulndb.New()
+	if err := db.ImportZip(filepath.Join(s.Dir, "osv", "Red Hat.zip")); err != nil {
+		t.Fatal(err)
+	}
+	if vs := db.Lookup(base+"::baseos", "pkg"); len(vs) != 1 || len(vs[0].Affected) != 1 {
+		t.Fatalf("unexpected stream filter: %+v", vs)
+	}
+}
+
+func TestOversizedEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "all.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("large.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for range 65 {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := vulndb.Store{Dir: t.TempDir()}
+	if err := s.Import(path, []string{"Debian:12"}); err == nil || !strings.Contains(err.Error(), "64 MiB") {
+		t.Fatalf("missing entry limit error: %v", err)
 	}
 }
