@@ -6,3 +6,4 @@
 coverage.*
 .cache/
 /data/
+/web/node_modules/

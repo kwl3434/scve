@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" class="scve-mark scve-1" role="img" aria-label="scve">
+  <style>
+    .scve-1 {
+      --primary: #1f5fd1;
+      --accent: #14b8a6;
+    }
+  </style>
+  <!-- Worker hard hat dome, top rib, and brim -->
+  <path fill="var(--primary)" d="M28 12a4 4 0 0 1 8 0v1.2c8.2 1.4 14 6.5 14 12.8H14c0-6.3 5.8-11.4 14-12.8V12Z"/>
+  <rect x="8" y="25" width="48" height="6" rx="3" fill="var(--primary)"/>
+  <!-- Protective shield cradle -->
+  <path fill="none" stroke="var(--primary)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M15 38c0 9.5 7.5 15 17 18.5 9.5-3.5 17-9 17-18.5"/>
+  <!-- Verified patch checkmark -->
+  <path fill="none" stroke="var(--accent)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" d="M24.5 41.5L30 47l10.5-10.5"/>
+</svg>
