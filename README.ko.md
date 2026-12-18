@@ -14,6 +14,14 @@ Ubuntu 24.04에서 실제로 돌린 화면입니다(시간은 줄였습니다). 
 
 ![scve 데모: 패치, 검사 실패, 자동 되돌리기](docs/media/demo-rollback.svg)
 
+보안 담당자용 웹 관리 화면입니다(시험용 서버 8대의 예시 데이터). 밝은 테마에서는 오늘 할 일, 위험 현황, CVE, 업그레이드, 서버 자산, 저장소 화면을 차례로 봅니다.
+
+![scve 관리 화면, 밝은 테마](docs/media/manager-light.gif)
+
+어두운 테마에서는 긴급 목록 거르기, 서버 검색과 상세 보기, 예외 관리, 감사 기록, 한국어로 언어 바꾸기를 보여 줍니다.
+
+![scve 관리 화면, 어두운 테마](docs/media/manager-dark.gif)
+
 ## 내려받기
 
 리눅스(amd64, arm64)와 Windows(amd64)용 실행 파일은 [Releases](https://github.com/kwl3434/scve/releases)에 있습니다. `SHA256SUMS`로 파일이 맞는지 확인할 수 있습니다.

@@ -14,6 +14,14 @@ Ubuntu 24.04 での実際の実行画面です（時間は短縮）。scve が�
 
 ![scve デモ：パッチ、確認の失敗、自動ロールバック](docs/media/demo-rollback.svg)
 
+セキュリティ担当者向けの Web 管理画面です（検証用サーバー 8 台のサンプルデータ）。ライトテーマでは、今日の作業、リスク、CVE、アップグレード、資産、リポジトリの画面を順に表示します。
+
+![scve 管理画面、ライトテーマ](docs/media/manager-light.gif)
+
+ダークテーマでは、緊急キューの絞り込み、サーバーの検索と詳細、例外管理、監査ログ、韓国語への言語切り替えを表示します。
+
+![scve 管理画面、ダークテーマ](docs/media/manager-dark.gif)
+
 ## ダウンロード
 
 Linux（amd64、arm64）と Windows（amd64）向けの実行ファイルは [Releases](https://github.com/kwl3434/scve/releases) にあります。`SHA256SUMS` でファイルを確認できます。
