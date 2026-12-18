@@ -1,6 +1,7 @@
 package vulndb
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -13,29 +14,91 @@ import (
 
 // OSV subset from https://ossf.github.io/osv-schema/.
 type Event struct {
-	Introduced, Fixed, Limit string
-	LastAffected             string `json:"last_affected"`
+	Introduced   string `json:"introduced,omitempty"`
+	Fixed        string `json:"fixed,omitempty"`
+	Limit        string `json:"limit,omitempty"`
+	LastAffected string `json:"last_affected,omitempty"`
 }
 type Range struct {
-	Type   string
-	Events []Event
+	Type   string  `json:"type"`
+	Events []Event `json:"events,omitempty"`
 }
-type Severity struct{ Type, Score string }
-type Package struct{ Ecosystem, Name string }
+type Severity struct {
+	Type  string `json:"type"`
+	Score string `json:"score"`
+}
+type Package struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+}
 type Affected struct {
-	Package          Package
-	Ranges           []Range
-	Versions         []string
-	Severity         []Severity
-	DatabaseSpecific json.RawMessage `json:"database_specific"`
+	Package          Package        `json:"package"`
+	Ranges           []Range        `json:"ranges,omitempty"`
+	Versions         []string       `json:"versions,omitempty"`
+	Severity         []Severity     `json:"severity,omitempty"`
+	DatabaseSpecific DatabaseScores `json:"database_specific,omitempty"`
 }
 type Vuln struct {
-	ID                  string
-	Aliases, Upstream   []string
-	Modified, Withdrawn time.Time
-	Affected            []Affected
-	Severity            []Severity
-	DatabaseSpecific    json.RawMessage `json:"database_specific"`
+	ID               string         `json:"id"`
+	Aliases          []string       `json:"aliases,omitempty"`
+	Upstream         []string       `json:"upstream,omitempty"`
+	Modified         time.Time      `json:"modified,omitzero"`
+	Withdrawn        time.Time      `json:"withdrawn,omitzero"`
+	Affected         []Affected     `json:"affected,omitempty"`
+	Severity         []Severity     `json:"severity,omitempty"`
+	DatabaseSpecific DatabaseScores `json:"database_specific,omitempty"`
+}
+
+// DatabaseScores keeps only the CVSS inputs used by match.
+type DatabaseScores map[string]string
+
+// OSV vendors supply both JSON numbers and strings. Ignore nested
+// objects and other non-score values, even under a known key.
+type scoreValue string
+
+func (v *scoreValue) UnmarshalJSON(data []byte) error {
+	*v = ""
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || len(data) > 1024 {
+		return nil
+	}
+	switch data[0] {
+	case '"':
+		return json.Unmarshal(data, (*string)(v))
+	case '{', '[', 'n', 't', 'f':
+		return nil
+	default:
+		*v = scoreValue(data)
+		return nil
+	}
+}
+
+func (scores *DatabaseScores) UnmarshalJSON(data []byte) error {
+	*scores = nil
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || data[0] != '{' {
+		return nil
+	}
+	// Skip large vendor metadata without parsing when none of the CVSS keys can appear.
+	if !bytes.Contains(data, []byte(`"cvss`)) && !bytes.Contains(data, []byte(`\u`)) {
+		return nil
+	}
+	// Vendor keys are case-sensitive. A struct would also match "CVSS".
+	var fields map[string]scoreValue
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, key := range []string{"cvss", "cvss_score", "cvss_base_score", "cvss_v3", "cvss3_score", "cvss_v3_score"} {
+		score := fields[key]
+		if score == "" {
+			continue
+		}
+		if *scores == nil {
+			*scores = make(DatabaseScores)
+		}
+		(*scores)[key] = string(score)
+	}
+	return nil
 }
 
 type DB struct {
@@ -50,7 +113,7 @@ func decode(r io.Reader, v any) error {
 	if err := d.Decode(v); err != nil {
 		return err
 	}
-	if err := d.Decode(new(json.RawMessage)); err != io.EOF {
+	if _, err := d.Token(); err != io.EOF {
 		return fs.ErrInvalid
 	}
 	return nil
@@ -61,6 +124,10 @@ func (db *DB) AddOSV(r io.Reader) error {
 	if err := decode(r, &v); err != nil {
 		return err
 	}
+	return db.add(v)
+}
+
+func (db *DB) add(v Vuln) error {
 	if v.ID == "" {
 		return fs.ErrInvalid
 	}
@@ -74,7 +141,11 @@ func (db *DB) AddOSV(r io.Reader) error {
 	}
 	db.byID[v.ID] = &v
 	if !v.Withdrawn.IsZero() {
+		v.Aliases = nil
+		v.Upstream = nil
 		v.Affected = nil
+		v.Severity = nil
+		v.DatabaseSpecific = nil
 		return nil
 	}
 	for _, a := range v.Affected {

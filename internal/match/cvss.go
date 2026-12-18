@@ -1,7 +1,6 @@
 package match
 
 import (
-	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -9,22 +8,15 @@ import (
 	"github.com/kwl3434/scve/internal/vulndb"
 )
 
-func baseScore(severity []vulndb.Severity, extra json.RawMessage) float64 {
+func baseScore(severity []vulndb.Severity, extra vulndb.DatabaseScores) float64 {
 	var result float64
 	for _, s := range severity {
 		if strings.HasPrefix(s.Type, "CVSS") {
 			result = max(result, CVSSBaseScore(s.Score))
 		}
 	}
-	if len(extra) > 0 {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(extra, &fields) == nil {
-			for _, k := range []string{"cvss", "cvss_score", "cvss_base_score", "cvss_v3", "cvss3_score", "cvss_v3_score"} {
-				if value, ok := fields[k]; ok {
-					result = max(result, CVSSBaseScore(strings.Trim(string(value), "\"")))
-				}
-			}
-		}
+	for _, score := range extra {
+		result = max(result, CVSSBaseScore(score))
 	}
 	return result
 }

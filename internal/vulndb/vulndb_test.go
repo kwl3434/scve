@@ -174,7 +174,7 @@ type zipEntry struct {
 	symlink bool
 }
 
-func writeZip(t *testing.T, path string, entries []zipEntry) {
+func writeZip(t testing.TB, path string, entries []zipEntry) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
@@ -323,7 +323,7 @@ func TestLoadEPSSWithoutCommentLine(t *testing.T) {
 
 // --- Store ---
 
-func copyFile(t *testing.T, src, dst string) {
+func copyFile(t testing.TB, src, dst string) {
 	t.Helper()
 	b, err := os.ReadFile(src)
 	if err != nil {

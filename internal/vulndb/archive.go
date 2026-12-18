@@ -2,6 +2,7 @@ package vulndb
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,9 +12,10 @@ import (
 )
 
 const (
-	maxBytes int64 = 32 << 30
-	maxEntry       = 64 << 20
-	maxFiles       = 2_000_000
+	maxBytes    int64 = 32 << 30
+	maxEntry          = 64 << 20
+	maxFiles          = 2_000_000
+	maxReuseBuf       = 64 << 10
 )
 
 // Never extract archive paths. Validate even entries the caller will skip.
@@ -70,46 +72,97 @@ func walkZip(z *zip.Reader, visit func(string, io.Reader) error) error {
 	return nil
 }
 
+func readJSON(r io.Reader, buf *bytes.Buffer, v any) error {
+	buf.Reset()
+	if _, err := buf.ReadFrom(r); err != nil {
+		return err
+	}
+	if buf.Len() > maxEntry {
+		return fmt.Errorf("ZIP entry exceeds 64 MiB")
+	}
+	err := json.Unmarshal(buf.Bytes(), v)
+	if buf.Cap() > maxReuseBuf {
+		*buf = bytes.Buffer{}
+	}
+	return err
+}
+
 func (db *DB) readZip(f *os.File) error {
 	z, err := new(zipBudget).open(f)
 	if err != nil {
 		return err
 	}
+	if len(db.byID) == 0 && len(z.File) > 0 {
+		db.byID = make(map[string]*Vuln, min(len(z.File), 65536))
+	}
+	var buf bytes.Buffer
+	intern := make(map[string]string)
+	share := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		if cached, ok := intern[s]; ok {
+			return cached
+		}
+		intern[s] = s
+		return s
+	}
 	return walkZip(z, func(name string, r io.Reader) error {
 		if !strings.HasSuffix(name, ".json") {
 			return nil
 		}
-		return db.AddOSV(r)
+		var v Vuln
+		if err := readJSON(r, &buf, &v); err != nil {
+			return err
+		}
+		if v.Withdrawn.IsZero() {
+			for i := range v.Severity {
+				v.Severity[i].Type = share(v.Severity[i].Type)
+				v.Severity[i].Score = share(v.Severity[i].Score)
+			}
+			for k, val := range v.DatabaseSpecific {
+				v.DatabaseSpecific[k] = share(val)
+			}
+			for i := range v.Affected {
+				a := &v.Affected[i]
+				a.Package.Ecosystem = share(a.Package.Ecosystem)
+				a.Package.Name = share(a.Package.Name)
+				for j := range a.Ranges {
+					rg := &a.Ranges[j]
+					rg.Type = share(rg.Type)
+					for k := range rg.Events {
+						if rg.Events[k].Introduced == "0" {
+							rg.Events[k].Introduced = "0"
+						}
+					}
+				}
+				for j := range a.Severity {
+					a.Severity[j].Type = share(a.Severity[j].Type)
+					a.Severity[j].Score = share(a.Severity[j].Score)
+				}
+				for k, val := range a.DatabaseSpecific {
+					a.DatabaseSpecific[k] = share(val)
+				}
+			}
+		}
+		return db.add(v)
 	})
 }
 
-// Keep OSV fields outside the scanner's schema, including package metadata.
-func filterRecord(r io.Reader, releases []string, found map[string]bool) ([]byte, error) {
-	var record map[string]json.RawMessage
-	if err := decode(r, &record); err != nil {
+// Use the same typed projection for storage and loading older, full records.
+func filterRecord(r io.Reader, buf *bytes.Buffer, releases []string, found map[string]bool) ([]byte, error) {
+	var record Vuln
+	if err := readJSON(r, buf, &record); err != nil {
 		return nil, err
 	}
-	var id string
-	if json.Unmarshal(record["id"], &id) != nil || id == "" {
+	if record.ID == "" {
 		return nil, fs.ErrInvalid
 	}
-	raw, ok := record["affected"]
-	if !ok {
-		return nil, nil
-	}
-	var entries []json.RawMessage
-	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil, err
-	}
-	kept := entries[:0]
-	for _, entry := range entries {
-		var a struct{ Package Package }
-		if err := json.Unmarshal(entry, &a); err != nil {
-			return nil, err
-		}
+	kept := record.Affected[:0]
+	for _, entry := range record.Affected {
 		match := false
 		for _, release := range releases {
-			if covers(release, a.Package.Ecosystem) {
+			if covers(release, entry.Package.Ecosystem) {
 				found[release] = true
 				match = true
 			}
@@ -121,11 +174,7 @@ func filterRecord(r io.Reader, releases []string, found map[string]bool) ([]byte
 	if len(kept) == 0 {
 		return nil, nil
 	}
-	data, err := json.Marshal(kept)
-	if err != nil {
-		return nil, err
-	}
-	record["affected"] = data
+	record.Affected = kept
 	out, err := json.Marshal(record)
 	if err != nil {
 		return nil, err
@@ -133,18 +182,18 @@ func filterRecord(r io.Reader, releases []string, found map[string]bool) ([]byte
 	if len(out) > maxEntry {
 		return nil, fmt.Errorf("filtered record exceeds 64 MiB")
 	}
-	// Validate the retained fields before replacing a working database.
-	return out, json.Unmarshal(out, new(Vuln))
+	return out, nil
 }
 
 func filterZip(z *zip.Reader, w io.Writer, releases []string) error {
 	zw := zip.NewWriter(w)
 	found := make(map[string]bool)
+	var buf bytes.Buffer
 	err := walkZip(z, func(name string, r io.Reader) error {
 		if !strings.HasSuffix(name, ".json") {
 			return nil
 		}
-		data, err := filterRecord(r, releases, found)
+		data, err := filterRecord(r, &buf, releases, found)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}

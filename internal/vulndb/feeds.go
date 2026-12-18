@@ -35,6 +35,7 @@ func LoadKEV(r io.Reader) (map[string]KEV, error) {
 func LoadEPSS(r io.Reader) (map[string]float64, error) {
 	c := csv.NewReader(r)
 	c.Comment = '#'
+	c.ReuseRecord = true
 	header, err := c.Read()
 	if err != nil {
 		return nil, err
