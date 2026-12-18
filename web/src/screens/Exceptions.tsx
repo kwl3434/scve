@@ -122,18 +122,20 @@ export function ExceptionsScreen() {
                         </td>
                         <td>{x.reason}</td>
                         <td>
-                          <div className="mono tabular">{formatUtc(x.until)}</div>
-                          {active && until !== null ? (
-                            <span className={`badge ${soon ? 'badge-warn' : 'badge-neutral'}`}>
-                              <Icon name="clock" size={12} />
-                              <span>{t('endsIn', { time: formatRemaining(until - now, t) })}</span>
-                            </span>
-                          ) : (
-                            <span className="badge badge-neutral">
-                              <Icon name="slash" size={12} />
-                              <span>{t('ended')}</span>
-                            </span>
-                          )}
+                          <div className="cell-stack">
+                            <div className="mono tabular nowrap">{formatUtc(x.until)}</div>
+                            {active && until !== null ? (
+                              <span className={`badge ${soon ? 'badge-warn' : 'badge-neutral'}`}>
+                                <Icon name="clock" size={12} />
+                                <span>{t('endsIn', { time: formatRemaining(until - now, t) })}</span>
+                              </span>
+                            ) : (
+                              <span className="badge badge-neutral">
+                                <Icon name="slash" size={12} />
+                                <span>{t('ended')}</span>
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="mono">{x.created_by}</td>
                         <td className="mono tabular muted">{formatUtc(x.created_at)}</td>

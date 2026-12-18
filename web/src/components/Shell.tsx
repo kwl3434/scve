@@ -263,18 +263,23 @@ export function Shell({
       {moreOpen ? (
         <Modal title={t('moreTitle')} onClose={() => setMoreOpen(false)}>
           <div className="more-list">
-            {moreItems.map((item) => (
-              <button
-                key={item.screen}
-                type="button"
-                className="nav-item"
-                aria-current={route.screen === item.screen ? 'page' : undefined}
-                onClick={() => go(item.screen)}
-              >
-                <Icon name={item.icon} size={16} />
-                <span className="nav-item-label">{t(item.label)}</span>
-              </button>
-            ))}
+            {moreItems.map((item) => {
+              const badge = badgeFor(item.screen);
+              return (
+                <button
+                  key={item.screen}
+                  type="button"
+                  className="nav-item"
+                  aria-current={route.screen === item.screen ? 'page' : undefined}
+                  onClick={() => go(item.screen)}
+                >
+                  <Icon name={item.icon} size={16} />
+                  <span className="nav-item-label">{t(item.label)}</span>
+                  {badge ? <span className={`nav-badge ${badge.cls}`}>{badge.n}</span> : null}
+                </button>
+              );
+            })}
+            <hr className="more-divider" />
             <button
               type="button"
               className="nav-item"

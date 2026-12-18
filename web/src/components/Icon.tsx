@@ -137,6 +137,12 @@ const PATHS: Record<string, ReactElement> = {
   close: <path d="M4 4L12 12M12 4L4 12" {...S} strokeWidth="1.7" strokeLinecap="round" />,
   chevDown: <path d="M4 6L8 10L12 6" {...S} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />,
   chevUp: <path d="M4 10L8 6L12 10" {...S} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />,
+  sort: (
+    <>
+      <path d="M5 6.2L8 3.2L11 6.2" {...S} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M5 9.8L8 12.8L11 9.8" {...S} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
   chevRight: <path d="M6 4L10 8L6 12" {...S} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />,
   chevLeft: <path d="M10 4L6 8L10 12" {...S} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />,
   lock: (

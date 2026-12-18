@@ -305,7 +305,9 @@ export function SortHeader<K extends string>({
     <th scope="col" aria-sort={active ? sort.dir : 'none'}>
       <button type="button" className="sort-btn" onClick={() => onSort(sortKey)}>
         <span>{label}</span>
-        {active ? <Icon name={sort.dir === 'ascending' ? 'chevUp' : 'chevDown'} size={12} /> : null}
+        <span className={`sort-indicator${active ? ' is-active' : ''}`} aria-hidden="true">
+          <Icon name={active ? (sort.dir === 'ascending' ? 'chevUp' : 'chevDown') : 'sort'} size={12} />
+        </span>
       </button>
     </th>
   );

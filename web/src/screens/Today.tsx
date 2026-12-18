@@ -47,7 +47,7 @@ function StatCard({
       </div>
       <button
         type="button"
-        className={`btn ${value > 0 && tone === 'tone-urgent' ? 'btn-urgent' : 'btn-primary'} btn-block`}
+        className={`btn${value === 0 ? '' : tone === 'tone-urgent' ? ' btn-urgent' : ' btn-primary'} btn-block`}
         onClick={onAction}
       >
         {action}
@@ -165,7 +165,11 @@ export function TodayScreen() {
               ))}
             </div>
           </div>
-          {urgent.error ? <ErrorState error={urgent.error} onRetry={urgent.reload} /> : null}
+          {urgent.error ? (
+            <div className="card-body">
+              <ErrorState error={urgent.error} onRetry={urgent.reload} />
+            </div>
+          ) : null}
           <div className="upgrade-list">
             {all.length === 0 ? (
               <EmptyState>{t('emptyUrgent')}</EmptyState>

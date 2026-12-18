@@ -30,6 +30,21 @@ function niceMax(v: number): number {
 
 type Day = Trends['daily'][number];
 
+function LegendSwatch({ priority }: { priority: Priority }) {
+  return (
+    <svg className="legend-svg" width="24" height="12" viewBox="0 0 24 12" aria-hidden="true" focusable="false">
+      <line className={`series-${priority}`} x1="1" y1="6" x2="23" y2="6" />
+      {priority === 'urgent' ? (
+        <polygon className="marker-urgent" points="12,2 16,6 12,10 8,6" />
+      ) : priority === 'high' ? (
+        <polygon className="marker-high" points="12,2 16,9.5 8,9.5" />
+      ) : (
+        <circle className="marker-normal" cx="12" cy="6" r="3.5" />
+      )}
+    </svg>
+  );
+}
+
 function TrendChart({ daily, index, onIndex }: { daily: Day[]; index: number; onIndex: (i: number) => void }) {
   const { t } = useI18n();
   const count = daily.length;
@@ -165,7 +180,7 @@ export function RiskScreen() {
             {PRIORITIES.map((p) => (
               <span key={p} className="legend-item">
                 <span className={`legend-swatch is-${p}`}>
-                  <Icon name={p} size={11} />
+                  <LegendSwatch priority={p} />
                 </span>
                 <span>{t(PRIORITY_KEYS[p])}</span>
               </span>
