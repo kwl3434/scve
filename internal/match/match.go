@@ -16,27 +16,41 @@ type Finding = risk.Finding
 
 var cveID = regexp.MustCompile(`^(?:DEBIAN-|UBUNTU-)?(CVE-[0-9]{4}-[0-9]{4,})$`)
 
-func finding(p inventory.Package, v vulndb.Vuln, kev map[string]vulndb.KEV, epss map[string]float64) Finding {
-	f := Finding{Package: p.Name, InstalledVersion: p.Version, ID: v.ID, CVEs: []string{}}
-	if p.SourceName != p.Name {
-		f.Source = p.SourceName
-	}
+func findingIDs(v vulndb.Vuln) []string {
+	var ids []string
 	for _, list := range [][]string{{v.ID}, v.Aliases, v.Upstream} {
 		for _, id := range list {
-			match := cveID.FindStringSubmatch(id)
-			if match == nil {
-				continue
+			if match := cveID.FindStringSubmatch(id); match != nil {
+				ids = append(ids, match[1])
 			}
-			cve := match[1]
-			f.CVEs = append(f.CVEs, cve)
-			_, ok := kev[cve]
-			f.KEV = f.KEV || ok
-			f.EPSS = max(f.EPSS, epss[cve])
 		}
 	}
-	slices.Sort(f.CVEs)
-	f.CVEs = slices.Compact(f.CVEs)
-	return f
+	if len(ids) == 0 {
+		return []string{v.ID}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+type findingGroup struct {
+	Finding
+	score float64
+}
+
+func (g *findingGroup) merge(eco, advisory, fix string, score float64) error {
+	g.Advisories = append(g.Advisories, advisory)
+	g.score = max(g.score, score)
+	if fix == "" {
+		return nil
+	}
+	if g.FixedVersion != "" {
+		c, err := CompareVersions(eco, fix, g.FixedVersion)
+		if err != nil || c <= 0 {
+			return err
+		}
+	}
+	g.FixedVersion = fix
+	return nil
 }
 
 func lowest(eco, a, b string) string {
@@ -161,7 +175,7 @@ func Match(osInfo inventory.OS, pkgs []inventory.Package, db *vulndb.DB, kev map
 		releases = append(releases, db.RHELStreams(eco)...)
 	}
 	now := time.Now().UTC()
-	out := []Finding{}
+	var groups []findingGroup
 	positions := map[[2]string]int{}
 	for _, p := range pkgs {
 		for _, release := range releases {
@@ -174,21 +188,37 @@ func Match(osInfo inventory.OS, pkgs []inventory.Package, db *vulndb.DB, kev map
 					if !hit {
 						continue
 					}
-					key := [2]string{p.Name, v.ID}
-					i, exists := positions[key]
-					if !exists {
-						i = len(out)
-						positions[key] = i
-						out = append(out, finding(p, v, kev, epss))
-					}
-					f := &out[i]
-					f.FixedVersion = lowest(eco, f.FixedVersion, fix)
-					if f.Priority == "" || f.Priority == "normal" {
-						risk.Prioritize(f, score, now, risk.DefaultPolicy())
+					for _, id := range findingIDs(v) {
+						key := [2]string{p.Name, id}
+						i, exists := positions[key]
+						if !exists {
+							i = len(groups)
+							positions[key] = i
+							f := Finding{Package: p.Name, InstalledVersion: p.Version, ID: id}
+							if p.SourceName != p.Name {
+								f.Source = p.SourceName
+							}
+							groups = append(groups, findingGroup{Finding: f})
+						}
+						if err := groups[i].merge(eco, v.ID, fix, score); err != nil {
+							return nil, err
+						}
 					}
 				}
 			}
 		}
+	}
+	out := make([]Finding, 0, len(groups))
+	for _, g := range groups {
+		f := g.Finding
+		slices.Sort(f.Advisories)
+		f.Advisories = slices.Compact(f.Advisories)
+		if cveID.MatchString(f.ID) {
+			_, f.KEV = kev[f.ID]
+			f.EPSS = epss[f.ID]
+		}
+		risk.Prioritize(&f, g.score, now, risk.DefaultPolicy())
+		out = append(out, f)
 	}
 	return out, nil
 }

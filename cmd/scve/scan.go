@@ -205,12 +205,20 @@ func width(s string) int {
 }
 
 func (o options) table(buf *bytes.Buffer, r Report) {
-	rows := [][]string{{o.t("priority"), o.t("due"), o.t("package"), o.t("installed"), o.t("advisory"), o.t("fixed"), o.t("availability")}}
+	rows := [][]string{{o.t("priority"), o.t("due"), o.t("package"), o.t("installed"), o.t("finding-id"), o.t("fixed"), o.t("availability")}}
 	counts := map[string]int{}
+	upgrades := map[[2]string]struct{}{}
+	fixedCVEs := map[string]struct{}{}
 	for _, f := range r.Findings {
 		rows = append(rows, []string{o.t(f.Priority), f.Due.UTC().Format("2006-01-02 15:04"), f.Package, f.InstalledVersion, f.ID, cmp.Or(f.FixedVersion, "-"), o.t(f.Fix)})
 		counts[f.Priority]++
 		counts[f.Fix]++
+		if f.FixedVersion != "" {
+			upgrades[[2]string{f.Package, f.FixedVersion}] = struct{}{}
+			if strings.HasPrefix(f.ID, "CVE-") {
+				fixedCVEs[f.ID] = struct{}{}
+			}
+		}
 	}
 	widths := make([]int, len(rows[0]))
 	for _, row := range rows {
@@ -235,6 +243,7 @@ func (o options) table(buf *bytes.Buffer, r Report) {
 		}
 		groups = append(groups, strings.Join(fields, ", "))
 	}
+	groups = append(groups, o.t("upgrades", len(upgrades), len(fixedCVEs)))
 	fmt.Fprintln(buf, strings.Join(groups, "  |  "))
 	for _, note := range r.Notes {
 		fmt.Fprintln(buf, note)

@@ -214,7 +214,7 @@ type finding struct {
 	Source           string    `json:"source"`
 	InstalledVersion string    `json:"installed_version"`
 	ID               string    `json:"id"`
-	CVEs             []string  `json:"cves"`
+	Advisories       []string  `json:"advisories"`
 	FixedVersion     string    `json:"fixed_version"`
 	KEV              bool      `json:"kev"`
 	EPSS             float64   `json:"epss"`
@@ -224,10 +224,10 @@ type finding struct {
 }
 
 type want struct {
-	pkg, src, installed, id, fixed, cves string
-	kev                                  bool
-	epss                                 float64
-	prio, fix                            string
+	pkg, src, installed, id, fixed, advisories string
+	kev                                        bool
+	epss                                       float64
+	prio, fix                                  string
 }
 
 type hostCase struct {
@@ -242,31 +242,33 @@ var hostCases = []hostCase{
 	{"debian12", "Debian:12", false,
 		map[string]string{"deb.debian.org": "external", "apt.example.internal": "internal"},
 		[]want{
-			{"curl", "", "7.88.1-10+deb12u5", "DEBIAN-CVE-2026-90020", "7.88.1-10+deb12u6", "CVE-2026-90020", false, 0.01, "normal", "fixable-external"},
-			{"libc-bin", "glibc", "2.36-9+deb12u7", "DSA-9101-1", "2.36-9+deb12u8", "CVE-2026-90001,CVE-2026-90002", true, 0.5, "urgent", "fixable-internal"},
-			{"libc6", "glibc", "2.36-9+deb12u7", "DSA-9101-1", "2.36-9+deb12u8", "CVE-2026-90001,CVE-2026-90002", true, 0.5, "urgent", "fixable-internal"},
-			{"libcurl4", "curl", "7.88.1-10+deb12u5", "DEBIAN-CVE-2026-90020", "7.88.1-10+deb12u6", "CVE-2026-90020", false, 0.01, "normal", "fixable-external"},
-			{"libfoo1", "foo", "1.2-3+b1", "DEBIAN-CVE-2026-90030", "", "CVE-2026-90030", false, 0, "normal", "no-fix"},
-			{"libssl3", "openssl", "3.0.11-1~deb12u2", "DEBIAN-CVE-2026-90010", "3.0.13-1~deb12u1", "CVE-2026-90010", false, 0.15, "high", "fixable-internal"},
-			{"openssl", "", "3.0.11-1~deb12u2", "DEBIAN-CVE-2026-90010", "3.0.13-1~deb12u1", "CVE-2026-90010", false, 0.15, "high", "fixable-internal"},
-			{"tar", "", "1.34+dfsg-1.2+deb12u1", "DEBIAN-CVE-2026-90050", "1.34+dfsg-1.2+deb12u2", "CVE-2026-90050", false, 0.003, "high", "needs-import"},
+			{"curl", "", "7.88.1-10+deb12u5", "CVE-2026-90020", "7.88.1-10+deb12u6", "DEBIAN-CVE-2026-90020", false, 0.01, "normal", "fixable-external"},
+			{"libc-bin", "glibc", "2.36-9+deb12u7", "CVE-2026-90001", "2.36-9+deb12u8", "DSA-9101-1", false, 0.02, "normal", "fixable-internal"},
+			{"libc-bin", "glibc", "2.36-9+deb12u7", "CVE-2026-90002", "2.36-9+deb12u8", "DSA-9101-1", true, 0.5, "urgent", "fixable-internal"},
+			{"libc6", "glibc", "2.36-9+deb12u7", "CVE-2026-90001", "2.36-9+deb12u8", "DSA-9101-1", false, 0.02, "normal", "fixable-internal"},
+			{"libc6", "glibc", "2.36-9+deb12u7", "CVE-2026-90002", "2.36-9+deb12u8", "DSA-9101-1", true, 0.5, "urgent", "fixable-internal"},
+			{"libcurl4", "curl", "7.88.1-10+deb12u5", "CVE-2026-90020", "7.88.1-10+deb12u6", "DEBIAN-CVE-2026-90020", false, 0.01, "normal", "fixable-external"},
+			{"libfoo1", "foo", "1.2-3+b1", "CVE-2026-90030", "", "DEBIAN-CVE-2026-90030", false, 0, "normal", "no-fix"},
+			{"libssl3", "openssl", "3.0.11-1~deb12u2", "CVE-2026-90010", "3.0.13-1~deb12u1", "DEBIAN-CVE-2026-90010", false, 0.15, "high", "fixable-internal"},
+			{"openssl", "", "3.0.11-1~deb12u2", "CVE-2026-90010", "3.0.13-1~deb12u1", "DEBIAN-CVE-2026-90010", false, 0.15, "high", "fixable-internal"},
+			{"tar", "", "1.34+dfsg-1.2+deb12u1", "CVE-2026-90050", "1.34+dfsg-1.2+deb12u2", "DEBIAN-CVE-2026-90050", false, 0.003, "high", "needs-import"},
 		}},
 	{"ubuntu2204", "Ubuntu:22.04:LTS", false,
 		map[string]string{"archive.ubuntu.com": "external", "10.20.30.40": "internal"},
 		[]want{
-			{"libc6", "glibc", "2.35-0ubuntu3.9", "USN-9201-1", "2.35-0ubuntu3.10", "CVE-2026-91001", false, 0.2, "high", "fixable-external"},
-			{"libssl3", "openssl", "3.0.2-0ubuntu1.15", "USN-9202-1", "3.0.2-0ubuntu1.16", "CVE-2026-91002", true, 0.03, "urgent", "fixable-internal"},
-			{"openssl", "", "3.0.2-0ubuntu1.15", "USN-9202-1", "3.0.2-0ubuntu1.16", "CVE-2026-91002", true, 0.03, "urgent", "fixable-internal"},
-			{"sudo", "", "1.9.9-1ubuntu2.4", "USN-9204-1", "1.9.9-1ubuntu2.5", "CVE-2026-91003", false, 0.05, "normal", "needs-import"},
+			{"libc6", "glibc", "2.35-0ubuntu3.9", "CVE-2026-91001", "2.35-0ubuntu3.10", "USN-9201-1", false, 0.2, "high", "fixable-external"},
+			{"libssl3", "openssl", "3.0.2-0ubuntu1.15", "CVE-2026-91002", "3.0.2-0ubuntu1.16", "USN-9202-1", true, 0.03, "urgent", "fixable-internal"},
+			{"openssl", "", "3.0.2-0ubuntu1.15", "CVE-2026-91002", "3.0.2-0ubuntu1.16", "USN-9202-1", true, 0.03, "urgent", "fixable-internal"},
+			{"sudo", "", "1.9.9-1ubuntu2.4", "CVE-2026-91003", "1.9.9-1ubuntu2.5", "USN-9204-1", false, 0.05, "normal", "needs-import"},
 		}},
 	{"rocky9", "Rocky Linux:9", true,
 		map[string]string{"mirrors.rockylinux.org/mirrorlist?arch=": "external", "yum.corp": "internal"},
 		[]want{
-			{"glibc", "", "0:2.34-100.el9", "RLSA-2026:9102", "2.34-100.el9_4.2", "CVE-2026-92002", true, 0.001, "urgent", "fixable-external"},
-			{"glibc-common", "glibc", "0:2.34-100.el9", "RLSA-2026:9102", "2.34-100.el9_4.2", "CVE-2026-92002", true, 0.001, "urgent", "fixable-external"},
-			{"openssl", "", "1:3.0.7-27.el9", "RLSA-2026:9101", "1:3.2.2-6.el9_5", "CVE-2026-92001", false, 0.12, "high", "fixable-internal"},
-			{"openssl-libs", "openssl", "1:3.0.7-27.el9", "RLSA-2026:9101", "1:3.2.2-6.el9_5", "CVE-2026-92001", false, 0.12, "high", "fixable-internal"},
-			{"python3.9", "", "0:3.9.18-3.el9", "RLSA-2026:9103", "3.9.18-3.el9_4.1", "CVE-2026-92003", false, 0.002, "normal", "needs-import"},
+			{"glibc", "", "0:2.34-100.el9", "CVE-2026-92002", "2.34-100.el9_4.2", "RLSA-2026:9102", true, 0.001, "urgent", "fixable-external"},
+			{"glibc-common", "glibc", "0:2.34-100.el9", "CVE-2026-92002", "2.34-100.el9_4.2", "RLSA-2026:9102", true, 0.001, "urgent", "fixable-external"},
+			{"openssl", "", "1:3.0.7-27.el9", "CVE-2026-92001", "1:3.2.2-6.el9_5", "RLSA-2026:9101", false, 0.12, "high", "fixable-internal"},
+			{"openssl-libs", "openssl", "1:3.0.7-27.el9", "CVE-2026-92001", "1:3.2.2-6.el9_5", "RLSA-2026:9101", false, 0.12, "high", "fixable-internal"},
+			{"python3.9", "", "0:3.9.18-3.el9", "CVE-2026-92003", "3.9.18-3.el9_4.1", "RLSA-2026:9103", false, 0.002, "normal", "needs-import"},
 		}},
 }
 
@@ -334,7 +336,12 @@ func checkReport(t *testing.T, h hostCase, raw []byte) {
 	}
 
 	fs := r.Findings
-	sort.Slice(fs, func(i, j int) bool { return fs[i].Package < fs[j].Package })
+	sort.Slice(fs, func(i, j int) bool {
+		if fs[i].Package == fs[j].Package {
+			return fs[i].ID < fs[j].ID
+		}
+		return fs[i].Package < fs[j].Package
+	})
 	if len(fs) != len(h.findings) {
 		var got []string
 		for _, f := range fs {
@@ -344,7 +351,7 @@ func checkReport(t *testing.T, h hostCase, raw []byte) {
 	}
 	for i, w := range h.findings {
 		f := fs[i]
-		got := want{f.Package, f.Source, f.InstalledVersion, f.ID, f.FixedVersion, strings.Join(f.CVEs, ","), f.KEV, f.EPSS, f.Priority, f.Fix}
+		got := want{f.Package, f.Source, f.InstalledVersion, f.ID, f.FixedVersion, strings.Join(f.Advisories, ","), f.KEV, f.EPSS, f.Priority, f.Fix}
 		if got != w {
 			t.Errorf("\n got  %+v\n want %+v", got, w)
 		}
@@ -420,6 +427,14 @@ func TestScanTableSortedAndLocalized(t *testing.T) {
 			t.Fatalf("%s: exit %d stderr %s", lang, r.code, r.stderr)
 		}
 		outputs[lang] = r.stdout
+		wantSummary := map[string]string{
+			"en": "Upgrades needed: 7 for 5 CVEs",
+			"ko": "업그레이드 7건으로 CVE 5개 해결",
+			"ja": "7 件のアップグレードで 5 件の CVE を修正",
+		}
+		if !strings.Contains(r.stdout, wantSummary[lang]) {
+			t.Errorf("%s: missing %q in %s", lang, wantSummary[lang], r.stdout)
+		}
 		lines := strings.Split(r.stdout, "\n")
 		groups := [][]string{
 			{"libc6", "libc-bin"},           // urgent

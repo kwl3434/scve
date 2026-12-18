@@ -38,17 +38,23 @@ components:
           items: {type: string}
     Finding:
       type: object
-      required: [package, installed_version, id, cves, kev, epss, priority, due, fix]
+      required: [package, installed_version, id, advisories, kev, epss, priority, due, fix]
       properties:
         package: {type: string}
         source: {type: string}
         installed_version: {type: string}
-        id: {type: string}
-        cves:
+        id:
+          type: string
+          description: CVE ID or the OSV record ID when no CVE is known.
+        advisories:
+          description: Sorted OSV record IDs affecting this package for this finding.
+          minItems: 1
           type: array
           uniqueItems: true
           items: {type: string}
-        fixed_version: {type: string}
+        fixed_version:
+          type: string
+          description: Highest known fix across matching records.
         kev: {type: boolean}
         epss: {type: number, minimum: 0, maximum: 1}
         priority:

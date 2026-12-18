@@ -182,14 +182,14 @@ func TestMatchDebianSourceNameAndSourceVersion(t *testing.T) {
 		[]map[string]any{rangeAffected("Debian:12", "foo", event{"introduced": "0"}, event{"last_affected": "1.2-3"})},
 		withAliases("CVE-2026-0030")))
 	f := only(t, run(t, debian12, []inventory.Package{deb("libfoo1", "1.2-3+b1", "foo", "1.2-3")}, db, nil, nil))
-	if f.Package != "libfoo1" || f.Source != "foo" || f.InstalledVersion != "1.2-3+b1" || f.ID != "DEBIAN-CVE-2026-0030" {
+	if f.Package != "libfoo1" || f.Source != "foo" || f.InstalledVersion != "1.2-3+b1" || f.ID != "CVE-2026-0030" {
 		t.Errorf("finding = %+v", f)
 	}
 	if f.FixedVersion != "" {
 		t.Errorf("FixedVersion = %q, want empty (last_affected only)", f.FixedVersion)
 	}
-	if strings.Join(f.CVEs, ",") != "CVE-2026-0030" {
-		t.Errorf("CVEs = %v", f.CVEs)
+	if strings.Join(f.Advisories, ",") != "DEBIAN-CVE-2026-0030" {
+		t.Errorf("Advisories = %v", f.Advisories)
 	}
 }
 
@@ -384,7 +384,7 @@ func TestMatchAlmaLinuxBinaryName(t *testing.T) {
 }
 
 // Risk 6: a record listing both the source and a binary name must not produce duplicates.
-func TestMatchOneFindingPerPackageAndID(t *testing.T) {
+func TestMatchOneFindingPerPackageAndCVE(t *testing.T) {
 	events := []event{{"introduced": "0"}, {"fixed": "1:3.2.2-6.el9_5"}}
 	db := newDB(t, record("RLSA-2026:0006", []map[string]any{
 		rangeAffected("Rocky Linux:9", "openssl", events...),
@@ -397,7 +397,7 @@ func TestMatchOneFindingPerPackageAndID(t *testing.T) {
 		t.Fatal(err)
 	}
 	fs := run(t, rocky9, pkgs, db, nil, nil)
-	if got := strings.Join(keys(fs), ","); got != "openssl-libs/RLSA-2026:0006,openssl/RLSA-2026:0006" {
+	if got := strings.Join(keys(fs), ","); got != "openssl-libs/CVE-2026-0006,openssl/CVE-2026-0006" {
 		t.Errorf("findings = %s", got)
 	}
 }
@@ -421,17 +421,48 @@ func TestMatchWithdrawnIgnored(t *testing.T) {
 	}
 }
 
-func TestMatchCVEsKEVEPSSAndPriority(t *testing.T) {
+func TestMatchMergeAdvisories(t *testing.T) {
+	affected := func(fix string) []map[string]any {
+		return []map[string]any{rangeAffected("Debian:12", "foo", event{"introduced": "0"}, event{"fixed": fix})}
+	}
+	db := newDB(t,
+		record("DSA-10-1", affected("1.9"), withAliases("CVE-2026-0010")),
+		record("DEBIAN-CVE-2026-0010", affected("1.10"), withCVSS("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")),
+		record("DSA-11-1", affected("1.0"), withAliases("CVE-2026-0010")))
+	p := deb("foo", "1.0", "", "")
+	f := only(t, run(t, debian12, []inventory.Package{p, p}, db, nil, nil))
+	if f.ID != "CVE-2026-0010" || strings.Join(f.Advisories, ",") != "DEBIAN-CVE-2026-0010,DSA-10-1" || f.FixedVersion != "1.10" || f.Priority != "high" {
+		t.Fatalf("merged finding = %+v", f)
+	}
+}
+
+func TestMatchNoCVE(t *testing.T) {
+	db := newDB(t, record("DSA-9-1", []map[string]any{rangeAffected("Debian:12", "foo", event{"introduced": "0"})}, withAliases("GHSA-xxxx-yyyy-zzzz")))
+	f := only(t, run(t, debian12, []inventory.Package{deb("foo", "1.0", "", "")}, db, nil, nil))
+	if f.ID != "DSA-9-1" || strings.Join(f.Advisories, ",") != f.ID || f.FixedVersion != "" {
+		t.Fatalf("fallback finding = %+v", f)
+	}
+}
+
+func TestMatchSeparateCVEsAndRisk(t *testing.T) {
 	db := newDB(t, record("DSA-9101-1",
 		[]map[string]any{rangeAffected("Debian:12", "glibc", event{"introduced": "0"}, event{"fixed": "2.36-9+deb12u8"})},
 		withAliases("CVE-2026-90002", "GHSA-xxxx-yyyy-zzzz", "CVE-2026-90001", "CVE-2026-90002")))
 	kev := map[string]vulndb.KEV{"CVE-2026-90002": {DateAdded: "2026-12-15", DueDate: "2027-01-05", Ransomware: "Unknown"}}
 	epss := map[string]float64{"CVE-2026-90001": 0.02, "CVE-2026-90002": 0.5}
 	before := time.Now()
-	f := only(t, run(t, debian12, []inventory.Package{deb("libc6", "2.36-9+deb12u7", "glibc", "")}, db, kev, epss))
+	fs := run(t, debian12, []inventory.Package{deb("libc6", "2.36-9+deb12u7", "glibc", "")}, db, kev, epss)
 	after := time.Now()
-	if strings.Join(f.CVEs, ",") != "CVE-2026-90001,CVE-2026-90002" {
-		t.Errorf("CVEs = %v, want sorted, deduplicated CVE IDs only", f.CVEs)
+	if len(fs) != 2 {
+		t.Fatalf("expected two CVEs, got %v", keys(fs))
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].ID < fs[j].ID })
+	if fs[0].ID != "CVE-2026-90001" || fs[0].KEV || fs[0].EPSS != 0.02 || fs[0].Priority != "normal" {
+		t.Errorf("first CVE = %+v", fs[0])
+	}
+	f := fs[1]
+	if f.ID != "CVE-2026-90002" || strings.Join(f.Advisories, ",") != "DSA-9101-1" {
+		t.Errorf("second CVE = %+v", f)
 	}
 	if !f.KEV || f.EPSS != 0.5 {
 		t.Errorf("KEV=%v EPSS=%v, want true 0.5", f.KEV, f.EPSS)
@@ -452,8 +483,8 @@ func TestMatchCVEIDRecord(t *testing.T) {
 		[]map[string]any{rangeAffected("Debian:12", "foo", event{"introduced": "0"}, event{"fixed": "2.0-1"})}))
 	f := only(t, run(t, debian12, []inventory.Package{deb("foo", "1.0-1", "", "")}, db,
 		map[string]vulndb.KEV{"CVE-2026-0070": {}}, nil))
-	if strings.Join(f.CVEs, ",") != "CVE-2026-0070" || !f.KEV {
-		t.Errorf("CVEs = %v KEV = %v", f.CVEs, f.KEV)
+	if strings.Join(f.Advisories, ",") != "CVE-2026-0070" || !f.KEV {
+		t.Errorf("Advisories = %v KEV = %v", f.Advisories, f.KEV)
 	}
 	if f.Source != "" {
 		t.Errorf("Source = %q, want empty when equal to the package", f.Source)
@@ -507,8 +538,8 @@ func TestMatchUnsupportedOS(t *testing.T) {
 
 func TestFindingJSONKeys(t *testing.T) {
 	f := match.Finding{
-		Package: "libc6", Source: "glibc", InstalledVersion: "2.36-9+deb12u7", ID: "DSA-9101-1",
-		CVEs: []string{"CVE-2026-90001"}, FixedVersion: "2.36-9+deb12u8", KEV: true, EPSS: 0.5,
+		Package: "libc6", Source: "glibc", InstalledVersion: "2.36-9+deb12u7", ID: "CVE-2026-90001",
+		Advisories: []string{"DSA-9101-1"}, FixedVersion: "2.36-9+deb12u8", KEV: true, EPSS: 0.5,
 		Priority: "urgent", Due: time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC), Fix: "fixable-internal",
 	}
 	b, err := json.Marshal(f)
@@ -519,7 +550,7 @@ func TestFindingJSONKeys(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"package", "source", "installed_version", "id", "cves", "fixed_version", "kev", "epss", "priority", "due", "fix"} {
+	for _, k := range []string{"package", "source", "installed_version", "id", "advisories", "fixed_version", "kev", "epss", "priority", "due", "fix"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("key %q missing in %s", k, b)
 		}
@@ -540,10 +571,10 @@ func TestFindingJSONKeys(t *testing.T) {
 // The three fixture hosts, matched against the shared OSV/KEV/EPSS fixtures.
 // Fix is not checked here; it is set from repository data (see cmd/scve tests).
 type wantFinding struct {
-	pkg, src, installed, id, fixed, cves string
-	kev                                  bool
-	epss                                 float64
-	prio                                 string
+	pkg, src, installed, id, fixed, advisories string
+	kev                                        bool
+	epss                                       float64
+	prio                                       string
 }
 
 func TestMatchFixtureHosts(t *testing.T) {
@@ -554,27 +585,29 @@ func TestMatchFixtureHosts(t *testing.T) {
 		want   []wantFinding
 	}{
 		{"debian12", "Debian", []wantFinding{
-			{"curl", "", "7.88.1-10+deb12u5", "DEBIAN-CVE-2026-90020", "7.88.1-10+deb12u6", "CVE-2026-90020", false, 0.01, "normal"},
-			{"libc-bin", "glibc", "2.36-9+deb12u7", "DSA-9101-1", "2.36-9+deb12u8", "CVE-2026-90001,CVE-2026-90002", true, 0.5, "urgent"},
-			{"libc6", "glibc", "2.36-9+deb12u7", "DSA-9101-1", "2.36-9+deb12u8", "CVE-2026-90001,CVE-2026-90002", true, 0.5, "urgent"},
-			{"libcurl4", "curl", "7.88.1-10+deb12u5", "DEBIAN-CVE-2026-90020", "7.88.1-10+deb12u6", "CVE-2026-90020", false, 0.01, "normal"},
-			{"libfoo1", "foo", "1.2-3+b1", "DEBIAN-CVE-2026-90030", "", "CVE-2026-90030", false, 0, "normal"},
-			{"libssl3", "openssl", "3.0.11-1~deb12u2", "DEBIAN-CVE-2026-90010", "3.0.13-1~deb12u1", "CVE-2026-90010", false, 0.15, "high"},
-			{"openssl", "", "3.0.11-1~deb12u2", "DEBIAN-CVE-2026-90010", "3.0.13-1~deb12u1", "CVE-2026-90010", false, 0.15, "high"},
-			{"tar", "", "1.34+dfsg-1.2+deb12u1", "DEBIAN-CVE-2026-90050", "1.34+dfsg-1.2+deb12u2", "CVE-2026-90050", false, 0.003, "high"},
+			{"curl", "", "7.88.1-10+deb12u5", "CVE-2026-90020", "7.88.1-10+deb12u6", "DEBIAN-CVE-2026-90020", false, 0.01, "normal"},
+			{"libc-bin", "glibc", "2.36-9+deb12u7", "CVE-2026-90001", "2.36-9+deb12u8", "DSA-9101-1", false, 0.02, "normal"},
+			{"libc-bin", "glibc", "2.36-9+deb12u7", "CVE-2026-90002", "2.36-9+deb12u8", "DSA-9101-1", true, 0.5, "urgent"},
+			{"libc6", "glibc", "2.36-9+deb12u7", "CVE-2026-90001", "2.36-9+deb12u8", "DSA-9101-1", false, 0.02, "normal"},
+			{"libc6", "glibc", "2.36-9+deb12u7", "CVE-2026-90002", "2.36-9+deb12u8", "DSA-9101-1", true, 0.5, "urgent"},
+			{"libcurl4", "curl", "7.88.1-10+deb12u5", "CVE-2026-90020", "7.88.1-10+deb12u6", "DEBIAN-CVE-2026-90020", false, 0.01, "normal"},
+			{"libfoo1", "foo", "1.2-3+b1", "CVE-2026-90030", "", "DEBIAN-CVE-2026-90030", false, 0, "normal"},
+			{"libssl3", "openssl", "3.0.11-1~deb12u2", "CVE-2026-90010", "3.0.13-1~deb12u1", "DEBIAN-CVE-2026-90010", false, 0.15, "high"},
+			{"openssl", "", "3.0.11-1~deb12u2", "CVE-2026-90010", "3.0.13-1~deb12u1", "DEBIAN-CVE-2026-90010", false, 0.15, "high"},
+			{"tar", "", "1.34+dfsg-1.2+deb12u1", "CVE-2026-90050", "1.34+dfsg-1.2+deb12u2", "DEBIAN-CVE-2026-90050", false, 0.003, "high"},
 		}},
 		{"ubuntu2204", "Ubuntu", []wantFinding{
-			{"libc6", "glibc", "2.35-0ubuntu3.9", "USN-9201-1", "2.35-0ubuntu3.10", "CVE-2026-91001", false, 0.2, "high"},
-			{"libssl3", "openssl", "3.0.2-0ubuntu1.15", "USN-9202-1", "3.0.2-0ubuntu1.16", "CVE-2026-91002", true, 0.03, "urgent"},
-			{"openssl", "", "3.0.2-0ubuntu1.15", "USN-9202-1", "3.0.2-0ubuntu1.16", "CVE-2026-91002", true, 0.03, "urgent"},
-			{"sudo", "", "1.9.9-1ubuntu2.4", "USN-9204-1", "1.9.9-1ubuntu2.5", "CVE-2026-91003", false, 0.05, "normal"},
+			{"libc6", "glibc", "2.35-0ubuntu3.9", "CVE-2026-91001", "2.35-0ubuntu3.10", "USN-9201-1", false, 0.2, "high"},
+			{"libssl3", "openssl", "3.0.2-0ubuntu1.15", "CVE-2026-91002", "3.0.2-0ubuntu1.16", "USN-9202-1", true, 0.03, "urgent"},
+			{"openssl", "", "3.0.2-0ubuntu1.15", "CVE-2026-91002", "3.0.2-0ubuntu1.16", "USN-9202-1", true, 0.03, "urgent"},
+			{"sudo", "", "1.9.9-1ubuntu2.4", "CVE-2026-91003", "1.9.9-1ubuntu2.5", "USN-9204-1", false, 0.05, "normal"},
 		}},
 		{"rocky9", "Rocky Linux", []wantFinding{
-			{"glibc", "", "0:2.34-100.el9", "RLSA-2026:9102", "2.34-100.el9_4.2", "CVE-2026-92002", true, 0.001, "urgent"},
-			{"glibc-common", "glibc", "0:2.34-100.el9", "RLSA-2026:9102", "2.34-100.el9_4.2", "CVE-2026-92002", true, 0.001, "urgent"},
-			{"openssl", "", "1:3.0.7-27.el9", "RLSA-2026:9101", "1:3.2.2-6.el9_5", "CVE-2026-92001", false, 0.12, "high"},
-			{"openssl-libs", "openssl", "1:3.0.7-27.el9", "RLSA-2026:9101", "1:3.2.2-6.el9_5", "CVE-2026-92001", false, 0.12, "high"},
-			{"python3.9", "", "0:3.9.18-3.el9", "RLSA-2026:9103", "3.9.18-3.el9_4.1", "CVE-2026-92003", false, 0.002, "normal"},
+			{"glibc", "", "0:2.34-100.el9", "CVE-2026-92002", "2.34-100.el9_4.2", "RLSA-2026:9102", true, 0.001, "urgent"},
+			{"glibc-common", "glibc", "0:2.34-100.el9", "CVE-2026-92002", "2.34-100.el9_4.2", "RLSA-2026:9102", true, 0.001, "urgent"},
+			{"openssl", "", "1:3.0.7-27.el9", "CVE-2026-92001", "1:3.2.2-6.el9_5", "RLSA-2026:9101", false, 0.12, "high"},
+			{"openssl-libs", "openssl", "1:3.0.7-27.el9", "CVE-2026-92001", "1:3.2.2-6.el9_5", "RLSA-2026:9101", false, 0.12, "high"},
+			{"python3.9", "", "0:3.9.18-3.el9", "CVE-2026-92003", "3.9.18-3.el9_4.1", "RLSA-2026:9103", false, 0.002, "normal"},
 		}},
 	}
 	for _, c := range cases {
@@ -582,13 +615,18 @@ func TestMatchFixtureHosts(t *testing.T) {
 			o, pkgs := collectHost(t, c.host)
 			db := loadBucket(t, c.bucket)
 			fs := run(t, o, pkgs, db, kev, epss)
-			sort.Slice(fs, func(i, j int) bool { return fs[i].Package < fs[j].Package })
+			sort.Slice(fs, func(i, j int) bool {
+				if fs[i].Package == fs[j].Package {
+					return fs[i].ID < fs[j].ID
+				}
+				return fs[i].Package < fs[j].Package
+			})
 			if len(fs) != len(c.want) {
 				t.Fatalf("findings = %v, want %d", keys(fs), len(c.want))
 			}
 			for i, w := range c.want {
 				f := fs[i]
-				got := wantFinding{f.Package, f.Source, f.InstalledVersion, f.ID, f.FixedVersion, strings.Join(f.CVEs, ","), f.KEV, f.EPSS, f.Priority}
+				got := wantFinding{f.Package, f.Source, f.InstalledVersion, f.ID, f.FixedVersion, strings.Join(f.Advisories, ","), f.KEV, f.EPSS, f.Priority}
 				if got != w {
 					t.Errorf("\n got  %+v\n want %+v", got, w)
 				}

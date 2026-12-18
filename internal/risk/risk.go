@@ -8,7 +8,7 @@ type Finding struct {
 	Source           string    `json:"source,omitempty"`
 	InstalledVersion string    `json:"installed_version"`
 	ID               string    `json:"id"`
-	CVEs             []string  `json:"cves"`
+	Advisories       []string  `json:"advisories"`
 	FixedVersion     string    `json:"fixed_version,omitempty"`
 	KEV              bool      `json:"kev"`
 	EPSS             float64   `json:"epss"`
