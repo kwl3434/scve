@@ -92,6 +92,12 @@ func buckets(ecosystems []string) (map[string][]string, error) {
 }
 
 func (s Store) Load(ecosystems []string) (*DB, map[string]KEV, map[string]float64, error) {
+	return s.LoadFor(ecosystems, nil)
+}
+
+// LoadFor keeps whole OSV records affecting a requested package. A nil set
+// selects all packages, while an empty set still validates the stored files.
+func (s Store) LoadFor(ecosystems []string, packages map[string]bool) (*DB, map[string]KEV, map[string]float64, error) {
 	names, err := buckets(ecosystems)
 	if err != nil {
 		return nil, nil, nil, err
@@ -106,6 +112,10 @@ func (s Store) Load(ecosystems []string) (*DB, map[string]KEV, map[string]float6
 		return nil, nil, nil, err
 	}
 	db := New()
+	var filter *packageFilter
+	if packages != nil {
+		filter = &packageFilter{names: packages, skipped: make(map[string]time.Time)}
+	}
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		for _, release := range names[name] {
 			if !slices.ContainsFunc(meta.Files[name].Releases, func(stored string) bool { return covers(stored, release) }) {
@@ -116,7 +126,7 @@ func (s Store) Load(ecosystems []string) (*DB, map[string]KEV, map[string]float6
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		err = db.readZip(f)
+		err = db.readZip(f, filter)
 		f.Close()
 		if err != nil {
 			return nil, nil, nil, err

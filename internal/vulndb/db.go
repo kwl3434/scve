@@ -184,5 +184,5 @@ func (db *DB) ImportZip(path string) error {
 		return err
 	}
 	defer f.Close()
-	return db.readZip(f)
+	return db.readZip(f, nil)
 }

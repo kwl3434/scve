@@ -22,9 +22,7 @@ import (
 )
 
 var (
-	scveBin   string
-	testdata  = filepath.Join("..", "..", "testdata")
-	hostsRoot = filepath.Join(testdata, "hosts")
+	scveBin, testdata, hostsRoot string
 )
 
 func TestMain(m *testing.M) {
@@ -32,6 +30,14 @@ func TestMain(m *testing.M) {
 }
 
 func runMain(m *testing.M) int {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "cannot locate main_test.go")
+		return 1
+	}
+	pkgDir := filepath.Dir(file)
+	testdata = filepath.Join(pkgDir, "..", "..", "testdata")
+	hostsRoot = filepath.Join(testdata, "hosts")
 	dir, err := os.MkdirTemp("", "scve-cmd-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -46,7 +52,8 @@ func runMain(m *testing.M) int {
 	if err != nil {
 		goTool = filepath.Join(runtime.GOROOT(), "bin", "go")
 	}
-	build := exec.Command(goTool, "build", "-o", scveBin, ".")
+	build := exec.Command(goTool, "build", "-o", scveBin, pkgDir)
+	build.Dir = pkgDir
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "building scve:", err)

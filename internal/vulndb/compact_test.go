@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -20,6 +21,91 @@ import (
 )
 
 const ubuntuRelease = "Ubuntu:22.04:LTS"
+
+func TestLoadForFixtureHosts(t *testing.T) {
+	src := importLayout(t)
+	for _, bucket := range []string{"Ubuntu", "Rocky Linux"} {
+		if err := os.WriteFile(filepath.Join(src, "osv", bucket+".zip"), bucketZip(t, bucket), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := vulndb.Store{Dir: t.TempDir()}
+	if err := s.Import(src, []string{"Debian:12", ubuntuRelease, "Rocky Linux:9"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"debian12", "ubuntu2204", "rocky9"} {
+		t.Run(host, func(t *testing.T) {
+			root := filepath.Join(rootTestdata, "hosts", host)
+			var rpm io.Reader
+			if host == "rocky9" {
+				f, err := os.Open(filepath.Join(root, "rpm-qa.txt"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				rpm = f
+			}
+			info, pkgs, err := inventory.Collect(root, rpm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eco, _ := info.Ecosystem()
+			full, kev, epss, err := s.Load([]string{eco})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := match.Match(info, pkgs, full, kev, epss)
+			if err != nil || len(want) == 0 {
+				t.Fatalf("full match: %d findings, %v", len(want), err)
+			}
+			filtered, kev, epss, err := s.LoadFor([]string{eco}, inventory.PackageNames(pkgs))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := match.Match(info, pkgs, filtered, kev, epss)
+			if err != nil || len(got) != len(want) {
+				t.Fatalf("filtered match: %d findings, want %d, %v", len(got), len(want), err)
+			}
+			for i := range got {
+				got[i].Due, want[i].Due = time.Time{}, time.Time{} // Match uses the current clock.
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("filtered findings %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestLoadForRevisions(t *testing.T) {
+	const eco = "Debian:12"
+	src := importLayout(t)
+	hit, miss := affected(eco, "glibc"), affected(eco, "other")
+	old := func(id string) string {
+		return strings.Replace(osvRecord(id, false, nil, hit), "2026-12-10", "2026-12-01", 1)
+	}
+	writeZip(t, filepath.Join(src, "osv", "Debian.zip"), []zipEntry{
+		{name: "1.json", body: old("A")},
+		{name: "2.json", body: osvRecord("A", false, nil, miss)},
+		{name: "3.json", body: osvRecord("B", false, nil, miss)},
+		{name: "4.json", body: old("B")},
+		{name: "5.json", body: osvRecord("C", false, nil, miss, hit)},
+		{name: "6.json", body: old("D")},
+		{name: "7.json", body: osvRecord("D", true, nil, miss)},
+	})
+	s := vulndb.Store{Dir: t.TempDir()}
+	if err := s.Import(src, []string{eco}); err != nil {
+		t.Fatal(err)
+	}
+	db, _, _, err := s.LoadFor([]string{eco}, map[string]bool{"glibc": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"glibc", "other"} {
+		if got := ids(db.Lookup(eco, name)); !reflect.DeepEqual(got, []string{"C"}) {
+			t.Errorf("%s: got %v, want only C", name, got)
+		}
+	}
+}
 
 func syntheticBucket(t testing.TB, count int) (vulndb.Store, vulndb.Store) {
 	t.Helper()

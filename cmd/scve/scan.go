@@ -127,7 +127,7 @@ func (o options) scan(store vulndb.Store) string {
 		}
 		return "inventoryHint"
 	}
-	db, kev, epss, err := store.Load([]string{eco})
+	db, kev, epss, err := store.LoadFor([]string{eco}, inventory.PackageNames(pkgs))
 	if err != nil {
 		return "dbHint"
 	}

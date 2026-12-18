@@ -67,6 +67,18 @@ func ParseOSRelease(r io.Reader) (OS, error) {
 
 type Package struct{ Name, Version, Arch, SourceName, SourceVersion, Manager string }
 
+// PackageNames includes both binary and source names used by distro matchers.
+func PackageNames(pkgs []Package) map[string]bool {
+	names := make(map[string]bool, len(pkgs))
+	for _, p := range pkgs {
+		names[p.Name] = true
+		if p.SourceName != "" {
+			names[p.SourceName] = true
+		}
+	}
+	return names
+}
+
 func (p *Package) defaults() {
 	if p.SourceName == "" {
 		p.SourceName = p.Name

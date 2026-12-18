@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"time"
 )
 
 const (
@@ -87,12 +88,32 @@ func readJSON(r io.Reader, buf *bytes.Buffer, v any) error {
 	return err
 }
 
-func (db *DB) readZip(f *os.File) error {
+type packageFilter struct {
+	names   map[string]bool
+	skipped map[string]time.Time
+}
+
+// A newer revision can drop a package. Remember only its timestamp so an
+// older revision encountered later (even in another bucket) cannot revive it.
+func (p *packageFilter) keep(v *Vuln) bool {
+	if modified, ok := p.skipped[v.ID]; ok && modified.After(v.Modified) {
+		return false
+	}
+	for i := range v.Affected {
+		if p.names[v.Affected[i].Package.Name] {
+			return true
+		}
+	}
+	p.skipped[v.ID] = v.Modified
+	return false
+}
+
+func (db *DB) readZip(f *os.File, filter *packageFilter) error {
 	z, err := new(zipBudget).open(f)
 	if err != nil {
 		return err
 	}
-	if len(db.byID) == 0 && len(z.File) > 0 {
+	if filter == nil && len(db.byID) == 0 && len(z.File) > 0 {
 		db.byID = make(map[string]*Vuln, min(len(z.File), 65536))
 	}
 	var buf bytes.Buffer
@@ -116,6 +137,13 @@ func (db *DB) readZip(f *os.File) error {
 			return err
 		}
 		if v.Withdrawn.IsZero() {
+			if filter != nil && !filter.keep(&v) {
+				// Let add retire any previously indexed revision.
+				if v.ID == "" || db.byID[v.ID] != nil {
+					return db.add(Vuln{ID: v.ID, Modified: v.Modified})
+				}
+				return nil
+			}
 			for i := range v.Severity {
 				v.Severity[i].Type = share(v.Severity[i].Type)
 				v.Severity[i].Score = share(v.Severity[i].Score)
