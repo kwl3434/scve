@@ -49,6 +49,9 @@ func run(args []string) int {
 		return usage()
 	}
 	command, args := args[0], args[1:]
+	if command == "serve" || command == "agent" {
+		return manager(command, args)
+	}
 	if command == "db" {
 		if len(args) == 0 {
 			return usage()

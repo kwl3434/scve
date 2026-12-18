@@ -1,0 +1,128 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/kwl3434/scve/internal/agent"
+	"github.com/kwl3434/scve/internal/i18n"
+	"github.com/kwl3434/scve/internal/server"
+	"golang.org/x/term"
+)
+
+func manager(cmd string, args []string) int {
+	if len(args) > 0 && (cmd == "agent" || args[0] == "init-admin") {
+		cmd += " " + args[0]
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var o options
+	fs.StringVar(&o.lang, "lang", "", "")
+	var listen, cert, key, public, base, token, group, pin string
+	var once bool
+	var interval time.Duration
+	if strings.HasPrefix(cmd, "serve") {
+		fs.StringVar(&o.data, "data", os.Getenv("SCVE_DATA"), "")
+	}
+	switch cmd {
+	case "serve":
+		fs.StringVar(&listen, "listen", ":8443", "")
+		fs.StringVar(&cert, "tls-cert", "", "")
+		fs.StringVar(&key, "tls-key", "", "")
+		fs.StringVar(&public, "public-url", "", "")
+	case "agent enroll":
+		fs.StringVar(&base, "server", "", "")
+		fs.StringVar(&token, "token", "", "")
+		fs.StringVar(&pin, "fingerprint", "", "")
+		fs.StringVar(&group, "group", "", "")
+	case "agent run":
+		fs.DurationVar(&interval, "interval", 6*time.Hour, "")
+		fs.BoolVar(&once, "once", false, "")
+	case "serve init-admin", "agent status":
+	default:
+		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(""), "usage"))
+		return 2
+	}
+	err := fs.Parse(args)
+	o.lang = i18n.Lang(o.lang)
+	if err != nil || fs.NArg() != 0 || cmd == "agent enroll" && (base == "" || token == "") || cmd == "agent run" && interval <= 0 {
+		fmt.Fprintln(os.Stderr, o.t("usage"))
+		return 2
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	failed := func(k string) int { fmt.Fprintln(os.Stderr, o.t(k)); return 3 }
+	path := agent.Path()
+	switch cmd {
+	case "agent status":
+		c, e := agent.Load(path)
+		if e != nil {
+			return failed("agentMissing")
+		}
+		fmt.Println(o.t("registered", c.Server))
+		return 0
+	case "agent enroll":
+		c, e := agent.Enroll(ctx, agent.HTTPClient(pin), base, token, group)
+		if e != nil {
+			return failed("enrollFailed")
+		}
+		if agent.Save(path, c) != nil {
+			return failed("saveFailed")
+		}
+		fmt.Println(o.t("registered", c.Server))
+		return 0
+	case "agent run":
+		if agent.Run(ctx, path, once, interval) != nil && ctx.Err() == nil {
+			return failed("runFailed")
+		}
+		return 0
+	}
+	if o.data == "" {
+		o.data = defaultDir()
+	}
+	if o.data == "" {
+		return failed("dataHint")
+	}
+	if cmd == "serve init-admin" {
+		fmt.Fprint(os.Stderr, o.t("adminName"))
+		name, e := bufio.NewReader(os.Stdin).ReadString('\n')
+		if e != nil {
+			return failed("adminFailed")
+		}
+		fmt.Fprint(os.Stderr, o.t("adminPassword"))
+		pw, e := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+		defer clear(pw)
+		if e != nil || server.InitAdmin(o.data, strings.TrimSpace(name), string(pw)) != nil {
+			return failed("adminFailed")
+		}
+		fmt.Println(o.t("adminReady"))
+		return 0
+	}
+	s, e := server.New(server.Config{DataDir: o.data, PublicURL: public})
+	if e != nil {
+		return failed("dataHint")
+	}
+	defer s.Close()
+	pair, fp, e := s.Certificate(cert, key)
+	if e != nil {
+		return failed("tlsFailed")
+	}
+	srv := &http.Server{Addr: listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}}
+	fmt.Println(o.t("fingerprint", fp))
+	go func() { <-ctx.Done(); srv.Close() }()
+	if err := srv.ListenAndServeTLS("", ""); err != http.ErrServerClosed {
+		return failed("serveFailed")
+	}
+	return 0
+}

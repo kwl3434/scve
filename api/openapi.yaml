@@ -1,9 +1,711 @@
 openapi: 3.1.0
 info:
-  title: scve scan report
+  title: scve API and scan report
+  description: |
+    Cookie writes require X-CSRF-Token. Read tokens permit GET on bearer endpoints.
+    Act tokens also permit remediation. Use X-SCVE-Via with value ai for AI clients.
+    Remediators can only access their teams' hosts. Auditors can read all data.
+    User, team, token and settings administration requires a session.
+    JSON bodies reject duplicate keys, incorrect case and unknown fields.
+    Limits are 1 MiB for JSON, 32 MiB decoded for gzip inventories and 1 GiB for uploads.
+    Enrollment tokens expire after 24 hours. Agent tokens only authorize inventory.
+    Sign-in is temporarily locked after 5 failures for a name or 30 for an IP within
+    a rolling 15-minute inactivity window. Sessions last 7 days or until server restart.
+    Times use UTC. The default findings page holds 100 items.
   version: '1.0.0'
+servers:
+  - url: /api/v1
+security:
+  - cookie: []
+  - bearer: []
+paths:
+  /session:
+    post:
+      summary: "Sign in and receive a Secure HttpOnly session cookie and CSRF token"
+      security: []
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Login"}}}
+      responses:
+        '200':
+          description: "Sign in and receive a Secure HttpOnly session cookie and CSRF token"
+          headers:
+            Set-Cookie:
+              description: __Host-scve session, Secure, HttpOnly, SameSite=Strict, Path=/
+              schema: {type: string}
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: "Sign out"
+      security: [{"cookie": [], "csrf": []}]
+      responses:
+        '204': {"description": "Sign out"}
+        default: {"$ref": "#/components/responses/Error"}
+  /me:
+    get:
+      summary: "Current profile and CSRF token"
+      responses:
+        '200':
+          description: "Current profile and CSRF token"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /today:
+    get:
+      summary: "Open finding counts and urgent upgrades"
+      responses:
+        '200':
+          description: "Open finding counts and urgent upgrades"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Today"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /findings:
+    get:
+      summary: "Filter and page visible findings"
+      parameters:
+        - {"in": "query", "name": "priority", "schema": {"type": "string"}}
+        - {"in": "query", "name": "status", "schema": {"type": "string"}}
+        - {"in": "query", "name": "fix", "schema": {"type": "string"}}
+        - {"in": "query", "name": "host", "schema": {"type": "string"}}
+        - {"in": "query", "name": "cve", "schema": {"type": "string"}}
+        - {"in": "query", "name": "team", "schema": {"type": "string"}}
+        - {"in": "query", "name": "page", "schema": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 1}}
+        - {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}}
+      responses:
+        '200':
+          description: "Filter and page visible findings"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  items: {"type": "array", "items": {"$ref": "#/components/schemas/Result"}}
+                  total: {"type": "integer"}
+                  page: {"type": "integer"}
+        default: {"$ref": "#/components/responses/Error"}
+  /findings.csv:
+    get:
+      summary: "Export filtered findings as CSV"
+      parameters:
+        - {"in": "query", "name": "priority", "schema": {"type": "string"}}
+        - {"in": "query", "name": "status", "schema": {"type": "string"}}
+        - {"in": "query", "name": "fix", "schema": {"type": "string"}}
+        - {"in": "query", "name": "host", "schema": {"type": "string"}}
+        - {"in": "query", "name": "cve", "schema": {"type": "string"}}
+        - {"in": "query", "name": "team", "schema": {"type": "string"}}
+      responses:
+        '200':
+          description: "Export filtered findings as CSV"
+          content: {"text/csv": {"schema": {"type": "string"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /findings.json:
+    get:
+      summary: "Export all filtered findings"
+      parameters:
+        - {"in": "query", "name": "priority", "schema": {"type": "string"}}
+        - {"in": "query", "name": "status", "schema": {"type": "string"}}
+        - {"in": "query", "name": "fix", "schema": {"type": "string"}}
+        - {"in": "query", "name": "host", "schema": {"type": "string"}}
+        - {"in": "query", "name": "cve", "schema": {"type": "string"}}
+        - {"in": "query", "name": "team", "schema": {"type": "string"}}
+      responses:
+        '200':
+          description: "Export all filtered findings"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Result"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /cves/{id}:
+    parameters: [{"in": "path", "name": "id", "required": true, "schema": {"type": "string"}}]
+    get:
+      summary: "Affected hosts and findings"
+      responses:
+        '200':
+          description: "Affected hosts and findings"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  id: {"type": "string"}
+                  hosts: {"type": "array", "items": {"type": "integer"}}
+                  findings: {"type": "array", "items": {"$ref": "#/components/schemas/Result"}}
+        default: {"$ref": "#/components/responses/Error"}
+  /upgrades:
+    get:
+      summary: "Open findings grouped by upgrade"
+      responses:
+        '200':
+          description: "Open findings grouped by upgrade"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Upgrade"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /imports:
+    get:
+      summary: "Required package imports"
+      responses:
+        '200':
+          description: "Required package imports"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Upgrade"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /imports.csv:
+    get:
+      summary: "Export required imports as CSV"
+      responses:
+        '200':
+          description: "Export required imports as CSV"
+          content: {"text/csv": {"schema": {"type": "string"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /hosts:
+    get:
+      summary: "Visible hosts"
+      responses:
+        '200':
+          description: "Visible hosts"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Host"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /hosts/{id}:
+    parameters: [{"in": "path", "name": "id", "required": true, "schema": {"type": "string"}}]
+    get:
+      summary: "Host inventory and findings"
+      responses:
+        '200':
+          description: "Host inventory and findings"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {"$ref": "#/components/schemas/Host"}
+                  - {"type": "object", "properties": {"packages": {"type": "array", "items": {"$ref": "#/components/schemas/Package"}}, "repos": {"type": "array", "items": {"$ref": "#/components/schemas/Repo"}}, "findings": {"type": "array", "items": {"$ref": "#/components/schemas/Result"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+    patch:
+      summary: "Change a visible host's group. Only an administrator session can change ownership"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/HostChange"}}}
+      responses:
+        '200':
+          description: "Change group or assign an owner team as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Host"}}}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: "Delete host and invalidate its agent token"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      responses:
+        '204': {"description": "Delete host and invalidate its agent token"}
+        default: {"$ref": "#/components/responses/Error"}
+  /exceptions:
+    get:
+      summary: "Visible exceptions"
+      responses:
+        '200':
+          description: "Visible exceptions"
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Exception"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: "Add a time-limited exception. A null host covers all hosts"
+      description: Remediators must specify a host owned by one of their teams. The exception ends at the supplied UTC instant.
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Exception"}}}
+      responses:
+        '201':
+          description: "Add a time-limited exception. A null host covers all hosts"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Exception"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /exceptions/{id}:
+    parameters: [{"in": "path", "name": "id", "required": true, "schema": {"type": "string"}}]
+    delete:
+      summary: "Remove an exception"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      responses:
+        '204': {"description": "Remove an exception"}
+        default: {"$ref": "#/components/responses/Error"}
+  /trends:
+    get:
+      summary: "Daily open findings and mean hours to fix"
+      parameters:
+        - {"in": "query", "name": "days", "schema": {"type": "integer", "default": 30, "minimum": 1, "maximum": 3660}}
+      responses:
+        '200':
+          description: "Daily open findings and mean hours to fix"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Trends"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /vulndb:
+    get:
+      summary: "Vulnerability data status"
+      responses:
+        '200':
+          description: "Vulnerability data status"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/VulnDB"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /vulndb/update:
+    post:
+      summary: "Update feeds and queue matching as administrator"
+      description: Supply ecosystem values in the query or JSON body. The default uses all enrolled host ecosystems. Poll settings for update_status.
+      security: [{"cookie": [], "csrf": []}]
+      parameters:
+        - {"in": "query", "name": "ecosystem", "schema": {"type": "array", "items": {"type": "string"}}, "explode": true, "style": "form"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: "object"
+              properties: {"ecosystems": {"type": "array", "items": {"type": "string"}}}
+      responses:
+        '202':
+          description: "Update feeds and queue matching as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Queued"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /vulndb/import:
+    post:
+      summary: "Upload M1 archive with ecosystem parameters as administrator"
+      description: |
+        At least one ecosystem is required in the query or multipart body.
+        A single OSV bucket archive needs existing KEV and EPSS data.
+        The server validates and imports the archive before queuing matching.
+      security: [{"cookie": [], "csrf": []}]
+      parameters:
+        - {"in": "query", "name": "ecosystem", "schema": {"type": "array", "items": {"type": "string"}}, "explode": true, "style": "form"}
+      requestBody:
+        required: true
+        content:
+          application/zip: {"schema": {"type": "string", "format": "binary"}}
+          multipart/form-data:
+            schema:
+              type: "object"
+              required: [file]
+              properties:
+                file: {"type": "string", "format": "binary"}
+                ecosystem: {"type": "array", "items": {"type": "string"}}
+      responses:
+        '202':
+          description: "Upload M1 archive with ecosystem parameters as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Queued"}}}
+        '400':
+          description: Invalid ecosystem or archive.
+        '409':
+          description: A feed update is queued or running. Retry later.
+        default: {"$ref": "#/components/responses/Error"}
+  /users:
+    get:
+      summary: "List users"
+      security: [{"cookie": []}]
+      responses:
+        '200':
+          description: "List users"
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/User"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: "Create user as administrator"
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"allOf": [{"$ref": "#/components/schemas/User"}, {"required": ["name", "password", "role"]}]}}}
+      responses:
+        '201':
+          description: "Create user as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/NamedID"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /users/{id}:
+    parameters: [{"in": "path", "name": "id", "required": true, "schema": {"type": "string"}}]
+    patch:
+      summary: "Edit user as administrator"
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}
+      responses:
+        '200':
+          description: "Edit user as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/NamedID"}}}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: "Remove user as administrator"
+      description: |
+        Revoke the user's sessions, API tokens and unused enrollment tokens.
+        Exchanged agent tokens remain valid and their created_by becomes null.
+        Revoking an agent token or deleting its host still ends its access.
+      security: [{"cookie": [], "csrf": []}]
+      responses:
+        '204': {"description": "Remove user as administrator"}
+        default: {"$ref": "#/components/responses/Error"}
+  /teams:
+    get:
+      summary: "List teams"
+      security: [{"cookie": []}]
+      responses:
+        '200':
+          description: "List teams"
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Team"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: "Create team as administrator"
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Team"}}}
+      responses:
+        '201':
+          description: "Create team as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/NamedID"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /teams/{id}:
+    parameters: [{"in": "path", "name": "id", "required": true, "schema": {"type": "string"}}]
+    patch:
+      summary: "Edit team as administrator"
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Team"}}}
+      responses:
+        '200':
+          description: "Edit team as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/NamedID"}}}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: "Remove team as administrator"
+      security: [{"cookie": [], "csrf": []}]
+      responses:
+        '204': {"description": "Remove team as administrator"}
+        default: {"$ref": "#/components/responses/Error"}
+  /tokens:
+    get:
+      summary: "List tokens"
+      security: [{"cookie": []}]
+      responses:
+        '200':
+          description: "List tokens"
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/TokenInfo"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: "Create token as administrator"
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Token"}}}
+      responses:
+        '201':
+          description: "Create token as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Issued"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /tokens/{id}:
+    parameters: [{"in": "path", "name": "id", "required": true, "schema": {"type": "string"}}]
+    delete:
+      summary: "Remove token as administrator"
+      security: [{"cookie": [], "csrf": []}]
+      responses:
+        '204': {"description": "Remove token as administrator"}
+        default: {"$ref": "#/components/responses/Error"}
+  /settings:
+    get:
+      summary: "Redacted settings and delivery failures"
+      security: [{"cookie": []}]
+      responses:
+        '200':
+          description: "Redacted settings and delivery failures"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Settings"}}}
+        default: {"$ref": "#/components/responses/Error"}
+    patch:
+      summary: "Update policy or replace notification targets as administrator"
+      description: Policy fields can be patched individually. Replacing notification_targets requires all credentials again, cancels pending deliveries and resets daily schedules.
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Settings"}}}
+      responses:
+        '200':
+          description: "Update policy or replace notification targets as administrator"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Settings"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /audit:
+    get:
+      summary: "Audit events in reverse order"
+      responses:
+        '200':
+          description: "Audit events in reverse order"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Audit"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent/enroll:
+    post:
+      summary: "Exchange one-time registration token for a host token"
+      security: []
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Enrollment"}}}
+      responses:
+        '201':
+          description: "Exchange one-time registration token for a host token"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Issued"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent/inventory:
+    post:
+      summary: "Match a gzip inventory up to 32 MiB decoded"
+      security: [{"bearer": []}]
+      parameters:
+        - {"in": "header", "name": "Content-Encoding", "required": true, "schema": {"const": "gzip"}}
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/Inventory"}}}
+      responses:
+        '200':
+          description: "Match a gzip inventory up to 32 MiB decoded"
+          content:
+            application/json: {"schema": {"type": "object", "properties": {"host_id": {"type": "integer"}}}}
+        default: {"$ref": "#/components/responses/Error"}
 components:
+  responses:
+    Error:
+      description: Invalid request, missing credentials, denied access, missing resource or service failure
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: {type: string}
+  securitySchemes:
+    cookie: {type: apiKey, in: cookie, name: __Host-scve}
+    csrf: {type: apiKey, in: header, name: X-CSRF-Token}
+    bearer: {type: http, scheme: bearer}
   schemas:
+    NamedID:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+      required: [id, name]
+    Queued:
+      type: object
+      properties:
+        rematch: {const: queued}
+      required: [rematch]
+    VulnDB:
+      type: object
+      properties:
+        osv_updated_at: {type: string, format: date-time}
+        kev_updated_at: {type: string, format: date-time}
+        epss_updated_at: {type: string, format: date-time}
+        files:
+          type: [object, "null"]
+          additionalProperties:
+            type: object
+            properties:
+              releases: {type: array, items: {type: string}}
+              fetched_at: {type: string, format: date-time}
+              size: {type: integer}
+              sha256: {type: string}
+    Login:
+      type: "object"
+      properties: {"name": {"type": "string"}, "password": {"type": "string", "writeOnly": true}}
+      required: ["name", "password"]
+    Session:
+      type: "object"
+      properties:
+        id: {type: integer, description: User ID returned by /me}
+        csrf_token: {"type": "string"}
+        name: {"type": "string"}
+        role: {"type": "string"}
+        language: {"type": "string"}
+    Team:
+      type: object
+      properties:
+        id: {type: integer, readOnly: true}
+        name: {type: string}
+      required: [name]
+    User:
+      type: "object"
+      properties:
+        id: {type: integer, readOnly: true}
+        name: {"type": "string"}
+        password: {"type": "string", "writeOnly": true}
+        role: {"type": "string", "enum": ["admin", "auditor", "remediator"]}
+        language: {"type": "string", "enum": ["", "en", "ko", "ja"]}
+        team_ids: {"type": "array", "items": {"type": "integer"}}
+        disabled: {"type": "boolean"}
+    Token:
+      type: "object"
+      description: API tokens require a scope and may specify expiry. Enrollment tokens can fix the group and always expire in 24 hours.
+      if: {properties: {kind: {const: api}}}
+      then: {required: [scope]}
+      properties:
+        kind: {"type": "string", "enum": ["enroll", "api"]}
+        scope: {"type": "string", "enum": ["act", "read"]}
+        group: {"type": "string"}
+        expires_at: {"type": "string", "format": "date-time"}
+      required: ["kind"]
+    TokenInfo:
+      type: object
+      properties:
+        id: {type: integer}
+        kind: {type: string, enum: [enroll, agent, api]}
+        scope: {type: string, enum: [agent, act, read]}
+        group: {type: string}
+        host_id: {type: [integer, "null"]}
+        created_by: {type: [integer, "null"], description: "Issuer ID, or null for an agent whose issuer was deleted."}
+        expires_at: {type: string, format: date-time}
+        last_used: {type: string, format: date-time}
+    Issued:
+      type: "object"
+      properties:
+        id: {"type": "integer"}
+        token: {"type": "string"}
+        expires_at: {"type": ["string", "null"]}
+    Enrollment:
+      type: "object"
+      properties: {"token": {"type": "string", "writeOnly": true}, "group": {"type": "string"}}
+      required: ["token"]
+    Target:
+      type: "object"
+      properties:
+        kind: {"type": "string", "enum": ["email", "slack", "webhook"]}
+        lang: {"type": "string", "enum": ["en", "ko", "ja"]}
+        url: {"type": "string", "writeOnly": true}
+        daily_time: {"type": "string", "description": "HH:mm UTC"}
+        smtp: {"type": "string", "description": "host:port, implicit TLS on 465 and STARTTLS on other ports"}
+        username: {"type": "string", "writeOnly": true}
+        password: {"type": "string", "writeOnly": true}
+        from: {"type": "string"}
+        to: {"type": "string"}
+      required: ["kind", "lang"]
+    Settings:
+      type: "object"
+      properties:
+        policy:
+          type: "object"
+          properties:
+            high_epss: {"type": "number", "minimum": 0, "maximum": 1, "default": 0.1}
+            urgent_hours: {"type": "integer", "minimum": 1, "maximum": 876000, "default": 24}
+            high_hours: {"type": "integer", "minimum": 1, "maximum": 876000, "default": 168}
+            normal_hours: {"type": "integer", "minimum": 1, "maximum": 876000, "default": 720}
+        notification_targets: {"type": "array", "items": {"$ref": "#/components/schemas/Target"}}
+        delivery_failures:
+          type: array
+          readOnly: true
+          items:
+            type: object
+            properties:
+              target: {type: integer, description: Zero-based notification target index}
+              attempts: {type: integer}
+              retry_at: {type: integer, description: Unix timestamp in seconds}
+        rematch_error: {type: string, readOnly: true}
+        update_status: {type: string, readOnly: true, enum: ["", queued, running, complete, failed]}
+    HostChange:
+      type: "object"
+      properties: {"group": {"type": "string"}, "owner_team_id": {"type": ["integer", "null"]}}
+    Host:
+      type: "object"
+      properties:
+        id: {"type": "integer"}
+        hostname: {"type": "string"}
+        machine_id: {"type": "string"}
+        group: {"type": "string"}
+        owner_team_id: {"type": ["integer", "null"]}
+        os: {"type": "string"}
+        ecosystem: {"type": "string"}
+        agent_version: {"type": "string"}
+        last_seen: {"type": "string", "format": "date-time"}
+    Exception:
+      type: "object"
+      properties:
+        id: {type: integer, readOnly: true}
+        created_by: {type: string, readOnly: true}
+        created_at: {type: string, format: date-time, readOnly: true}
+        cve_id: {"type": "string"}
+        host_id: {"type": ["integer", "null"]}
+        until: {"type": "string", "format": "date-time"}
+        reason: {"type": "string"}
+      required: ["cve_id", "reason", "until"]
+    Package:
+      type: "object"
+      required: [name, version]
+      properties:
+        name: {"type": "string"}
+        version: {"type": "string"}
+        source: {"type": "string"}
+        source_version: {"type": "string"}
+        manager: {"type": "string"}
+        arch: {"type": "string"}
+    Inventory:
+      type: "object"
+      properties:
+        schema: {"const": "scve.inventory/v1"}
+        host:
+          type: "object"
+          required: [hostname, machine_id, id, version_id]
+          properties:
+            hostname: {"type": "string"}
+            machine_id: {"type": "string"}
+            id: {"type": "string"}
+            id_like: {"type": "string"}
+            version_id: {"type": "string"}
+            version_codename: {"type": "string"}
+            pretty_name: {"type": "string"}
+            agent_version: {"type": "string"}
+        packages: {"type": "array", "items": {"$ref": "#/components/schemas/Package"}}
+        repos: {"type": "array", "items": {"$ref": "#/components/schemas/Repo"}}
+        offers:
+          type: "array"
+          items:
+            type: "object"
+            required: [repo, name, versions]
+            properties:
+              repo: {"type": "integer"}
+              name: {"type": "string"}
+              versions: {"type": "array", "items": {"type": "string"}}
+              source: {"type": "string"}
+              source_version: {"type": "string"}
+      required: ["schema", "host", "packages", "repos", "offers"]
+    Result:
+      allOf:
+        - {"$ref": "#/components/schemas/Finding"}
+        - {"type": "object", "properties": {"cve_id": {"type": "string"}, "host_id": {"type": "integer"}, "ecosystem": {"type": "string"}, "status": {"type": "string", "enum": ["open", "fixed", "exception"]}, "first_seen": {"type": "string", "format": "date-time"}, "last_seen": {"type": "string", "format": "date-time"}, "fixed_at": {"type": "string", "format": "date-time"}}}
+    Upgrade:
+      type: "object"
+      properties:
+        ecosystem: {"type": "string"}
+        package: {"type": "string"}
+        target_version: {"type": "string"}
+        version: {"type": "string"}
+        priority: {"type": "string"}
+        hosts: {"type": "array", "items": {"type": "integer"}}
+        cves: {"type": "array", "items": {"type": "string"}}
+    Today:
+      type: "object"
+      properties:
+        counts:
+          type: "object"
+          properties:
+            urgent_open: {"type": "integer"}
+            past_due: {"type": "integer"}
+            waiting_import: {"type": "integer"}
+            exceptions_expiring: {"type": "integer"}
+        urgent: {"type": "array", "items": {"$ref": "#/components/schemas/Upgrade"}}
+    Trends:
+      type: "object"
+      properties:
+        daily:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              date: {"type": "string"}
+              urgent: {"type": "integer"}
+              high: {"type": "integer"}
+              normal: {"type": "integer"}
+        mean_time_to_fix_hours: {"type": "object", "additionalProperties": {"type": "number"}}
+    Audit:
+      type: "object"
+      properties:
+        id: {type: integer}
+        time: {"type": "string", "format": "date-time"}
+        actor: {"type": "string"}
+        via: {"type": "string", "enum": ["ui", "api", "ai"]}
+        action: {"type": "string"}
+        target: {"type": "string"}
+        detail: {"type": "string"}
     Report:
       type: object
       required: [schema, generated_at, host, db, repos, findings, notes]
@@ -72,6 +774,9 @@ components:
           type: string
           enum: [apt, yum]
         url: {type: string}
+        file: {type: string}
+        suite: {type: string}
+        components: {type: array, items: {type: string}}
         location:
           type: string
           enum: [internal, external, unknown]

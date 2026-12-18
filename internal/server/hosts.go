@@ -1,0 +1,192 @@
+package server
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kwl3434/scve/internal/agent"
+)
+
+const visible = ` (? <> 'remediator' OR h.owner_team_id IN (
+	SELECT t.id FROM teams t JOIN team_members m ON m.team_id=t.id WHERE m.user_id=?
+)) `
+
+func (q *request) host(id any) row {
+	h := q.one("SELECT h.* FROM hosts h WHERE "+visible+" AND h.id=?", q.role, q.uid, id)
+	if h == nil {
+		fail(404)
+	}
+	return h
+}
+
+func hostView(h row) object {
+	o := object{"id": number(h["id"]), "owner_team_id": nil, "group": h["group_name"]}
+	if h["owner_team_id"] != "" {
+		o["owner_team_id"] = number(h["owner_team_id"])
+	}
+	for _, k := range []string{"machine_id", "hostname", "os", "ecosystem", "last_seen", "agent_version"} {
+		o[k] = h[k]
+	}
+	return o
+}
+
+func (q *request) hosts() any {
+	if q.id == "" {
+		if q.Method != "GET" {
+			fail(405)
+		}
+		out := []object{}
+		for _, h := range q.rows("SELECT h.id,machine_id,hostname,os,ecosystem,group_name,owner_team_id,agent_version,last_seen FROM hosts h WHERE "+visible+" ORDER BY h.id", q.role, q.uid) {
+			out = append(out, hostView(h))
+		}
+		return out
+	}
+	h := q.host(q.id)
+	switch q.Method {
+	case "GET":
+		o := hostView(h)
+		var p agent.Payload
+		check(json.Unmarshal([]byte(h["last_inventory"]), &p))
+		o["packages"] = p.Packages
+		o["repos"] = p.Repos
+		fs := []finding{}
+		for _, r := range q.rows("SELECT data FROM findings WHERE host_id=?", q.id) {
+			fs = append(fs, readFinding(r))
+		}
+		o["findings"] = fs
+		return o
+	case "PATCH":
+		var b struct {
+			Group *string         `json:"group"`
+			Team  json.RawMessage `json:"owner_team_id"`
+		}
+		q.decode(&b)
+		if b.Team != nil {
+			if q.role == "remediator" || q.scope != "" {
+				fail(403)
+			}
+			var id *int64
+			if json.Unmarshal(b.Team, &id) != nil || id != nil && q.one("SELECT id FROM teams WHERE id=?", *id) == nil {
+				fail(400)
+			}
+			q.exec("UPDATE hosts SET owner_team_id=? WHERE id=?", id, q.id)
+		}
+		if b.Group != nil {
+			q.exec("UPDATE hosts SET group_name=? WHERE id=?", *b.Group, q.id)
+		}
+		return hostView(q.host(q.id))
+	case "DELETE":
+		q.exec("DELETE FROM hosts WHERE id=?", q.id)
+		q.status = 204
+		return nil
+	}
+	fail(405)
+	return nil
+}
+
+func (q *request) exceptionList() []row {
+	return q.rows("SELECT e.* FROM exceptions e LEFT JOIN hosts h ON h.id=e.host_id WHERE "+visible+" ORDER BY e.id", q.role, q.uid)
+}
+
+func (q *request) exceptions() any {
+	switch q.Method {
+	case "GET":
+		if q.id == "" {
+			return objects(q.exceptionList(), "id", "host_id")
+		}
+	case "DELETE":
+		if q.id == "" {
+			fail(404)
+		}
+		x := q.one("SELECT e.* FROM exceptions e LEFT JOIN hosts h ON h.id=e.host_id WHERE "+visible+" AND e.id=?", q.role, q.uid, q.id)
+		if x == nil {
+			fail(404)
+		}
+		q.exec("DELETE FROM exceptions WHERE id=?", q.id)
+		q.refresh(x["cve_id"], number(x["host_id"]))
+		q.status = 204
+		return nil
+	case "POST":
+		if q.id != "" {
+			fail(404)
+		}
+		var b struct {
+			Host   *int64    `json:"host_id"`
+			CVE    string    `json:"cve_id"`
+			Reason string    `json:"reason"`
+			Until  time.Time `json:"until"`
+		}
+		q.decode(&b)
+		if b.Host == nil {
+			if q.role == "remediator" {
+				fail(403)
+			}
+		} else {
+			q.host(*b.Host)
+		}
+		if b.CVE == "" || strings.TrimSpace(b.Reason) == "" || !b.Until.After(q.now) {
+			fail(400)
+		}
+		id := q.exec("INSERT INTO exceptions(cve_id,host_id,reason,until,created_by,created_at) VALUES(?,?,?,?,?,?)", b.CVE, b.Host, b.Reason, stamp(b.Until), q.actor, stamp(q.now))
+		var hostID int64
+		if b.Host != nil {
+			hostID = *b.Host
+		}
+		q.refresh(b.CVE, hostID)
+		q.status = 201
+		return objects(q.rows("SELECT * FROM exceptions WHERE id=?", id), "id", "host_id")[0]
+	}
+	fail(405)
+	return nil
+}
+
+// Refresh exception state and deadlines without reloading OSV or moving last_seen.
+func (q *request) refresh(cve string, hostID int64) {
+	active := map[string]map[int64]bool{}
+	var next time.Time
+	for _, r := range q.rows("SELECT cve_id,host_id,until FROM exceptions") {
+		if until := when(r["until"]); q.now.Before(until) {
+			if next.IsZero() || until.Before(next) {
+				next = until
+			}
+			c := r["cve_id"]
+			if active[c] == nil {
+				active[c] = map[int64]bool{}
+			}
+			active[c][number(r["host_id"])] = true
+		}
+	}
+	if next.IsZero() {
+		q.exec("DELETE FROM settings WHERE key='next_expiry'")
+	} else {
+		q.set("next_expiry", stamp(next))
+	}
+	// A user editing an exception only changes its own host and CVE.
+	query := "SELECT data,urgent_sent,late_sent FROM findings WHERE status <> 'fixed'"
+	var args []any
+	if cve != "" {
+		query += " AND cve_id=?"
+		args = append(args, cve)
+	}
+	if hostID != 0 {
+		query += " AND host_id=?"
+		args = append(args, hostID)
+	}
+	for _, r := range q.rows(query, args...) {
+		f := readFinding(r)
+		status := "open"
+		a := active[f.CVE]
+		if a[0] || a[f.Host] {
+			status = "exception"
+		}
+		if f.Status != status || status == "open" && q.now.After(f.Due) && r["late_sent"] != "1" {
+			f.Status = status
+			q.save(f, r)
+			if cve == "" {
+				q.audit("system", "api", "refresh", "hosts/"+strconv.FormatInt(f.Host, 10)+"/"+f.CVE)
+			}
+		}
+	}
+}

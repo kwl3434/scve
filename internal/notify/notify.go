@@ -1,0 +1,159 @@
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"mime/quotedprintable"
+	"net"
+	"net/http"
+	netmail "net/mail"
+	"net/smtp"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Target struct {
+	Kind      string `json:"kind"`
+	Lang      string `json:"lang"`
+	DailyTime string `json:"daily_time,omitempty"`
+	URL       string `json:"url,omitempty"`
+	SMTP      string `json:"smtp,omitempty"`
+	Username  string `json:"username,omitempty"`
+	Password  string `json:"password,omitempty"`
+	From      string `json:"from,omitempty"`
+	To        string `json:"to,omitempty"`
+}
+
+type Event struct {
+	Kind    string `json:"kind"`
+	Lang    string `json:"lang"`
+	Payload any    `json:"payload"`
+}
+
+type Sender interface {
+	Send(context.Context, Target, Event) error
+}
+
+type Delivery struct{}
+
+var failed = errors.New("delivery failed")
+
+func (t Target) Valid() bool {
+	if t.Lang != "en" && t.Lang != "ko" && t.Lang != "ja" {
+		return false
+	}
+	if _, err := time.Parse("15:04", t.DailyTime); t.DailyTime != "" && (len(t.DailyTime) != 5 || err != nil) {
+		return false
+	}
+	if t.Kind == "email" {
+		host, port, err := net.SplitHostPort(t.SMTP)
+		if err != nil || host == "" || strings.ContainsAny(host, "@/\r\n ") || t.Password != "" && t.Username == "" {
+			return false
+		}
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
+		for _, addr := range []string{t.From, t.To} {
+			a, err := netmail.ParseAddress(addr)
+			if err != nil || a.Address != addr || strings.ContainsAny(addr, "\r\n") {
+				return false
+			}
+		}
+		return true
+	}
+	u, err := url.Parse(t.URL)
+	return (t.Kind == "webhook" || t.Kind == "slack") && err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
+}
+
+func (Delivery) Send(ctx context.Context, t Target, e Event) error {
+	if !t.Valid() {
+		return failed
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	b, err := json.Marshal(e)
+	if err != nil {
+		return failed
+	}
+	labels := map[string]map[string]string{
+		"ko": {"daily_summary": "일일 요약", "new_urgent": "새 긴급 취약점", "past_due": "조치 기한 지남"},
+		"ja": {"daily_summary": "日次概要", "new_urgent": "新しい緊急脆弱性", "past_due": "対応期限超過"},
+		"en": {"daily_summary": "Daily summary", "new_urgent": "New urgent finding", "past_due": "Past due"},
+	}
+	title := labels[t.Lang][e.Kind]
+	msg := title + "\n" + string(b)
+	if t.Kind == "email" {
+		return mail(ctx, t, title, msg)
+	}
+	if t.Kind == "slack" {
+		b, _ = json.Marshal(map[string]string{"text": strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(msg)})
+	}
+	r, err := http.NewRequestWithContext(ctx, "POST", t.URL, bytes.NewReader(b))
+	if err != nil {
+		return failed
+	}
+	r.Header.Set("Content-Type", "application/json")
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(r)
+	if err != nil {
+		return failed
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return failed
+	}
+	return nil
+}
+
+func mail(ctx context.Context, t Target, title, msg string) error {
+	host, port, _ := net.SplitHostPort(t.SMTP)
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp", t.SMTP)
+	if err != nil {
+		return failed
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	var transport net.Conn = conn
+	if port == "465" {
+		transport = tls.Client(conn, tlsConfig)
+	}
+	c, err := smtp.NewClient(transport, host)
+	if err != nil {
+		return failed
+	}
+	defer c.Close()
+	if port != "465" && c.StartTLS(tlsConfig) != nil {
+		return failed
+	}
+	if t.Username != "" && c.Auth(smtp.PlainAuth("", t.Username, t.Password, host)) != nil {
+		return failed
+	}
+	if c.Mail(t.From) != nil || c.Rcpt(t.To) != nil {
+		return failed
+	}
+	w, err := c.Data()
+	if err != nil {
+		return failed
+	}
+	_, err = fmt.Fprintf(w, "Subject: scve %s\r\nFrom: %s\r\nTo: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", mime.QEncoding.Encode("UTF-8", title), t.From, t.To)
+	if err != nil {
+		return failed
+	}
+	body := quotedprintable.NewWriter(w)
+	if _, err = body.Write([]byte(msg)); err != nil || body.Close() != nil || w.Close() != nil {
+		return failed
+	}
+	// DATA was accepted. A failed QUIT must not duplicate the notification.
+	c.Quit()
+	return nil
+}

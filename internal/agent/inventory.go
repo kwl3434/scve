@@ -1,0 +1,176 @@
+package agent
+
+import (
+	"bytes"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/repo"
+)
+
+type Collector struct {
+	Root    string
+	RPMList io.Reader
+}
+
+type Host struct {
+	Hostname     string `json:"hostname"`
+	MachineID    string `json:"machine_id"`
+	ID           string `json:"id"`
+	Like         string `json:"id_like"`
+	Version      string `json:"version_id"`
+	Codename     string `json:"version_codename"`
+	Pretty       string `json:"pretty_name"`
+	AgentVersion string `json:"agent_version"`
+}
+
+func (h Host) OS() inventory.OS {
+	return inventory.OS{ID: h.ID, IDLike: h.Like, VersionID: h.Version, VersionCodename: h.Codename, PrettyName: h.Pretty}
+}
+
+// PublicRepo strips local config paths and credentials both before transmission
+// and before storing an inventory supplied by another client.
+func PublicRepo(r repo.Repo) (repo.Repo, error) {
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Opaque != "" {
+		return repo.Repo{}, os.ErrInvalid
+	}
+	u.User = nil
+	u.RawQuery, u.Fragment, u.RawFragment = "", "", ""
+	u.ForceQuery = false
+	r.URL = u.String()
+	r.File = ""
+	return r, nil
+}
+
+type Package struct {
+	Name          string `json:"name"`
+	Version       string `json:"version"`
+	Arch          string `json:"arch"`
+	Source        string `json:"source"`
+	SourceVersion string `json:"source_version"`
+	Manager       string `json:"manager"`
+}
+
+type Offer struct {
+	Repo          int      `json:"repo"`
+	Name          string   `json:"name"`
+	Versions      []string `json:"versions"`
+	Source        string   `json:"source"`
+	SourceVersion string   `json:"source_version"`
+}
+
+type Payload struct {
+	Schema   string      `json:"schema"`
+	Host     Host        `json:"host"`
+	Packages []Package   `json:"packages"`
+	Repos    []repo.Repo `json:"repos"`
+	Offers   []Offer     `json:"offers"`
+}
+
+func Inventory(c Collector) (Payload, error) {
+	p := Payload{Schema: "scve.inventory/v1", Packages: []Package{}, Repos: []repo.Repo{}, Offers: []Offer{}}
+	o, pkgs, err := inventory.Collect(c.Root, c.RPMList)
+	apt := o.ID == "debian" || o.ID == "ubuntu"
+	if _, ok := o.Ecosystem(); ok && !apt && c.RPMList == nil && c.Root == "/" {
+		out, e := exec.Command("rpm", "-qa", "--qf", `%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n`).Output()
+		if e != nil {
+			return p, e
+		}
+		o, pkgs, err = inventory.Collect(c.Root, bytes.NewReader(out))
+	}
+	if err != nil {
+		return p, err
+	}
+	root, err := os.OpenRoot(c.Root)
+	if err != nil {
+		return p, err
+	}
+	defer root.Close()
+	mid, err := root.ReadFile("etc/machine-id")
+	if err != nil && (c.Root == "/" || !os.IsNotExist(err)) {
+		return p, err
+	}
+	hostname, _ := os.Hostname()
+	if h, e := root.ReadFile("etc/hostname"); e == nil && strings.TrimSpace(string(h)) != "" {
+		hostname = strings.TrimSpace(string(h))
+	}
+	p.Host = Host{hostname, strings.TrimSpace(string(mid)), o.ID, o.IDLike, o.VersionID, o.VersionCodename, o.PrettyName, "m2"}
+	major, _, _ := strings.Cut(o.VersionID, ".")
+	vars := map[string]string{"releasever": major}
+	for _, v := range pkgs {
+		p.Packages = append(p.Packages, Package{v.Name, v.Version, v.Arch, v.SourceName, v.SourceVersion, v.Manager})
+		if vars["basearch"] == "" && v.Arch != "noarch" && v.Arch != "src" {
+			vars["basearch"] = v.Arch
+		}
+	}
+	var rs []repo.Repo
+	if apt {
+		rs, err = repo.ParseApt(c.Root)
+	} else {
+		rs, err = repo.ParseYum(c.Root, vars)
+	}
+	if err != nil {
+		return p, err
+	}
+	names := inventory.PackageNames(pkgs)
+	for i, r := range rs {
+		r.Location = repo.Classify(r.URL, nil)
+		indexes, _, e := repo.LocalIndexes(c.Root, []repo.Repo{r})
+		if e != nil {
+			return p, e
+		}
+		r, e = PublicRepo(r)
+		if e != nil {
+			return p, e
+		}
+		p.Repos = append(p.Repos, r)
+		for _, idx := range indexes {
+			if err := appendOffers(&p, i, idx, names); err != nil {
+				return p, err
+			}
+		}
+	}
+	sort.Slice(p.Offers, func(i, j int) bool {
+		a, b := p.Offers[i], p.Offers[j]
+		if a.Repo != b.Repo {
+			return a.Repo < b.Repo
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Versions[0] < b.Versions[0]
+	})
+	return p, nil
+}
+
+// M1 has no public index iterator. Read only the Entry fields, without unsafe
+// or a second metadata parser. Fail closed if M1 changes the index layout.
+func appendOffers(p *Payload, i int, idx *repo.Index, names map[string]bool) error {
+	m := reflect.ValueOf(idx).Elem().FieldByName("packages")
+	if !m.IsValid() || m.Type() != reflect.TypeOf(map[string][]repo.Entry{}) {
+		return os.ErrInvalid
+	}
+	iter := m.MapRange()
+	for iter.Next() {
+		name, entries := iter.Key().String(), iter.Value()
+		for j := 0; j < entries.Len(); j++ {
+			v := entries.Index(j)
+			src := v.FieldByName("Source").String()
+			if !names[name] && !names[src] {
+				continue
+			}
+			if src == name {
+				src = ""
+			}
+			p.Offers = append(p.Offers, Offer{i, name, []string{v.FieldByName("Version").String()}, src, v.FieldByName("SourceVersion").String()})
+		}
+	}
+	return nil
+}

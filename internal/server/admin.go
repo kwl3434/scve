@@ -1,0 +1,285 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kwl3434/scve/internal/notify"
+	"github.com/kwl3434/scve/internal/risk"
+)
+
+type policy struct {
+	HighEPSS float64 `json:"high_epss"`
+	Urgent   int     `json:"urgent_hours"`
+	High     int     `json:"high_hours"`
+	Normal   int     `json:"normal_hours"`
+}
+
+func (p policy) risk() risk.Policy {
+	return risk.Policy{HighEPSS: p.HighEPSS, UrgentDue: time.Duration(p.Urgent) * time.Hour, HighDue: time.Duration(p.High) * time.Hour, NormalDue: time.Duration(p.Normal) * time.Hour}
+}
+
+type settings struct {
+	Targets []notify.Target `json:"notification_targets"`
+	Policy  policy          `json:"policy"`
+}
+
+func (q *request) settings() settings {
+	cfg := settings{[]notify.Target{}, policy{0.1, 24, 168, 720}}
+	if r := q.one("SELECT value FROM settings WHERE key='config'"); r != nil {
+		check(json.Unmarshal([]byte(r["value"]), &cfg))
+	}
+	return cfg
+}
+
+func (q *request) set(k, v string) {
+	q.exec("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", k, v)
+}
+
+func (q *request) preferences() any {
+	cfg := q.settings()
+	if q.Method == "PATCH" {
+		prev := cfg.Policy
+		// Decode into a fresh target slice so omitted credentials cannot carry over.
+		old := cfg.Targets
+		cfg.Targets = nil
+		q.decode(&cfg)
+		if cfg.Targets == nil {
+			cfg.Targets = old
+		} else {
+			for _, t := range cfg.Targets {
+				if !t.Valid() {
+					fail(400)
+				}
+			}
+			q.exec("DELETE FROM deliveries")
+			q.exec("DELETE FROM settings WHERE key LIKE 'daily-%'")
+		}
+		p := cfg.Policy
+		if p.HighEPSS < 0 || p.HighEPSS > 1 || min(p.Urgent, p.High, p.Normal) < 1 || max(p.Urgent, p.High, p.Normal) > 876000 {
+			fail(400)
+		}
+		q.set("config", jsonText(cfg))
+		q.rematch = prev != p
+	} else if q.Method != "GET" {
+		fail(405)
+	}
+	for i := range cfg.Targets {
+		cfg.Targets[i].URL = ""
+		cfg.Targets[i].Password = ""
+		cfg.Targets[i].Username = ""
+	}
+	return object{
+		"notification_targets": cfg.Targets,
+		"policy":               cfg.Policy,
+		"delivery_failures":    objects(q.rows("SELECT target,attempts,retry_at FROM deliveries WHERE attempts>0"), "target", "attempts", "retry_at"),
+		"rematch_error":        q.one("SELECT value FROM settings WHERE key='rematch_error'")["value"],
+		"update_status":        q.one("SELECT value FROM settings WHERE key='update_status'")["value"],
+	}
+}
+
+func (q *request) admin(base string) any {
+	id := q.id
+	switch q.Method {
+	case "GET":
+		if id != "" {
+			fail(404)
+		}
+		switch base {
+		case "settings":
+			return q.preferences()
+		case "teams":
+			return objects(q.rows("SELECT id,name FROM teams ORDER BY id"), "id")
+		case "tokens":
+			return objects(q.rows("SELECT id,kind,scope,group_name AS 'group',host_id,created_by,expires_at,last_used FROM tokens ORDER BY id"), "id", "host_id", "created_by")
+		case "users":
+			out := []object{}
+			for _, u := range q.rows("SELECT id,name,role,language,disabled FROM users ORDER BY id") {
+				ids := []int64{}
+				for _, r := range q.rows("SELECT team_id FROM team_members WHERE user_id=?", u["id"]) {
+					ids = append(ids, number(r["team_id"]))
+				}
+				out = append(out, object{"id": number(u["id"]), "name": u["name"], "team_ids": ids, "role": u["role"], "language": u["language"], "disabled": u["disabled"] == "1"})
+			}
+			return out
+		}
+	case "DELETE":
+		if id == "" {
+			fail(404)
+		}
+		switch base {
+		case "tokens":
+			q.exec("DELETE FROM tokens WHERE id=?", id)
+		case "teams":
+			q.exec("DELETE FROM teams WHERE id=?", id)
+		case "users":
+			if number(id) == q.uid {
+				fail(403)
+			}
+			q.revokeUserAccess(number(id))
+			q.exec("DELETE FROM users WHERE id=?", id)
+		default:
+			fail(405)
+		}
+		q.status = 204
+		return nil
+	case "PATCH", "POST":
+		if base == "settings" && id == "" {
+			return q.preferences()
+		}
+		if (id == "") != (q.Method == "POST") {
+			fail(405)
+		}
+		if id == "" {
+			q.status = 201
+		}
+		switch base {
+		case "tokens":
+			if id != "" {
+				fail(405)
+			}
+			var b struct {
+				Kind    string     `json:"kind"`
+				Scope   string     `json:"scope"`
+				Group   string     `json:"group"`
+				Expires *time.Time `json:"expires_at"`
+			}
+			q.decode(&b)
+			if b.Kind == "enroll" {
+				return q.issue("enroll", "agent", b.Group, stamp(q.now.Add(24*time.Hour)))
+			}
+			if b.Kind != "api" || !slices.Contains([]string{"read", "act"}, b.Scope) {
+				fail(400)
+			}
+			var exp any
+			if b.Expires != nil {
+				if !b.Expires.After(q.now) {
+					fail(400)
+				}
+				exp = stamp(*b.Expires)
+			}
+			return q.issue("api", b.Scope, "", exp)
+		case "teams":
+			var b struct {
+				Name string `json:"name"`
+			}
+			q.decode(&b)
+			if strings.TrimSpace(b.Name) == "" {
+				fail(400)
+			}
+			if q.one("SELECT id FROM teams WHERE name=? AND id<>?", b.Name, id) != nil {
+				fail(409)
+			}
+			if id == "" {
+				return object{"id": q.exec("INSERT INTO teams(name) VALUES(?)", b.Name), "name": b.Name}
+			}
+			if q.one("SELECT id FROM teams WHERE id=?", id) == nil {
+				fail(404)
+			}
+			q.exec("UPDATE teams SET name=? WHERE id=?", b.Name, id)
+			return object{"id": number(id), "name": b.Name}
+		case "users":
+			return q.user()
+		}
+	}
+	fail(405)
+	return nil
+}
+
+func (s *Server) stageImport(r *http.Request) (string, int) {
+	var src io.Reader = r.Body
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			return "", bodyError(err)
+		}
+		defer f.Close()
+		src = f
+	}
+	f, err := os.CreateTemp(s.DataDir, "upload-*")
+	if err != nil {
+		return "", 500
+	}
+	_, err = io.Copy(f, src)
+	closeErr := f.Close()
+	if err != nil {
+		return f.Name(), bodyError(err)
+	}
+	if closeErr != nil {
+		return f.Name(), 500
+	}
+	return f.Name(), 0
+}
+
+func (q *request) update() any {
+	ecos := q.URL.Query()["ecosystem"]
+	switch q.id {
+	case "update":
+		if q.ContentLength != 0 {
+			var b struct {
+				Ecosystems []string `json:"ecosystems"`
+			}
+			q.decode(&b)
+			ecos = append(ecos, b.Ecosystems...)
+		}
+		if len(ecos) == 0 {
+			for _, h := range q.rows("SELECT DISTINCT ecosystem FROM hosts") {
+				ecos = append(ecos, h["ecosystem"])
+			}
+		}
+		if len(ecos) == 0 {
+			fail(400)
+		}
+		for _, eco := range ecos {
+			bucket, release, _ := strings.Cut(eco, ":")
+			if release == "" || !slices.Contains([]string{"Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat"}, bucket) {
+				fail(400)
+			}
+		}
+		if q.one("SELECT value FROM settings WHERE key='pending_update'") != nil {
+			fail(409)
+		}
+		q.set("pending_update", jsonText(ecos))
+		q.set("update_status", "queued")
+		q.rematch = true
+	case "import":
+		if q.one("SELECT value FROM settings WHERE key='pending_update'") != nil {
+			fail(409)
+		}
+		ecos = append(ecos, q.PostForm["ecosystem"]...)
+		if len(ecos) == 0 {
+			fail(400)
+		}
+		q.importEcosystems = ecos
+	default:
+		fail(404)
+	}
+	q.status = 202
+	return object{"rematch": "queued"}
+}
+
+// M1 validates and replaces the archive outside the SQLite transaction. Once
+// it succeeds, record and schedule the change even if the client disconnected.
+func (q *request) importArchive(path string) error {
+	importErr := q.feeds.Import(path, q.importEcosystems)
+	err := q.transaction(q.ctx, func(done *request) {
+		if importErr != nil {
+			done.audit(q.actor, q.via, "import-failed", q.path)
+			return
+		}
+		done.audit(q.actor, q.via, q.Method, q.path)
+		done.rematch = true
+	})
+	if err != nil {
+		return err
+	}
+	if importErr != nil {
+		return failure(400)
+	}
+	return nil
+}
