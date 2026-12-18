@@ -119,7 +119,7 @@ func leftAsTx(c Change, snap, cur pkgState) bool {
 
 func inPlan(c Change, plan []Change) bool {
 	for _, p := range plan {
-		if samePkg(p.Name, p.Arch, c.Name, c.Arch) {
+		if p == c {
 			return true
 		}
 	}

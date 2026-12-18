@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -122,8 +123,15 @@ func patchMain(command string, args []string) (code int) {
 	}
 	cfg, err := patch.LoadLocalConfig(patch.LocalConfigPath)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, o.t("patch.configUnsafe", patch.LocalConfigPath))
-		fmt.Fprintln(os.Stderr, o.t("patch.detail", err.Error()))
+		detail := patch.ErrorText(o.lang, err)
+		if f.json {
+			f.output.Value = map[string]any{"exit_code": exitRefused, "reason": "patch.configUnsafe", "detail": detail}
+		} else {
+			fmt.Fprintln(os.Stderr, o.t("patch.configUnsafe", patch.LocalConfigPath))
+			if !errors.Is(err, patch.ErrUnsafeConfig) {
+				fmt.Fprintln(os.Stderr, o.t("patch.detail", detail))
+			}
+		}
 		return exitRefused
 	}
 	eng := patch.HostEngine(f.stateDir, cfg, o.suffixes)
@@ -278,7 +286,7 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 			offers, err = patch.OffersForFix(ctx, lister, src, names)
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
 			return exitError
 		}
 		var sk []patch.Skipped
@@ -319,7 +327,7 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 	}
 	ptx, err := eng.Plan(ctx, req)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
 		return exitError
 	}
 	report.Tx = ptx.Report(o.lang)
@@ -369,6 +377,17 @@ func (o options) printSkipped(skipped []patch.Skipped) {
 
 func (o options) printPlan(pmName string, targets []patch.Target, skipped []patch.Skipped, ptx patch.Tx) {
 	fmt.Println(o.t("patch.planTitle", pmName))
+	for _, ev := range ptx.Events {
+		if ev.DetailKey == "patch.commandsSkipped" {
+			fmt.Println(ev.Text(o.lang))
+			// List checks by their configuration index. Arguments may contain credentials.
+			for i, c := range ptx.Request.Checks {
+				if c.Kind == "command" {
+					fmt.Printf("  #%d  %s\n", i+1, c.Kind)
+				}
+			}
+		}
+	}
 	for _, t := range targets {
 		fmt.Println(o.t("patch.planRow", t.Pkg.Name, o.version(t.From), t.Pkg.Version, o.t(repo.Classify(t.Repo, o.suffixes))))
 	}
@@ -433,7 +452,7 @@ func (o options) printResult(tx patch.Tx, err error) {
 		fmt.Println(o.t("patch.reboot"))
 	}
 	if err != nil && tx.State != patch.StateRefused {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
 	}
 }
 
@@ -461,7 +480,7 @@ func (o options) rollbackCommand(ctx context.Context, eng *patch.Engine, f patch
 	if f.last {
 		list, err := eng.List()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
 			return exitError
 		}
 		for _, tx := range list {
@@ -477,7 +496,7 @@ func (o options) rollbackCommand(ctx context.Context, eng *patch.Engine, f patch
 	}
 	tx, err := eng.Get(id)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
 		return exitError
 	}
 	fmt.Println(o.t("patch.result", tx.ID, o.state(tx.State)))
@@ -493,7 +512,7 @@ func (o options) rollbackCommand(ctx context.Context, eng *patch.Engine, f patch
 	}
 	if code := patch.RecoveryCode(recovered, err); code != 0 {
 		if err != nil {
-			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
 		}
 		return code
 	}
@@ -511,7 +530,7 @@ func (o options) txCommand(eng *patch.Engine, command string, f patchFlags) int 
 	if command == "tx list" {
 		list, err := eng.List()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
 			return exitError
 		}
 		if f.json {
@@ -540,7 +559,7 @@ func (o options) txCommand(eng *patch.Engine, command string, f patchFlags) int 
 	}
 	tx, err := eng.Get(f.id)
 	if err != nil {
-		detail := patch.PublicDiagnostic(err.Error())
+		detail := patch.ErrorText(o.lang, err)
 		if f.json {
 			f.output.Value = map[string]any{"exit_code": exitError, "reason": patch.ReasonJournal, "detail": o.t(patch.ReasonJournal) + " " + detail}
 		} else {

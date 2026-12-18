@@ -79,6 +79,7 @@ type Request struct {
 }
 
 type Event struct {
+	CauseKey  string    `json:"cause_key,omitempty"`
 	DetailKey string    `json:"detail_key,omitempty"`
 	Params    []string  `json:"params,omitempty"`
 	Time      time.Time `json:"time"`
@@ -88,6 +89,12 @@ type Event struct {
 }
 
 type Tx struct {
+	Schema           int      `json:"schema"`
+	InternalSuffixes []string `json:"internal_suffixes,omitempty"`
+	BeforeRestore    []Pkg    `json:"before_restore"`
+	RestartFailures  []string `json:"restart_failures,omitempty"`
+	RebootOnly       []string `json:"reboot_only,omitempty"`
+
 	Digests         map[string]string `json:"digests,omitempty"`
 	ManualRollback  bool              `json:"manual_rollback,omitempty"`
 	ScopeUnknown    bool              `json:"scope_unknown,omitempty"`
@@ -149,6 +156,9 @@ const (
 	StateUnhealthyBefore  = "unhealthy-before"
 	StateAborted          = "aborted"
 	StateRollingBack      = "rolling-back"
+	StateRestartAfter     = "restarting-after-rollback"
+	StateCheckAfter       = "checking-after-rollback"
+	StateHookAfter        = "hook-after-rollback"
 	StateRolledBack       = "rolled-back"
 	StateRollbackFailed   = "rollback-failed"
 	StateFailedNeedsHuman = "failed-needs-human"
@@ -180,6 +190,7 @@ const (
 	ReasonHeld            = "patch.reason.held"
 	ReasonNotOffered      = "patch.reason.not-offered"
 	ReasonPackageManager  = "patch.reason.package-manager"
+	ReasonLaunchFailed    = "patch.reason.launch-failed"
 	ReasonSpaceUnknown    = "patch.reason.space-unknown"
 	ReasonUnfinished      = "patch.reason.unfinished"
 	ReasonSpace           = "patch.reason.space"

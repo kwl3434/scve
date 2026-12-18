@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -41,12 +40,13 @@ func (e *Engine) newID() string {
 // directory (where the OS supports it).
 func (e *Engine) save(tx *Tx) error {
 	if !validID.MatchString(tx.ID) {
-		return fmt.Errorf("invalid tx id %q", tx.ID)
+		return detailError("patch.invalidJournal", tx.ID)
 	}
 	dir := e.txDir(tx.ID)
 	if err := durableDir(dir); err != nil {
 		return err
 	}
+	tx.Schema = 1
 	b, err := json.MarshalIndent(tx, "", "  ")
 	if err != nil {
 		return err
@@ -59,7 +59,7 @@ func durableDir(dir string) error { return makeDurable(dir, syncDir) }
 func makeDurable(dir string, flush func(string) error) error {
 	if info, err := os.Stat(dir); err == nil {
 		if !info.IsDir() {
-			return fmt.Errorf("%s: not a directory", dir)
+			return detailError("patch.invalidDir", dir)
 		}
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -101,30 +101,58 @@ func writeAtomic(path string, data []byte, flush func(string) error) error {
 
 func (e *Engine) load(id string) (Tx, error) {
 	if !validID.MatchString(id) {
-		return Tx{}, fmt.Errorf("%w: %s", ErrNotFound, e.journal(id))
+		return Tx{}, &diagnostic{key: "patch.notFound", params: []string{e.journal(id)}, cause: ErrNotFound}
 	}
 	b, err := readFile(e.journal(id))
 	if errors.Is(err, fs.ErrNotExist) {
-		return Tx{}, fmt.Errorf("%w: %s", ErrNotFound, e.journal(id))
+		return Tx{}, &diagnostic{key: "patch.notFound", params: []string{e.journal(id)}, cause: ErrNotFound}
 	}
 	if err != nil {
 		return Tx{}, err
 	}
 	var tx Tx
 	if err := json.Unmarshal(b, &tx); err != nil {
-		return Tx{}, fmt.Errorf("journal %s: %w", e.journal(id), err)
+		return Tx{}, detailError("patch.invalidJournal", e.journal(id))
 	}
 	if tx.ID != id {
-		return Tx{}, fmt.Errorf("%s: journal id mismatch", e.journal(id))
+		return Tx{}, detailError("patch.journalID", e.journal(id))
 	}
-	if !Terminal(tx.State) {
-		switch tx.State {
-		case StateCheckingBefore, StateSnapshot, StateFetching, StateInstalling, StateRestarting, StateChecking, StateRollingBack:
-		default:
-			return Tx{}, fmt.Errorf("%s: invalid journal state", e.journal(id))
-		}
+	if tx.Schema != 1 || !validJournal(&tx) {
+		return Tx{}, detailError("patch.invalidJournal", e.journal(id))
 	}
 	return tx, nil
+}
+
+// A missing snapshot must never be interpreted as an empty machine.
+func validJournal(tx *Tx) bool {
+	switch tx.State {
+	case StateCheckingBefore, StateSnapshot, StateRefused, StateUnhealthyBefore, StateAborted:
+		return true
+	case StateFetching, StateInstalling, StateRestarting, StateChecking, StateRollingBack,
+		StateRestartAfter, StateCheckAfter, StateHookAfter, StateDone, StateFailedNeedsHuman, StateRollbackFailed, StateRolledBack:
+		if !validSnapshot(tx.Snapshot) || len(tx.Request.Targets) == 0 {
+			return false
+		}
+		for _, p := range tx.Request.Targets {
+			if !validTarget(p) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func validSnapshot(list []Pkg) bool {
+	if len(list) == 0 {
+		return false
+	}
+	for _, p := range list {
+		if p.Name == "" || p.Arch == "" || p.Version == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // Get returns the journal of one tx.
@@ -218,7 +246,7 @@ func (e *Engine) retention() {
 // lock file left by a crash does not block later transactions.
 func (e *Engine) lock() (func(), error) {
 	if e.StateDir == "" {
-		return nil, errors.New("no state directory")
+		return nil, detailError("patch.invalidDir", "-")
 	}
 	if err := durableDir(e.StateDir); err != nil {
 		return nil, err

@@ -254,7 +254,7 @@ func TestPolicyOnFetchAndRestore(t *testing.T) {
 	for _, name := range []string{"apt", "dnf", "yum"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			r := &stubRunner{}
+			r := &stubRunner{out: map[string][]byte{"dnf config-manager": []byte("[corp]\nenabled = 1\nbaseurl = http://mirror.corp/repo\n")}}
 			var pm PackageManager
 			spec := "--enablerepo=corp"
 			p := Pkg{"foo", "x86_64", "0:1-1"}
@@ -286,6 +286,12 @@ func TestPolicyOnFetchAndRestore(t *testing.T) {
 			}
 			count := 0
 			for _, call := range r.calls {
+				if call.args[0] == "config-manager" {
+					if !slices.Contains(call.args, "--cacheonly") {
+						t.Fatal("repository inspection must stay offline")
+					}
+					continue
+				}
 				if call.args[0] == "--version" {
 					continue
 				}

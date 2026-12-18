@@ -2,10 +2,12 @@ package patch
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/kwl3434/scve/internal/i18n"
@@ -28,16 +30,29 @@ func (ev Event) Text(lang string) string {
 	}
 	if strings.HasPrefix(ev.DetailKey, "patch.reason.") || ev.DetailKey == "patch.event.restore" || ev.DetailKey == "patch.event.verify" {
 		text := i18n.T(lang, ev.DetailKey)
+		if ev.CauseKey == ev.DetailKey {
+			return text
+		}
+		if ev.CauseKey != "" {
+			return text + " " + formatDetail(lang, ev.CauseKey, ev.Params)
+		}
 		if len(ev.Params) > 0 {
 			text += " " + strings.Join(ev.Params, ", ")
 		}
 		return text
 	}
-	args := make([]any, len(ev.Params))
-	for i, p := range ev.Params {
+	return formatDetail(lang, ev.DetailKey, ev.Params)
+}
+
+func formatDetail(lang, key string, params []string) string {
+	if key == "patch.commandExit" && len(params) == 3 {
+		return strings.TrimSpace(i18n.T(lang, key, params[0], params[1]) + " " + params[2])
+	}
+	args := make([]any, len(params))
+	for i, p := range params {
 		args[i] = p
 	}
-	return i18n.T(lang, ev.DetailKey, args...)
+	return i18n.T(lang, key, args...)
 }
 
 // Package-manager diagnostics can echo a repository URL or option.
@@ -86,4 +101,54 @@ func (tx Tx) Report(lang string) Tx {
 		tx.Request.Sources.Repos[i].URL = PublicURL(r.URL)
 	}
 	return tx
+}
+
+type diagnostic struct {
+	key    string
+	params []string
+	cause  error
+}
+
+func detailError(key string, params ...string) *diagnostic {
+	return &diagnostic{key: key, params: params}
+}
+func (d *diagnostic) Error() string { return formatDetail("en", d.key, d.params) }
+func (d *diagnostic) Unwrap() error { return d.cause }
+
+func errorDetail(err error) (string, []string) {
+	var d *diagnostic
+	var ce *cmdError
+	switch {
+	case errors.As(err, &d):
+		return d.key, slices.Clone(d.params)
+	case errors.Is(err, ErrBusy):
+		return ReasonTxRunning, nil
+	case errors.Is(err, ErrUnsafeConfig):
+		return "patch.configUnsafe", []string{LocalConfigPath}
+	case errors.As(err, &ce):
+		return "patch.commandExit", []string{ce.name, strconv.Itoa(ce.code), ce.tail()}
+	case errors.Is(err, ErrDBLocked):
+		return ReasonDBLocked, nil
+	}
+	return "", []string{err.Error()}
+}
+
+// ErrorText localizes scve diagnostics. External diagnostics are data.
+func ErrorText(lang string, err error) string {
+	if err == nil {
+		return ""
+	}
+	key, p := errorDetail(err)
+	if key == "" {
+		return PublicDiagnostic(p[0])
+	}
+	return PublicDiagnostic(formatDetail(lang, key, p))
+}
+
+func (e *Engine) errorEvent(tx *Tx, step, key string, err error) {
+	cause, params := errorDetail(err)
+	e.message(tx, step, "failed", key, params...)
+	ev := &tx.Events[len(tx.Events)-1]
+	ev.CauseKey = cause
+	ev.Detail = ev.Text("en")
 }

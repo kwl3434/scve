@@ -40,6 +40,10 @@ func (a *apt) metadata(ctx context.Context, f string) (Pkg, error) {
 	if !ValidName(p.Name) || !ValidName(p.Arch) || !ValidName(p.Version) {
 		return Pkg{}, os.ErrInvalid
 	}
+	// -f only checks control.tar. Decompress data.tar through EOF as well.
+	if _, err := run(ctx, a.run, aptEnv, "", "dpkg-deb", "--fsys-tarfile", f); err != nil {
+		return Pkg{}, err
+	}
 	return p, nil
 }
 
@@ -93,13 +97,13 @@ func (e *Engine) oldFile(ctx context.Context, tx *Tx, c Change) string {
 	if f == "" {
 		return ""
 	}
-	if r, ok := e.PM.(archiveReader); ok && !matchesArchive(ctx, r, f, Pkg{c.Name, c.Arch, c.From}) {
-		return ""
-	}
 	if want := tx.Digests[f]; want != "" {
 		if got, err := digest(f); err != nil || got != want {
 			return ""
 		}
+	}
+	if r, ok := e.PM.(archiveReader); ok && !matchesArchive(ctx, r, f, Pkg{c.Name, c.Arch, c.From}) {
+		return ""
 	}
 	return f
 }
@@ -108,13 +112,13 @@ func (e *Engine) oldFile(ctx context.Context, tx *Tx, c Change) string {
 // by a failed download can never be mistaken for a successful retry.
 func saveArchive(ctx context.Context, r archiveReader, dir string, p Pkg, cache string, download func(string) error) (string, error) {
 	if f := findIn(dir, p); f != "" {
-		if validCached(ctx, r, f, p) {
+		if matchesArchive(ctx, r, f, p) {
 			return f, nil
 		}
 		return "", nil
 	}
 	src := cache
-	if src == "" || !validCached(ctx, r, src, p) {
+	if src == "" || !matchesArchive(ctx, r, src, p) {
 		stage, err := os.MkdirTemp(dir, ".fetch-")
 		if err != nil {
 			return "", err
@@ -142,18 +146,4 @@ func saveArchive(ctx context.Context, r archiveReader, dir string, p Pkg, cache 
 		return "", err
 	}
 	return f, nil
-}
-
-// apt-get download verifies the repository checksum. For an existing deb
-// also walk its compressed payload; -f alone only reads control.tar.
-// https://manpages.debian.org/bookworm/dpkg/dpkg-deb.1.en.html
-func validCached(ctx context.Context, r archiveReader, f string, p Pkg) bool {
-	if !matchesArchive(ctx, r, f, p) {
-		return false
-	}
-	if a, ok := r.(*apt); ok {
-		_, err := run(ctx, a.run, aptEnv, "", "dpkg-deb", "--contents", f)
-		return err == nil
-	}
-	return true
 }

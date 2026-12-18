@@ -24,6 +24,14 @@ const (
 // may point only to loopback or to one of them.
 var interfaceAddrs = net.InterfaceAddrs
 
+func validTarget(t Pkg) bool {
+	name, arch := splitArch(t.Name, t.Arch)
+	if _, suffix, ok := strings.Cut(t.Name, ":"); ok && suffix != arch {
+		return false
+	}
+	return ValidName(name) && ValidName(arch) && !strings.Contains(arch, ":") && ValidName(t.Version)
+}
+
 // validateRequest checks targets and checks before any package-manager call.
 // It returns a reason key and a detail, or "" when the request is valid.
 func validateRequest(r Request) (string, string) {
@@ -31,7 +39,7 @@ func validateRequest(r Request) (string, string) {
 		return ReasonNoTargets, ""
 	}
 	for _, t := range r.Targets {
-		if !ValidName(t.Name) || !ValidName(t.Version) || (t.Arch != "" && !ValidName(t.Arch)) {
+		if !validTarget(t) {
 			return ReasonInvalidTarget, fmt.Sprintf("%q=%q (%q)", t.Name, t.Version, t.Arch)
 		}
 	}
@@ -159,6 +167,22 @@ func runnableLater(c Check) bool {
 
 // probe runs one check once.
 func (e *Engine) probe(ctx context.Context, c Check) (bool, string) {
+	// Keep server checks independent of DNS and /etc/hosts, even after recovery.
+	if !c.Local {
+		if host, port, err := net.SplitHostPort(c.Addr); err == nil && strings.EqualFold(host, "localhost") {
+			c.Addr = net.JoinHostPort("127.0.0.1", port)
+		}
+		if u, err := url.Parse(c.URL); err == nil && strings.EqualFold(u.Hostname(), "localhost") {
+			// Preserve HTTP virtual hosting and TLS identity while dialing the literal IP.
+			ctx = context.WithValue(ctx, localAuthority{}, u.Host)
+			port := u.Port()
+			u.Host = "127.0.0.1"
+			if port != "" {
+				u.Host = net.JoinHostPort(u.Host, port)
+			}
+			c.URL = u.String()
+		}
+	}
 	switch c.Kind {
 	case "unit":
 		active, err := e.Svc.Active(ctx, c.Unit)
@@ -263,7 +287,7 @@ func (e *Engine) soak(ctx context.Context, checks []Check, soak time.Duration) (
 			}
 			ok, seen := results[httpKey(c)]
 			if !seen {
-				ok, _ = e.probe(ctx, Check{Kind: "http", URL: c.URL, Insecure: c.Insecure})
+				ok, _ = e.probe(ctx, c)
 				if ctx.Err() != nil {
 					return "", true
 				}

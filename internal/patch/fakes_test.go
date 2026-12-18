@@ -162,8 +162,15 @@ type fakePM struct {
 	calls          []pmCall
 	multi          map[string]bool // names installed side by side (kernels): one entry per version
 	downloadSize   uint64          // what DownloadSize reports (errs["DownloadSize"] makes it unknown)
+	// reuseExisting makes Fetch keep a package file that is already in the
+	// target directory instead of downloading it again (what a backend does
+	// when it finds a matching file it saved earlier).
+	reuseExisting bool
 
 	onFetch, onInstall, onRestore func(ctx context.Context)
+	// beforeRestore sees the arguments of Restore before anything is applied;
+	// changes it makes to the installed set happen inside the same transaction.
+	beforeRestore func(files []string, remove []patch.Pkg)
 }
 
 func newFakePM(t *testing.T, clk *fakeClock, name, ext string) *fakePM {
@@ -477,6 +484,11 @@ func (p *fakePM) Fetch(ctx context.Context, dir string, pkgs []patch.Pkg) ([]str
 			continue
 		}
 		path := filepath.Join(dir, pkgFile(p.ext, x))
+		if p.reuseExisting && fileExists(path) {
+			p.files[filepath.Base(path)] = x
+			files = append(files, path)
+			continue
+		}
 		if err := os.WriteFile(path, []byte("fake package "+x.Name+" "+x.Version+"\n"), 0o644); err != nil {
 			return files, missing, err
 		}
@@ -530,10 +542,13 @@ func (p *fakePM) Restore(ctx context.Context, files []string, remove []patch.Pkg
 		return err
 	}
 	p.mu.Lock()
-	hook := p.onRestore
+	hook, before := p.onRestore, p.beforeRestore
 	p.mu.Unlock()
 	if hook != nil {
 		hook(ctx)
+	}
+	if before != nil {
+		before(slices.Clone(files), slices.Clone(remove))
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -653,7 +668,15 @@ type fakeSvc struct {
 	onRestart   func(unit, phase string)
 	counts      map[string]int
 	calls       []svcCall
+	// txUnit answers Active for the transient units scve runs package
+	// changes in ("scve-tx-<id>-<step>", spec "Rules added after the second
+	// review"). nil: such a unit is not running (systemctl is-active prints
+	// "inactive" for a unit that does not exist). These calls are recorded as
+	// "TxUnitActive" so they do not count as health checks.
+	txUnit func(unit string, n int) bool
 }
+
+const txUnitPrefix = "scve-tx-"
 
 func (s *fakeSvc) record(c svcCall) {
 	c.Time = s.clk.Now()
@@ -719,6 +742,19 @@ func (s *fakeSvc) Active(ctx context.Context, unit string) (bool, error) {
 		return false, err
 	}
 	phase := s.pm.phase()
+	if strings.HasPrefix(unit, txUnitPrefix) {
+		s.mu.Lock()
+		k := "txunit\x00" + unit
+		s.counts[k]++
+		n := s.counts[k]
+		fn := s.txUnit
+		s.mu.Unlock()
+		s.record(svcCall{Method: "TxUnitActive", Unit: unit, Phase: phase})
+		if fn == nil {
+			return false, nil
+		}
+		return fn(unit, n), nil
+	}
 	s.mu.Lock()
 	k := unit + "\x00" + phase
 	s.counts[k]++
@@ -765,6 +801,7 @@ type fakeProber struct {
 	port    func(addr, phase string, n int) error       // nil: open
 	command func(argv []string, phase string, n int) error
 	onProbe func(kind, target, phase string, n int)
+	onHook  func(argv []string) // called before a hook seen through Command runs
 	counts  map[string]int
 	calls   []probeCall
 	hooks   [][]string // hook argv seen through Command (if the engine runs hooks that way)
@@ -833,7 +870,11 @@ func (f *fakeProber) Command(ctx context.Context, argv []string) error {
 	if marker, mode, ok := hookFromArgv(argv); ok {
 		f.mu.Lock()
 		f.hooks = append(f.hooks, slices.Clone(argv))
+		hook := f.onHook
 		f.mu.Unlock()
+		if hook != nil {
+			hook(slices.Clone(argv))
+		}
 		return runHook(marker, mode)
 	}
 	phase, n := f.note("command", strings.Join(argv, " "), false)
@@ -1281,16 +1322,51 @@ func liveJournal(t *testing.T, dir string) patch.Tx {
 	return live[0]
 }
 
+// writeJournal writes the journal the current engine would write: the Tx as
+// JSON with "schema": 1 (spec "Rules added after the second review": a
+// journal without it is corrupt).
 func writeJournal(t *testing.T, dir string, tx patch.Tx) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, "tx", tx.ID), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.MarshalIndent(tx, "", "  ")
+	writeJournalFields(t, dir, tx, map[string]any{"schema": 1})
+}
+
+// writeJournalFields writes the Tx as JSON after setting (non-nil value) or
+// deleting (nil value) top-level fields, for journals of other formats.
+func writeJournalFields(t *testing.T, dir string, tx patch.Tx, fields map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(tx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(journalPath(dir, tx.ID), b, 0o644); err != nil {
+	m := map[string]any{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range fields {
+		if v == nil {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+	}
+	writeRawJournal(t, dir, tx.ID, m)
+}
+
+// writeRawJournal writes v (JSON-encoded unless it is already []byte) as
+// StateDir/tx/<id>/tx.json.
+func writeRawJournal(t *testing.T, dir, id string, v any) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "tx", id), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, ok := v.([]byte)
+	if !ok {
+		var err error
+		if b, err = json.MarshalIndent(v, "", "  "); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(journalPath(dir, id), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

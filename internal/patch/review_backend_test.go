@@ -93,6 +93,9 @@ func (r *reviewRunner) Run(ctx context.Context, name string, args, env []string,
 			out = []byte(r.dnfVersion)
 			break
 		}
+		if slices.Contains(args, "config-manager") {
+			out = []byte("[corp-baseos]\nenabled = 1\nbaseurl = http://mirror.corp/rocky/9/BaseOS/x86_64/os/\n")
+		}
 		if base == "yumdownloader" || slices.Contains(args, "download") {
 			target := optValue(args, "--destdir")
 			if target == "" {
@@ -291,6 +294,10 @@ func (r *reviewRunner) dpkgDeb(args []string) ([]byte, int) {
 		return []byte(b.String()), 0
 	case "info":
 		return []byte(whole()), 0
+	case "":
+		if slices.Contains(args, "--fsys-tarfile") {
+			return nil, 0
+		}
 	case "show":
 		s := debFieldRef.ReplaceAllStringFunc(format, func(x string) string { return value(x[2 : len(x)-1]) })
 		return []byte(strings.NewReplacer(`\t`, "\t", `\n`, "\n", `\\`, `\`).Replace(s)), 0
@@ -509,7 +516,9 @@ func TestReviewRule_AptSourcesComeFromHost(t *testing.T) {
 			_, err := pm.Plan(context.Background(), s, targets)
 			return err
 		}},
-		{"Install", func(pm patch.PackageManager, s patch.Sources) error { return pm.Install(context.Background(), s, targets) }},
+		{"Install", func(pm patch.PackageManager, s patch.Sources) error {
+			return pm.Install(context.Background(), s, targets)
+		}},
 	}
 	for _, c := range cases {
 		for _, op := range ops {
@@ -599,7 +608,9 @@ func TestReviewRule_DnfReposComeFromHost(t *testing.T) {
 			_, err := pm.Plan(context.Background(), s, targets)
 			return err
 		}},
-		{"Install", func(pm patch.PackageManager, s patch.Sources) error { return pm.Install(context.Background(), s, targets) }},
+		{"Install", func(pm patch.PackageManager, s patch.Sources) error {
+			return pm.Install(context.Background(), s, targets)
+		}},
 	}
 	for _, yum := range []bool{false, true} {
 		tool := "dnf"
@@ -618,6 +629,12 @@ func TestReviewRule_DnfReposComeFromHost(t *testing.T) {
 					var calls []rrCall
 					for _, call := range run.callsOf("dnf", "dnf5", "yum") {
 						if len(call.Args) > 0 && call.Args[0] == "--version" {
+							continue
+						}
+						if slices.Contains(call.Args, "config-manager") {
+							if !slices.Contains(call.Args, "--cacheonly") || slices.Contains(call.Args, "--disablerepo=*") {
+								t.Fatal("invalid repository inspection")
+							}
 							continue
 						}
 						calls = append(calls, call)

@@ -1,7 +1,7 @@
 package patch
 
 import (
-	"path"
+	"regexp"
 	"strings"
 
 	"github.com/kwl3434/scve/internal/match"
@@ -34,7 +34,62 @@ func parseVersionlock(b []byte) []string {
 	return rules
 }
 
-func glob(pattern, value string) bool { ok, _ := path.Match(pattern, value); return ok }
+// Translate the shell's glob tokens to an anchored RE2 expression.
+// In brackets ! negates, ] may appear first, and ranges and POSIX
+// classes use the C locale (the backend runs with LC_ALL=C).
+func glob(pattern, value string) bool {
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '*':
+			b.WriteString(".*")
+		case '?':
+			b.WriteByte('.')
+		case '\\':
+			if i+1 >= len(pattern) {
+				return false
+			}
+			i++
+			b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
+		case '[':
+			j := i + 1
+			negate := j < len(pattern) && (pattern[j] == '!' || pattern[j] == '^')
+			if negate {
+				j++
+			}
+			start := j
+			if j < len(pattern) && pattern[j] == ']' {
+				j++
+			}
+			for j < len(pattern) && pattern[j] != ']' {
+				if pattern[j] == '\\' && j+1 < len(pattern) {
+					j++
+				} else if strings.HasPrefix(pattern[j:], "[:") {
+					if end := strings.Index(pattern[j:], ":]"); end >= 0 {
+						j += end + 1
+					}
+				}
+				j++
+			}
+			if j >= len(pattern) {
+				b.WriteString("\\[")
+				continue
+			}
+			b.WriteByte('[')
+			if negate {
+				b.WriteByte('^')
+			}
+			b.WriteString(pattern[start : j+1])
+			i = j
+		default:
+			b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
+		}
+	}
+	b.WriteString("$")
+	ok, _ := regexp.MatchString(b.String(), value)
+	return ok
+}
 
 func rpmHeld(t Pkg, rules []string) bool {
 	positive, allowed := false, false

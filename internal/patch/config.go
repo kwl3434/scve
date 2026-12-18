@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strconv"
 )
 
 // LocalConfigPath is the local configuration of checks, the stateful flag and
@@ -61,18 +62,18 @@ func ParseLocalConfig(r io.Reader) (LocalConfig, error) {
 	var c LocalConfig
 	d := json.NewDecoder(r)
 	d.DisallowUnknownFields()
-	if err := d.Decode(&c); err != nil {
-		return LocalConfig{}, err
+	if err := d.Decode(&c); err != nil || d.Decode(new(any)) != io.EOF {
+		return LocalConfig{}, detailError("patch.invalidConfig")
 	}
 	for i := range c.Checks {
 		c.Checks[i].Local = true
 		if detail := validateCheck(c.Checks[i]); detail != "" {
-			return LocalConfig{}, errors.New(detail)
+			return LocalConfig{}, detailError("patch.invalidCheck", strconv.Itoa(i+1))
 		}
 	}
 	for _, h := range [][]string{c.Hooks.PrePatch, c.Hooks.PostRollback} {
 		if len(h) > 0 && h[0] == "" {
-			return LocalConfig{}, errors.New("hook with an empty command")
+			return LocalConfig{}, detailError("patch.invalidHook")
 		}
 	}
 	return c, nil

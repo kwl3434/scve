@@ -1,0 +1,19 @@
+# dpkg database rows for the dpkg-query emulation of the tests (one row per
+# package, tab separated). The emulation prints them in whatever -f/--showformat
+# the backend asks for, the way dpkg-query(1) does:
+#   ${binary:Package} "binary package name with a possible architecture
+#   qualifier like libc6:amd64" (only for Multi-Arch: same packages),
+#   ${Architecture}, ${Version}, ${db:Status-Abbrev} (want, status, error flag;
+#   the error flag is a space when there is none).
+# https://manpages.debian.org/bookworm/dpkg/dpkg-query.1.en.html
+#
+# binary:Package	Package	Architecture	Version	want+status
+libssl3:amd64	libssl3	amd64	3.0.2-0ubuntu1.10	ii
+openssl	openssl	amd64	3.0.2-0ubuntu1.10	ii
+nginx	nginx	amd64	1.18.0-6ubuntu14.4	hi
+libc6:i386	libc6	i386	2.35-0ubuntu3.8	ii
+zlib1g:amd64	zlib1g	amd64	1:1.2.11.dfsg-2ubuntu9.2	ii
+linux-image-5.15.0-91-generic	linux-image-5.15.0-91-generic	amd64	5.15.0-91.101	rc
+halfconf	halfconf	amd64	2.0-1	iF
+unpacked	unpacked	amd64	1.0-1	iU
+ghost	ghost			un

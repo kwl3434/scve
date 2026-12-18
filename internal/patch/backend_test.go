@@ -2,17 +2,16 @@ package patch_test
 
 // Backend tests with a fake Runner and recorded output from testdata/.
 //
-// Only formats fixed by the spec itself are pinned here: the dpkg-query format
-// string of "Backend facts" item 4 and its rule "only ii/hi rows count". The
-// facts task could not confirm any backend output with an exact quote (no
-// network), so apt-get -s Inst/Remv lines, rpm --qf output, needrestart,
-// needs-restarting and systemctl are deliberately not pinned yet. Add them once
-// those formats are checked against the tools' documentation or a real host.
+// Only formats fixed by the spec itself are pinned here: the dpkg-query fields
+// of "Backend facts" item 4 (with ${Architecture}, required since the second
+// review) and its rule "only ii/hi rows count". The facts task could not
+// confirm any backend output with an exact quote (no network), so apt-get -s
+// Inst/Remv lines, rpm --qf output, needrestart, needs-restarting and
+// systemctl are deliberately not pinned yet. Add them once those formats are
+// checked against the tools' documentation or a real host.
 
 import (
-	"bytes"
 	"context"
-	"os"
 	"path"
 	"slices"
 	"strings"
@@ -78,30 +77,19 @@ func dpkgFormat(args []string) (string, bool) {
 	return "", false
 }
 
-// withTrailingSpace adds the space dpkg-query prints as the third
-// Status-Abbrev character when there is no error flag, to every row.
-func withTrailingSpace(data []byte) []byte {
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	for i, l := range lines {
-		if strings.HasSuffix(l, "ii") || strings.HasSuffix(l, "hi") || strings.HasSuffix(l, "rc") || strings.HasSuffix(l, "iU") || strings.HasSuffix(l, "un") {
-			lines[i] = l + " "
-		}
-	}
-	return []byte(strings.Join(lines, "\n") + "\n")
-}
-
+// The dpkg-query emulation prints the rows of testdata/dpkg-query-records.txt
+// in whatever format the backend asks for (see review2_backend_test.go).
+//
+// Updated after the second review: "Architecture is always explicit:
+// installed lists carry ${Architecture}" — the format must ask for it and every
+// package, native ones included, must come back with its architecture. The
+// earlier exact format `${binary:Package}\t${Version}\t${db:Status-Abbrev}\n`
+// is no longer required.
 func TestAptInstalledParsesDpkgQuery(t *testing.T) {
-	data, err := os.ReadFile("testdata/dpkg-query-installed.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-	if !bytes.Contains(data, []byte("\t")) {
-		t.Fatal("testdata lost its tab separators")
-	}
-	for name, input := range map[string][]byte{"two-letter status": data, "status with trailing space": withTrailingSpace(data)} {
+	rows := loadDpkgRecords(t)
+	for name, twoLetter := range map[string]bool{"two-letter status": true, "status with error-flag column": false} {
 		t.Run(name, func(t *testing.T) {
-			run := &fakeRunner{stdout: map[string][]byte{"dpkg-query": input}}
+			run := &r2Runner{dpkg: rows, twoLetter: twoLetter}
 			got, err := patch.NewApt(run).Installed(context.Background())
 			if err != nil {
 				t.Fatal(err)
@@ -115,16 +103,12 @@ func TestAptInstalledParsesDpkgQuery(t *testing.T) {
 				"libc6":   "2.35-0ubuntu3.8",
 				"zlib1g":  "1:1.2.11.dfsg-2ubuntu9.2",
 			}
-			wantArch := map[string]string{"libssl3": "amd64", "libc6": "i386", "zlib1g": "amd64"}
+			wantArch := map[string]string{"libssl3": "amd64", "openssl": "amd64", "nginx": "amd64", "libc6": "i386", "zlib1g": "amd64"}
 			seen := map[string]string{}
 			for _, p := range got {
-				// ${binary:Package} may carry ":arch"; accept it either in Name or split into Arch.
-				name, arch, _ := strings.Cut(p.Name, ":")
-				if arch == "" {
-					arch = p.Arch
-				}
-				if a, ok := wantArch[name]; ok && arch != a {
-					t.Errorf("%s: arch %q, want %q", name, arch, a)
+				name, _, _ := strings.Cut(p.Name, ":")
+				if a := wantArch[name]; p.Arch != a {
+					t.Errorf("%s: arch %q, want %q", name, p.Arch, a)
 				}
 				seen[name] = p.Version
 			}
@@ -136,16 +120,16 @@ func TestAptInstalledParsesDpkgQuery(t *testing.T) {
 					t.Errorf("%s: version %q, want %q", n, seen[n], v)
 				}
 			}
-			for _, n := range []string{"linux-image-5.15.0-91-generic", "halfconf", "ghost"} {
+			for _, n := range []string{"linux-image-5.15.0-91-generic", "halfconf", "unpacked", "ghost"} {
 				if _, ok := seen[n]; ok {
 					t.Errorf("%s is not ii/hi but was reported installed", n)
 				}
 			}
 
-			// The command: dpkg-query -W with the spec's format, as an argument list.
-			var q *runCall
+			// The command: dpkg-query -W with a format, as an argument list.
+			var q *r2Call
 			for i, c := range run.calls {
-				switch path.Base(c.Name) {
+				switch c.Name {
 				case "sh", "bash", "dash", "zsh":
 					t.Errorf("command run through a shell: %s %q", c.Name, c.Args)
 				case "dpkg-query":
@@ -162,10 +146,16 @@ func TestAptInstalledParsesDpkgQuery(t *testing.T) {
 			if !ok {
 				t.Fatalf("dpkg-query args %q have no -f format", q.Args)
 			}
-			// dpkg-query expands \t and \n itself; real tab/newline characters are equivalent.
-			f = strings.NewReplacer("\t", `\t`, "\n", `\n`).Replace(f)
-			if want := `${binary:Package}\t${Version}\t${db:Status-Abbrev}\n`; f != want {
-				t.Errorf("dpkg-query format %q, want %q", f, want)
+			for _, field := range []string{"${Version}", "${Architecture}"} {
+				if !strings.Contains(f, field) {
+					t.Errorf("dpkg-query format %q lacks %s", f, field)
+				}
+			}
+			if !strings.Contains(f, "${binary:Package}") && !strings.Contains(f, "${Package}") {
+				t.Errorf("dpkg-query format %q names no package field", f)
+			}
+			if !strings.Contains(f, "${db:Status-Abbrev}") && !strings.Contains(f, "${Status}") && !strings.Contains(f, "${db:Status-Status}") {
+				t.Errorf("dpkg-query format %q has no status field (only ii/hi count)", f)
 			}
 		})
 	}

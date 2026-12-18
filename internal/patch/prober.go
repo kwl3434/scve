@@ -3,7 +3,6 @@ package patch
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 // the per-kind time limits through ctx; the defaults here only apply when ctx
 // has none.
 type netProber struct{}
+type localAuthority struct{}
 
 // NewProber returns the real Prober.
 func NewProber() Prober { return netProber{} }
@@ -41,11 +41,16 @@ func (netProber) Port(ctx context.Context, addr string) error {
 func (netProber) HTTP(ctx context.Context, url string, insecure bool) (int, error) {
 	ctx, cancel := withDefault(ctx, httpTimeout)
 	defer cancel()
+	authority, _ := ctx.Value(localAuthority{}).(string)
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecure} // #nosec G402 -- explicit check option
+	if authority != "" {
+		tlsConfig.ServerName = "localhost"
+	}
 	client := &http.Client{
 		Transport: &http.Transport{
 			Proxy:             nil, // checks target this host; never go through a proxy
 			DisableKeepAlives: true,
-			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecure}, // #nosec G402 -- only when the check says insecure
+			TLSClientConfig:   tlsConfig,
 		},
 		// A redirect is a response of the service itself (3xx passes); do
 		// not follow it somewhere else.
@@ -54,6 +59,9 @@ func (netProber) HTTP(ctx context.Context, url string, insecure bool) (int, erro
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, err
+	}
+	if authority != "" {
+		req.Host = authority
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -66,7 +74,7 @@ func (netProber) HTTP(ctx context.Context, url string, insecure bool) (int, erro
 
 func (netProber) Command(ctx context.Context, argv []string) error {
 	if len(argv) == 0 || argv[0] == "" {
-		return errors.New("empty command")
+		return detailError("patch.invalidHook")
 	}
 	ctx, cancel := withDefault(ctx, commandTimeout)
 	defer cancel()

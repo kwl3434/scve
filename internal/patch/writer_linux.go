@@ -10,7 +10,7 @@ import (
 )
 
 func isolateWriter(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
 // https://man7.org/linux/man-pages/man2/F_GETLK.2const.html

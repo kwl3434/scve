@@ -15,7 +15,7 @@ func TestRecoverBeforeInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &patch.Engine{StateDir: dir}
-	if err := os.WriteFile(path, []byte("{\"id\":\"abc\",\"state\":\"fetching\"}"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"schema":1,"id":"abc","state":"fetching","request":{"Targets":[{"Name":"foo","Version":"2","Arch":"amd64"}]},"snapshot":[{"Name":"foo","Version":"1","Arch":"amd64"}] }`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := recoverBeforeInventory(t.Context(), e); err != nil {

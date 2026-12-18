@@ -109,7 +109,12 @@ func (e *Engine) event(tx *Tx, step, status, detail string) {
 	tx.Events = append(tx.Events, Event{Time: e.now().UTC(), Step: step, Status: status, Detail: detail})
 }
 
-func (e *Engine) reasonEvent(tx *Tx, step, reason, detail string) {
+func (e *Engine) reasonEvent(tx *Tx, step, reason string, value any) {
+	if err, ok := value.(error); ok {
+		e.errorEvent(tx, step, reason, err)
+		return
+	}
+	detail := fmt.Sprint(value)
 	switch reason {
 	case ReasonHeld:
 		e.message(tx, step, "failed", "patch.event.held", detail)
@@ -133,7 +138,9 @@ func (e *Engine) step(tx *Tx, state string) error {
 
 // isLockError recognises "the package database is locked" from a backend.
 func isLockError(err error) bool {
-	if err == nil {
+	var launch *launchFailure
+	var pending *writerPending
+	if err == nil || errors.As(err, &launch) || errors.As(err, &pending) {
 		return false
 	}
 	if errors.Is(err, ErrDBLocked) {
@@ -165,26 +172,74 @@ func (e *Engine) retryLocked(ctx context.Context, deadline time.Time, op func(co
 // A transaction may take much longer than LockWait. Cancellation stops
 // retries, never the package writer. Inspect the real diff once it returns.
 func (e *Engine) retryWrite(ctx context.Context, op func(context.Context) error) error {
-	return e.retryLockAttempts(ctx, e.now().Add(e.lockWait()), func(left time.Duration) error {
-		if d, ok := e.PM.(*dnf); ok {
-			probe, cancel := context.WithTimeout(ctx, left)
-			defer cancel()
-			var err error
-			if d.isDnf5(probe) {
-				err = d.checkWriteLock(probe)
-			}
-			if probe.Err() == context.DeadlineExceeded && ctx.Err() == nil {
-				return ErrDBLocked
-			}
-			if err != nil {
-				return err
-			}
-		}
+	w, _ := ctx.Value(writerKey{}).(writerInfo)
+	retry := false
+	var stop error
+	err := e.retryLockAttempts(ctx, e.now().Add(e.lockWait()), func(left time.Duration) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return op(context.WithoutCancel(ctx))
+		if retry {
+			list, err := e.PM.Installed(ctx)
+			if err != nil || len(diffOf(w.before, list)) != 0 || databaseHealth(ctx, e.PM) != nil {
+				stop = errLockDrift
+				return nil
+			}
+		}
+		retry = false
+		writer := context.WithValue(context.WithoutCancel(ctx), lockBudget{}, left)
+		err := op(writer)
+		var probe *probeFailure
+		if errors.As(err, &probe) {
+			retry = w.before != nil
+			return err
+		}
+		if !isLockError(err) {
+			return err
+		}
+		// Exit 200 can mean failure to *release* a lock. Establish that
+		// nothing changed both now and after the wait, before replaying.
+		if w.before == nil || !acquisitionFailure(err) {
+			stop = err
+			return nil
+		}
+		list, readErr := e.PM.Installed(writer)
+		if readErr != nil || len(diffOf(w.before, list)) != 0 || databaseHealth(writer, e.PM) != nil {
+			stop = err
+			return nil
+		}
+		retry = true
+		return err
 	})
+	if stop != nil {
+		return stop
+	}
+	if err != nil && retry {
+		return &probeFailure{err}
+	}
+	return err
+}
+
+func acquisitionFailure(err error) bool {
+	var ce *cmdError
+	if errors.As(err, &ce) {
+		return ce.name == "apt-get" && strings.Contains(ce.stderr, "Could not get lock") ||
+			(ce.name == "dnf" || ce.name == "yum") && ce.code == 200
+	}
+	return errors.Is(err, ErrDBLocked) || strings.Contains(err.Error(), "Could not get lock")
+}
+
+type lockBudget struct{}
+
+var errLockDrift = detailError("patch.lockDrift")
+
+type healthReader interface{ databaseHealth(context.Context) error }
+
+func databaseHealth(ctx context.Context, pm PackageManager) error {
+	if db, ok := pm.(healthReader); ok {
+		return db.databaseHealth(ctx)
+	}
+	return nil
 }
 
 func (e *Engine) retryLockAttempts(ctx context.Context, deadline time.Time, op func(time.Duration) error) error {
@@ -253,23 +308,34 @@ func reverseChanges(cs []Change) []Change {
 // refusal it sets the state, the reason and a failed event and returns false.
 func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 	r := tx.Request
-	refuse := func(state, reason, detail string) ([]string, bool) {
+	refuse := func(state, reason string, detail any) ([]string, bool) {
 		tx.State, tx.Reason = state, reason
 		e.reasonEvent(tx, StateCheckingBefore, reason, detail)
 		return nil, false
 	}
 
-	locked := func(err error) ([]string, bool) {
-		return refuse(StateRefused, ReasonDBLocked, e.lockWait().String()+" ("+err.Error()+")")
+	locked := func() ([]string, bool) {
+		return refuse(StateRefused, ReasonDBLocked, e.lockWait().String())
 	}
 	deadline := e.now().Add(e.lockWait())
-	var holds []string
-	err := e.retryLocked(ctx, deadline, func(ctx context.Context) error { var err error; holds, err = e.PM.Holds(ctx); return err })
+	// Reject an already broken database before refreshing metadata, running
+	// local checks or saving packages. Installed omits incomplete dpkg rows.
+	err := e.retryLocked(ctx, deadline, func(ctx context.Context) error {
+		return databaseHealth(ctx, e.PM)
+	})
 	if isLockError(err) {
-		return locked(err)
+		return locked()
 	}
 	if err != nil {
-		return refuse(StateRefused, ReasonPackageManager, "Holds: "+err.Error())
+		return refuse(StateRefused, ReasonPackageManager, err)
+	}
+	var holds []string
+	err = e.retryLocked(ctx, deadline, func(ctx context.Context) error { var err error; holds, err = e.PM.Holds(ctx); return err })
+	if isLockError(err) {
+		return locked()
+	}
+	if err != nil {
+		return refuse(StateRefused, ReasonPackageManager, err)
 	}
 	var held []string
 	for _, t := range r.Targets {
@@ -294,12 +360,12 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 	if tx.ID != "" {
 		if err := e.retryLocked(ctx, deadline, func(ctx context.Context) error { return e.PM.Refresh(ctx, r.Sources) }); err != nil {
 			if ctx.Err() != nil {
-				return refuse(StateAborted, ReasonInterrupted, "Refresh")
+				return refuse(StateAborted, ReasonInterrupted, "")
 			}
 			if isLockError(err) {
-				return locked(err)
+				return locked()
 			}
-			return refuse(StateRefused, ReasonPackageManager, "refresh: "+err.Error())
+			return refuse(StateRefused, ReasonPackageManager, err)
 		}
 	}
 	var plan []Change
@@ -310,22 +376,43 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return refuse(StateAborted, ReasonInterrupted, "Plan")
+			return refuse(StateAborted, ReasonInterrupted, "")
 		}
 		if isLockError(err) {
-			return locked(err)
+			return locked()
 		}
-		return refuse(StateRefused, ReasonNotOffered, pkgsText(r.Targets)+" ("+err.Error()+")")
+		return refuse(StateRefused, ReasonNotOffered, err)
 	}
 	list, err := e.PM.Installed(ctx)
 	if err != nil {
-		return refuse(StateRefused, ReasonPackageManager, "Installed: "+err.Error())
+		return refuse(StateRefused, ReasonPackageManager, err)
+	}
+	// APT can omit the native arch on a removal line. Resolve it from
+	// the full installed list only when the old version is unambiguous.
+	for i, c := range plan {
+		if c.Arch != "" || c.From == "" {
+			continue
+		}
+		name, arch := splitArch(c.Name, c.Arch)
+		if arch == "" {
+			for _, p := range list {
+				if p.Name == name && p.Version == c.From {
+					if arch != "" && arch != p.Arch {
+						return refuse(StateRefused, ReasonInvalidTarget, name)
+					}
+					arch = p.Arch
+				}
+			}
+		}
+		plan[i].Name, plan[i].Arch = name, arch
 	}
 	var wrong []string
 	for _, t := range r.Targets {
 		found := false
 		for _, c := range plan {
-			if c.To == "" || !samePkg(c.Name, c.Arch, t.Name, t.Arch) {
+			cn, ca := splitArch(c.Name, c.Arch)
+			tn, ta := splitArch(t.Name, t.Arch)
+			if c.To == "" || cn != tn || ca != ta {
 				continue
 			}
 			found = true
@@ -336,13 +423,7 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 		if found {
 			continue
 		}
-		installed := false
-		for _, p := range list {
-			if samePkg(p.Name, p.Arch, t.Name, t.Arch) && p.Version == t.Version {
-				installed = true
-			}
-		}
-		if !installed {
+		if len(missingTargets([]Pkg{t}, list)) != 0 {
 			wrong = append(wrong, t.Name+" "+t.Version)
 		}
 	}
@@ -354,7 +435,7 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 	if len(plan) > 0 {
 		sizer, ok := e.PM.(downloadSizer)
 		if !ok {
-			return refuse(StateRefused, ReasonSpaceUnknown, e.PM.Name()+" DownloadSize")
+			return refuse(StateRefused, ReasonSpaceUnknown, e.PM.Name())
 		}
 		downloads := r.Targets
 		if _, rpm := e.PM.(*dnf); rpm {
@@ -366,10 +447,10 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 			return err
 		})
 		if isLockError(err) {
-			return locked(err)
+			return locked()
 		}
 		if err != nil {
-			return refuse(StateRefused, ReasonSpaceUnknown, err.Error())
+			return refuse(StateRefused, ReasonSpaceUnknown, err)
 		}
 		if size > (^uint64(0)-spaceReserve)/2 {
 			return refuse(StateRefused, ReasonSpaceUnknown, strconv.FormatUint(size, 10)+" B")
@@ -385,7 +466,14 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 		return nil, false
 	}
 
-	if failed := e.checkOnce(ctx, r.Checks); len(failed) > 0 {
+	checks := r.Checks
+	if tx.ID == "" {
+		checks = slices.DeleteFunc(slices.Clone(checks), func(c Check) bool { return c.Kind == "command" })
+		if len(checks) != len(r.Checks) {
+			e.message(tx, StateCheckingBefore, "skipped", "patch.commandsSkipped", strconv.Itoa(len(r.Checks)-len(checks)))
+		}
+	}
+	if failed := e.checkOnce(ctx, checks); len(failed) > 0 {
 		if ctx.Err() != nil {
 			return refuse(StateAborted, ReasonInterrupted, strings.Join(failed, "; "))
 		}
@@ -426,7 +514,7 @@ func (e *Engine) blocked(tx *Tx) bool {
 	id, err := e.Pending()
 	if err != nil {
 		tx.State, tx.Reason = StateRefused, ReasonJournal
-		e.reasonEvent(tx, StateCheckingBefore, tx.Reason, err.Error())
+		e.reasonEvent(tx, StateCheckingBefore, tx.Reason, err)
 		return true
 	}
 	if id != "" {
@@ -487,7 +575,7 @@ func (e *Engine) Plan(ctx context.Context, r Request) (Tx, error) {
 			if isLockError(ferr) {
 				tx.Reason = ReasonDBLocked
 			}
-			e.reasonEvent(&tx, StateFetching, tx.Reason, ferr.Error())
+			e.reasonEvent(&tx, StateFetching, tx.Reason, ferr)
 			return tx, nil
 		}
 		if len(missing) > 0 {
@@ -509,7 +597,7 @@ func (e *Engine) Plan(ctx context.Context, r Request) (Tx, error) {
 // rollbacks are reported through Tx.State; the error is for failures of the
 // engine itself (for example the journal cannot be written).
 func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
-	tx := Tx{ID: e.newID(), State: StateCheckingBefore, Request: r}
+	tx := Tx{ID: e.newID(), State: StateCheckingBefore, Request: r, InternalSuffixes: e.hostSuffixes()}
 	e.event(&tx, StateCheckingBefore, "started", "")
 	if e.RequireRoot && os.Geteuid() != 0 {
 		tx.State, tx.Reason = StateRefused, "patch.notRoot"
@@ -524,7 +612,7 @@ func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
 		if !errors.Is(err, ErrBusy) {
 			reason = ReasonJournal
 		}
-		return e.refuseEarly(&tx, reason, err.Error())
+		return e.refuseEarly(&tx, reason, err)
 	}
 	defer release()
 	if e.blocked(&tx) {
@@ -532,7 +620,7 @@ func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
 	}
 	if err := e.save(&tx); err != nil {
 		tx.State, tx.Reason = StateRefused, ReasonJournal
-		e.reasonEvent(&tx, StateCheckingBefore, ReasonJournal, err.Error())
+		e.reasonEvent(&tx, StateCheckingBefore, ReasonJournal, err)
 		return tx, err
 	}
 	holds, ok := e.checkBefore(ctx, &tx)
@@ -540,6 +628,13 @@ func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
 		return e.finish(&tx)
 	}
 	if len(tx.Plan) == 0 {
+		tx.Snapshot, err = e.installed(ctx)
+		if err != nil {
+			return e.stop(&tx, StateAborted, ReasonPackageManager, err)
+		}
+		if !validSnapshot(tx.Snapshot) {
+			return e.stop(&tx, StateAborted, ReasonPackageManager, detailError("patch.badDatabase", e.PM.Name()))
+		}
 		tx.State = StateDone
 		e.message(&tx, StateDone, "passed", "patch.nothing")
 		return e.finish(&tx)
@@ -547,7 +642,7 @@ func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
 	return e.change(ctx, &tx, holds)
 }
 
-func (e *Engine) refuseEarly(tx *Tx, reason, detail string) (Tx, error) {
+func (e *Engine) refuseEarly(tx *Tx, reason string, detail any) (Tx, error) {
 	tx.State, tx.Reason = StateRefused, reason
 	e.reasonEvent(tx, StateCheckingBefore, reason, detail)
 	return *tx, e.save(tx)
@@ -566,7 +661,7 @@ func (e *Engine) finish(tx *Tx) (Tx, error) {
 }
 
 // stop ends a tx before any package changed.
-func (e *Engine) stop(tx *Tx, state, reason, detail string) (Tx, error) {
+func (e *Engine) stop(tx *Tx, state, reason string, detail any) (Tx, error) {
 	e.reasonEvent(tx, tx.State, reason, detail)
 	tx.State, tx.Reason = state, reason
 	_ = os.RemoveAll(e.oldDir(tx.ID))
@@ -580,11 +675,14 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 
 	// Step 2: snapshot and the pre_patch hook.
 	if err := e.step(tx, StateSnapshot); err != nil {
-		return e.stop(tx, StateAborted, ReasonJournal, err.Error())
+		return e.stop(tx, StateAborted, ReasonJournal, err)
 	}
 	snap, err := e.installed(ctx)
 	if err != nil {
-		return e.stop(tx, StateAborted, ReasonPackageManager, "Installed: "+err.Error())
+		return e.stop(tx, StateAborted, ReasonPackageManager, err)
+	}
+	if !validSnapshot(snap) {
+		return e.stop(tx, StateAborted, ReasonPackageManager, detailError("patch.badDatabase", e.PM.Name()))
 	}
 	tx.Snapshot = snap
 	tx.Holds = holds
@@ -595,10 +693,10 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 	e.message(tx, StateSnapshot, "passed", "patch.event.snapshot", strconv.Itoa(len(snap)), heldText)
 	if len(e.Hooks.PrePatch) > 0 {
 		if err := e.save(tx); err != nil {
-			return e.stop(tx, StateAborted, ReasonJournal, err.Error())
+			return e.stop(tx, StateAborted, ReasonJournal, err)
 		}
 		if err := e.runHook(ctx, e.Hooks.PrePatch); err != nil {
-			return e.stop(tx, StateAborted, ReasonPrePatch, err.Error())
+			return e.stop(tx, StateAborted, ReasonPrePatch, err)
 		}
 		e.event(tx, StepHook, "passed", "pre_patch")
 	}
@@ -608,7 +706,7 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 
 	// Step 3: save the previous versions.
 	if err := e.step(tx, StateFetching); err != nil {
-		return e.stop(tx, StateAborted, ReasonJournal, err.Error())
+		return e.stop(tx, StateAborted, ReasonJournal, err)
 	}
 	var knownMissing []Pkg
 	if need := oldNeeded(tx.Plan); len(need) > 0 {
@@ -618,7 +716,7 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 			if ctx.Err() != nil {
 				return e.stop(tx, StateAborted, ReasonInterrupted, tx.State)
 			}
-			return e.stop(tx, StateRefused, ReasonPackageManager, "Fetch: "+err.Error())
+			return e.stop(tx, StateRefused, ReasonPackageManager, err)
 		}
 		if len(missing) > 0 {
 			detail := pkgsText(missing)
@@ -636,23 +734,33 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 
 	// Step 4: install.
 	if err := e.step(tx, StateInstalling); err != nil {
-		return e.stop(tx, StateAborted, ReasonJournal, err.Error())
+		return e.stop(tx, StateAborted, ReasonJournal, err)
 	}
 	started := false
-	installErr := e.retryWrite(ctx, func(ctx context.Context) error {
+	installErr := e.retryWrite(e.writerContext(ctx, tx, tx.Snapshot), func(ctx context.Context) error {
 		started = true
 		return e.PM.Install(ctx, r.Sources, r.Targets)
 	})
 	// A lock probe can fail without starting any package writer. Another
 	// process's changes must never become this transaction's rollback scope.
-	if !started {
+	var probe *probeFailure
+	var launch *launchFailure
+	var pending *writerPending
+	if errors.As(installErr, &pending) {
+		e.errorEvent(tx, tx.State, ReasonPackageManager, installErr)
+		return *tx, errors.Join(installErr, e.save(tx))
+	}
+	if errors.As(installErr, &launch) {
+		return e.stop(tx, StateRefused, ReasonLaunchFailed, installErr)
+	}
+	if !started || errors.As(installErr, &probe) || errors.Is(installErr, errLockDrift) {
 		if ctx.Err() != nil {
 			return e.stop(tx, StateAborted, ReasonInterrupted, tx.State)
 		}
 		if isLockError(installErr) {
-			return e.stop(tx, StateRefused, ReasonDBLocked, installErr.Error())
+			return e.stop(tx, StateRefused, ReasonDBLocked, installErr)
 		}
-		return e.stop(tx, StateRefused, ReasonPackageManager, installErr.Error())
+		return e.stop(tx, StateRefused, ReasonPackageManager, installErr)
 	}
 	interrupted := ctx.Err() != nil
 	bg := context.WithoutCancel(ctx) // a rollback must never be cut short
@@ -664,21 +772,24 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 		tx.Diff = slices.Clone(tx.Plan) // Emergency fallback. Full verification is required.
 	} else {
 		tx.Diff = diffOf(tx.Snapshot, after)
-		if len(tx.Diff) == 0 && isLockError(installErr) {
-			return e.stop(tx, StateRefused, ReasonDBLocked, installErr.Error())
+		if healthErr := databaseHealth(bg, e.PM); healthErr != nil {
+			listErr = healthErr
+		} else if len(tx.Diff) == 0 && isLockError(installErr) && acquisitionFailure(installErr) {
+			return e.stop(tx, StateRefused, ReasonDBLocked, installErr)
 		}
 	}
 	tx.RebootRequired = slices.ContainsFunc(tx.Diff, func(c Change) bool { return kernelName(c.Name) })
 	missing := missingTargets(r.Targets, after)
 	unrestorable := e.fetchUnplanned(bg, tx, knownMissing)
-	reason, detail := "", ""
+	var reason string
+	var detail any = ""
 	switch {
 	case interrupted:
 		reason, detail = ReasonInterrupted, ""
 	case installErr != nil:
-		reason, detail = ReasonInstallFailed, pkgsText(r.Targets)+" ("+installErr.Error()+")"
+		reason, detail = ReasonInstallFailed, installErr
 	case listErr != nil:
-		reason, detail = ReasonInstallFailed, pkgsText(r.Targets)+" ("+listErr.Error()+")"
+		reason, detail = ReasonInstallFailed, listErr
 	case len(missing) > 0:
 		reason, detail = ReasonInstallFailed, pkgsText(missing)
 	case len(unrestorable) > 0:
@@ -695,6 +806,10 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 		return e.journalFailure(bg, tx, err)
 	}
 	units, note := e.unitsFor(ctx, tx.Diff, r.Checks)
+	units = e.excludeRebootOnly(tx, units)
+	if err := e.save(tx); err != nil {
+		return e.journalFailure(bg, tx, err)
+	}
 	if note != "" {
 		e.message(tx, StateRestarting, "skipped", "patch.event.detect")
 	}
@@ -749,11 +864,11 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 
 	// Step 8: done; the previous package files stay for a manual rollback.
 	tx.State = StateDone
-	detail = ""
+	doneDetail := ""
 	if tx.RebootRequired {
-		detail = "patch.reboot"
+		doneDetail = "patch.reboot"
 	}
-	e.message(tx, StateDone, "passed", detail)
+	e.message(tx, StateDone, "passed", doneDetail)
 	if err := e.save(tx); err != nil {
 		return e.journalFailure(bg, tx, err)
 	}
@@ -764,6 +879,27 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 // Fetch and Restore have no Sources argument in the fixed interface.
 // Bind the journal's policy to each call, including after a process restart.
 type policyKey struct{}
+type suffixKey struct{}
+
+// This policy comes only from local configuration, never from Request.
+func (e *Engine) hostSuffixes() []string {
+	switch m := e.PM.(type) {
+	case *apt:
+		return slices.Clone(m.suffixes)
+	case *dnf:
+		return slices.Clone(m.suffixes)
+	}
+	return nil
+}
+func (tx *Tx) policyContext(ctx context.Context) context.Context {
+	return context.WithValue(withPolicy(ctx, tx.Request.Sources), suffixKey{}, tx.InternalSuffixes)
+}
+func policySuffixes(ctx context.Context, fallback []string) []string {
+	if v, ok := ctx.Value(suffixKey{}).([]string); ok {
+		return v
+	}
+	return fallback
+}
 
 func withPolicy(ctx context.Context, s Sources) context.Context {
 	return context.WithValue(ctx, policyKey{}, s)
@@ -772,7 +908,7 @@ func policy(ctx context.Context) Sources { s, _ := ctx.Value(policyKey{}).(Sourc
 func (e *Engine) fetch(ctx context.Context, tx *Tx, need []Pkg) (files []string, missing []Pkg, err error) {
 	err = e.retryLocked(ctx, e.now().Add(e.lockWait()), func(ctx context.Context) error {
 		var ferr error
-		files, missing, ferr = e.PM.Fetch(withPolicy(ctx, tx.Request.Sources), e.oldDir(tx.ID), need)
+		files, missing, ferr = e.PM.Fetch(tx.policyContext(ctx), e.oldDir(tx.ID), need)
 		return ferr
 	})
 	if err == nil {
@@ -784,6 +920,9 @@ func (e *Engine) fetch(ctx context.Context, tx *Tx, need []Pkg) (files []string,
 			if digestErr != nil {
 				return nil, need, digestErr
 			}
+			if old, ok := tx.Digests[f]; ok && old != sum {
+				return nil, need, detailError("patch.archiveChanged", filepath.Base(f))
+			}
 			tx.Digests[f] = sum
 		}
 	}
@@ -792,7 +931,11 @@ func (e *Engine) fetch(ctx context.Context, tx *Tx, need []Pkg) (files []string,
 func missingTargets(targets, after []Pkg) []Pkg {
 	var missing []Pkg
 	for _, t := range targets {
-		if !slices.ContainsFunc(after, func(p Pkg) bool { return samePkg(t.Name, t.Arch, p.Name, p.Arch) && t.Version == p.Version }) {
+		if !slices.ContainsFunc(after, func(p Pkg) bool {
+			n, a := splitArch(t.Name, t.Arch)
+			pn, pa := splitArch(p.Name, p.Arch)
+			return n == pn && a != "" && a == pa && t.Version == p.Version
+		}) {
 			missing = append(missing, t)
 		}
 	}
@@ -805,8 +948,15 @@ func missingTargets(targets, after []Pkg) []Pkg {
 func (e *Engine) fetchUnplanned(ctx context.Context, tx *Tx, knownMissing []Pkg) []Change {
 	var need []Pkg
 	var needC []Change
+	var out []Change
 	for _, c := range tx.Diff {
 		if c.From == "" || e.oldFile(ctx, tx, c) != "" {
+			continue
+		}
+		// Never let Fetch re-adopt an archive which failed its pinned
+		// digest or metadata check, even if its filename still matches.
+		if f := oldFileFor(tx.OldFiles, c.Name, c.Arch, c.From); f != "" && tx.Digests[f] != "" && fileExists(f) {
+			out = append(out, c)
 			continue
 		}
 		known := false
@@ -815,23 +965,22 @@ func (e *Engine) fetchUnplanned(ctx context.Context, tx *Tx, knownMissing []Pkg)
 				known = true
 			}
 		}
-		if known {
+		if known && inPlan(c, tx.Plan) {
 			continue
 		}
 		need = append(need, Pkg{Name: c.Name, Arch: c.Arch, Version: c.From})
 		needC = append(needC, c)
 	}
 	if len(need) == 0 {
-		return nil
+		return out
 	}
 	files, _, err := e.fetch(ctx, tx, need)
 	tx.OldFiles = append(tx.OldFiles, files...)
 	if err != nil {
-		e.reasonEvent(tx, tx.State, ReasonPackageManager, err.Error())
+		e.reasonEvent(tx, tx.State, ReasonPackageManager, err)
 	}
-	var out []Change
 	for _, c := range needC {
-		if e.oldFile(ctx, tx, c) == "" && !inPlan(c, tx.Plan) {
+		if e.oldFile(ctx, tx, c) == "" && (!tx.Request.AllowNoRollback || !inPlan(c, tx.Plan)) {
 			out = append(out, c)
 		}
 	}
@@ -869,6 +1018,18 @@ func (e *Engine) unitsFor(ctx context.Context, diff []Change, checks []Check) ([
 	return units, note
 }
 
+func (e *Engine) excludeRebootOnly(tx *Tx, units []string) []string {
+	if svc, ok := e.Svc.(*systemd); ok {
+		tx.RebootOnly = appendNew(tx.RebootOnly, svc.excluded()...)
+		if len(tx.RebootOnly) > 0 {
+			tx.RebootRequired = true
+		}
+	}
+	return slices.DeleteFunc(units, func(u string) bool {
+		return slices.Contains(tx.RebootOnly, u) || slices.Contains(tx.RebootOnly, u+".service")
+	})
+}
+
 func unitPackageChanged(unit string, diff []Change) bool {
 	base := strings.TrimSuffix(unit, ".service")
 	base, _, _ = strings.Cut(base, "@")
@@ -892,7 +1053,7 @@ func (e *Engine) runHook(ctx context.Context, argv []string) error {
 // fail handles a failed tx after packages may have changed: roll back, or
 // stop for a human on a stateful host.
 func (e *Engine) journalFailure(ctx context.Context, tx *Tx, cause error) (Tx, error) {
-	e.reasonEvent(tx, tx.State, ReasonJournal, cause.Error())
+	e.reasonEvent(tx, tx.State, ReasonJournal, cause)
 	rb, err := e.fail(ctx, tx, ReasonJournal)
 	return rb, errors.Join(cause, err)
 }
@@ -922,18 +1083,29 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 	// durable before touching the host. Automatic undo is emergency recovery.
 	if writeErr != nil && tx.ManualRollback {
 		tx.Reason = ReasonJournal
-		e.reasonEvent(tx, StateRollingBack, ReasonJournal, writeErr.Error())
+		e.reasonEvent(tx, StateRollingBack, ReasonJournal, writeErr)
 		return writeErr
 	}
 	snap := stateOf(tx.Snapshot)
-	cur := stateOf(applyDiff(tx.Snapshot, tx.Diff))
-	if list, err := e.installed(ctx); err == nil {
-		cur = stateOf(list)
+	list, readErr := e.installed(ctx)
+	if readErr != nil {
+		tx.State, tx.Reason = StateRollbackFailed, ReasonRollbackFailed
+		e.errorEvent(tx, StateRollingBack, "patch.event.verify", readErr)
+		return errors.Join(writeErr, e.save(tx))
+	}
+	cur := stateOf(list)
+	if tx.BeforeRestore == nil {
+		// On resumption retain the original baseline, including packages
+		// introduced by later transactions before a manual rollback.
+		tx.BeforeRestore = append([]Pkg{}, list...)
 		if tx.ScopeUnknown && !tx.ManualRollback {
 			tx.Diff = diffOf(tx.Snapshot, list)
 			tx.ScopeUnknown = false
 			e.fetchUnplanned(ctx, tx, nil)
-			writeErr = errors.Join(writeErr, e.save(tx))
+		}
+		writeErr = errors.Join(writeErr, e.save(tx))
+		if writeErr != nil && tx.ManualRollback {
+			return e.rollbackWriteFailed(tx, writeErr)
 		}
 	}
 	var files []string
@@ -966,11 +1138,15 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 	}
 
 	if len(files)+len(remove) > 0 {
-		err := e.retryWrite(ctx, func(ctx context.Context) error {
-			return e.PM.Restore(withPolicy(ctx, tx.Request.Sources), files, remove)
+		err := e.retryWrite(e.writerContext(ctx, tx, list), func(ctx context.Context) error {
+			return e.PM.Restore(tx.policyContext(ctx), files, remove)
 		})
 		if err != nil {
-			e.message(tx, StateRollingBack, "failed", "patch.event.restore", err.Error())
+			e.errorEvent(tx, StateRollingBack, "patch.event.restore", err)
+			var pending *writerPending
+			if errors.As(err, &pending) {
+				return errors.Join(writeErr, err, e.save(tx))
+			}
 		}
 	}
 
@@ -979,11 +1155,19 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 	list, verifyErr := e.installed(ctx)
 	if verifyErr != nil {
 		mism = slices.Clone(tx.Diff)
-		e.message(tx, StateRollingBack, "failed", "patch.event.verify", verifyErr.Error())
 	} else if tx.ScopeUnknown {
 		mism = diffOf(tx.Snapshot, list)
 		tx.Diff = mergeDiff(tx.Diff, mism)
 	} else {
+		scope := map[string]bool{}
+		for _, c := range tx.Diff {
+			scope[pkgKey(c.Name, c.Arch)] = true
+		}
+		for _, extra := range diffOf(tx.BeforeRestore, list) {
+			if !scope[pkgKey(extra.Name, extra.Arch)] {
+				mism = append(mism, extra)
+			}
+		}
 		now := stateOf(list)
 		for _, c := range tx.Diff {
 			if !restored(c, snap, now) {
@@ -994,6 +1178,14 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 			}
 		}
 	}
+	// A database error blocks success, but it is not proof that all
+	// restored versions differ. Keep the actual out-of-scope changes too.
+	if verifyErr == nil {
+		verifyErr = databaseHealth(ctx, e.PM)
+	}
+	if verifyErr != nil {
+		e.errorEvent(tx, StateRollingBack, "patch.event.verify", verifyErr)
+	}
 	tx.Mismatches = mism
 	if verifyErr != nil || len(mism) > 0 || writeErr != nil {
 		tx.State, tx.Reason = StateRollbackFailed, ReasonRollbackFailed
@@ -1001,26 +1193,43 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 			tx.Reason = ReasonJournal
 		}
 		e.reasonEvent(tx, StateRollingBack, ReasonRollbackFailed, changesText(mism))
-	} else {
-		tx.State = StateRolledBack
-		e.message(tx, StateRollingBack, "passed", "patch.event.undone", strconv.Itoa(len(tx.Diff)))
-	}
-	if err := errors.Join(writeErr, e.save(tx)); err != nil {
-		return e.rollbackWriteFailed(tx, err)
-	}
-	if tx.State == StateRolledBack {
-		e.afterRollbackChecks(ctx, tx)
-		if err := e.save(tx); err != nil {
+		if err := errors.Join(writeErr, e.save(tx)); err != nil {
 			return e.rollbackWriteFailed(tx, err)
 		}
+		return nil
 	}
-	e.postRollbackHook(ctx, tx)
+	e.message(tx, StateRollingBack, "passed", "patch.event.undone", strconv.Itoa(len(tx.Diff)))
+	return e.resumeAfterRollback(ctx, tx, StateRestartAfter)
+}
+
+// Persist each phase before side effects. A crash can replay the current
+// phase, but cannot skip it or repeat an already verified package restore.
+func (e *Engine) resumeAfterRollback(ctx context.Context, tx *Tx, phase string) error {
+	for _, state := range []string{StateRestartAfter, StateCheckAfter, StateHookAfter} {
+		if phase != "" && phase != state {
+			continue
+		}
+		phase = ""
+		if err := e.step(tx, state); err != nil {
+			return e.rollbackWriteFailed(tx, err)
+		}
+		switch state {
+		case StateRestartAfter:
+			tx.RestartFailures = e.afterRollbackRestart(ctx, tx)
+		case StateCheckAfter:
+			e.afterRollbackChecks(ctx, tx)
+		case StateHookAfter:
+			e.postRollbackHook(ctx, tx)
+		}
+	}
+	tx.State = StateRolledBack
+	e.event(tx, tx.State, "passed", "")
 	return nil
 }
 
 func (e *Engine) rollbackWriteFailed(tx *Tx, err error) error {
 	tx.State, tx.Reason = StateRollbackFailed, ReasonJournal
-	e.reasonEvent(tx, StateRollingBack, ReasonJournal, err.Error())
+	e.reasonEvent(tx, StateRollingBack, ReasonJournal, err)
 	return errors.Join(err, e.save(tx))
 }
 
@@ -1081,8 +1290,7 @@ func (e *Engine) reloadChecks(tx *Tx) error {
 	return nil
 }
 
-// applyDiff is the installed list the diff describes (used only when the real
-// list cannot be read).
+// applyDiff reconstructs the versions left by a transaction.
 func applyDiff(snapshot []Pkg, diff []Change) []Pkg {
 	out := slices.Clone(snapshot)
 	for _, c := range diff {
@@ -1096,13 +1304,12 @@ func applyDiff(snapshot []Pkg, diff []Change) []Pkg {
 	return out
 }
 
-// afterRollbackChecks restarts the same units and runs the checks once more.
-// The result is recorded; it never triggers another rollback.
-func (e *Engine) afterRollbackChecks(ctx context.Context, tx *Tx) {
+func (e *Engine) afterRollbackRestart(ctx context.Context, tx *Tx) []string {
 	units := slices.Clone(tx.Restarted)
 	if len(units) == 0 && len(tx.Diff) > 0 {
 		units, _ = e.unitsFor(ctx, reverseChanges(tx.Diff), tx.Request.Checks)
 	}
+	units = e.excludeRebootOnly(tx, units)
 	var failed []string
 	for _, u := range units {
 		if err := e.Svc.Restart(ctx, u); err != nil {
@@ -1112,6 +1319,11 @@ func (e *Engine) afterRollbackChecks(ctx context.Context, tx *Tx) {
 	if len(units) > 0 {
 		_ = e.sleep(ctx, e.grace())
 	}
+	return failed
+}
+
+func (e *Engine) afterRollbackChecks(ctx context.Context, tx *Tx) {
+	failed := slices.Clone(tx.RestartFailures)
 	var checks []Check
 	for _, c := range tx.Request.Checks {
 		if c.Kind != "error_rate" && runnableLater(c) {
@@ -1218,6 +1430,11 @@ func (e *Engine) Rollback(ctx context.Context, id string) (Tx, error) {
 			return refuse(ReasonOldFilesGone, strings.Join(gone, ", "))
 		}
 	}
+	// A new attempt has its own baseline. Recover bypasses this entry point
+	// and keeps the durable list from the interrupted attempt.
+	if tx.State == StateRollbackFailed {
+		tx.BeforeRestore, tx.Mismatches, tx.Reason = nil, nil, ""
+	}
 	tx.ManualRollback = true
 	if err := e.rollback(context.WithoutCancel(ctx), &tx, "patch.event.manual"); err != nil {
 		return tx, err
@@ -1257,11 +1474,21 @@ func (e *Engine) Recover(ctx context.Context) ([]Tx, error) {
 			e.message(&tx, StateAborted, "passed", ReasonCrash)
 			_ = os.RemoveAll(e.oldDir(tx.ID))
 			tx.OldFiles = nil
-		case StateInstalling, StateRestarting, StateChecking, StateRollingBack:
+		case StateRestartAfter, StateCheckAfter, StateHookAfter:
 			if err := e.reloadChecks(&tx); err != nil {
 				return out, err
 			}
-			if !tx.ManualRollback {
+			if err := e.resumeAfterRollback(bg, &tx, tx.State); err != nil {
+				return append(out, tx), err
+			}
+		case StateInstalling, StateRestarting, StateChecking, StateRollingBack:
+			if err := e.waitWriter(ctx, &tx); err != nil {
+				return out, err
+			}
+			if err := e.reloadChecks(&tx); err != nil {
+				return out, err
+			}
+			if !tx.ManualRollback && tx.BeforeRestore == nil && (tx.State != StateRollingBack || tx.ScopeUnknown || len(tx.Diff) == 0) {
 				if now, err := e.installed(bg); err == nil {
 					tx.Diff = mergeDiff(tx.Diff, diffOf(tx.Snapshot, now))
 					tx.ScopeUnknown = false

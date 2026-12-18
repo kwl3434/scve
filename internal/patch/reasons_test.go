@@ -13,7 +13,7 @@ func TestReasonsAndStatesTranslated(t *testing.T) {
 		ReasonHeld, ReasonNotOffered, ReasonPackageManager, ReasonSpace, ReasonUnhealthy, ReasonNoRollback,
 		ReasonPrePatch, ReasonJournal, ReasonInstallFailed, ReasonInterrupted, ReasonUnrestorable,
 		ReasonRestartFailed, ReasonCheckFailed, ReasonRollbackFailed, ReasonCrash, ReasonChangedSince,
-		ReasonOldFilesGone, ReasonNotRollbackable,
+		ReasonOldFilesGone, ReasonNotRollbackable, ReasonLaunchFailed,
 	}
 	for _, s := range []string{StatePlanned, StateCheckingBefore, StateSnapshot, StateFetching, StateInstalling,
 		StateRestarting, StateChecking, StateDone, StateRefused, StateUnhealthyBefore, StateAborted,

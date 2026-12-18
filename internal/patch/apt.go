@@ -24,7 +24,7 @@ package patch
 //     deb822 .sources files are read from SourceParts:
 //     apt.conf(5) https://manpages.debian.org/apt.conf.5 and sources.list(5)
 //     https://manpages.debian.org/sources.list.5.
-//  4. dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Abbrev}\n';
+//  4. dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Abbrev}\t${Architecture}\n';
 //     Status-Abbrev is three characters (want, status, error flag); only
 //     "ii"/"hi" count: dpkg-query(1) https://manpages.debian.org/dpkg-query.1.
 //  -  apt-cache madison prints "name | version | URL suite/component arch Packages":
@@ -36,20 +36,21 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kwl3434/scve/internal/repo"
 )
 
-const dpkgFormat = `${binary:Package}\t${Version}\t${db:Status-Abbrev}\n`
+const dpkgFormat = `${binary:Package}\t${Version}\t${db:Status-Abbrev}\t${Architecture}\n`
 
 var aptEnv = []string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "NEEDRESTART_MODE=l", "LC_ALL=C"}
 
@@ -87,13 +88,13 @@ func parseDpkgQuery(b []byte) []Pkg {
 	var out []Pkg
 	for _, line := range lines(b) {
 		f := strings.Split(line, "\t")
-		if len(f) < 3 || len(f[2]) < 2 {
+		if len(f) != 4 || f[3] == "" {
 			continue
 		}
-		if st := f[2][:2]; st != "ii" && st != "hi" {
+		if st := strings.TrimSpace(f[2]); st != "ii" && st != "hi" {
 			continue
 		}
-		name, arch := splitArch(strings.TrimSpace(f[0]), "")
+		name, arch := splitArch(strings.TrimSpace(f[0]), strings.TrimSpace(f[3]))
 		version := strings.TrimSpace(f[1])
 		if name == "" || version == "" {
 			continue
@@ -101,6 +102,36 @@ func parseDpkgQuery(b []byte) []Pkg {
 		out = append(out, Pkg{Name: name, Arch: arch, Version: version})
 	}
 	return out
+}
+
+// The ordinary inventory excludes unfinished packages. A separate read
+// must still detect these, including a nonblank reinst-required flag.
+// https://manpages.debian.org/bookworm/dpkg/dpkg-query.1.en.html
+func (a *apt) databaseHealth(ctx context.Context) error {
+	b, err := run(ctx, a.run, aptEnv, "", "dpkg-query", "-W", "--showformat="+dpkgFormat)
+	if err != nil {
+		return err
+	}
+	for _, l := range lines(b) {
+		if l == "" {
+			continue
+		}
+		f := strings.Split(l, "\t")
+		if len(f) != 4 {
+			return detailError("patch.badDatabase", "dpkg")
+		}
+		status := strings.TrimSpace(f[2])
+		switch status {
+		case "ii", "hi":
+			if f[0] != "" && f[1] != "" && f[3] != "" {
+				continue
+			}
+		case "rc", "pc", "un", "pn", "rn":
+			continue // residual config or absent
+		}
+		return detailError("patch.badDatabase", f[0]+" "+status)
+	}
+	return nil
 }
 
 func (a *apt) Holds(ctx context.Context) ([]string, error) {
@@ -130,12 +161,15 @@ func aptSpecs(ps []Pkg) ([]string, error) {
 	var out []string
 	for _, p := range ps {
 		if !ValidName(p.Name) || !ValidName(p.Version) || (p.Arch != "" && !ValidName(p.Arch)) {
-			return nil, fmt.Errorf("invalid package %q=%q", p.Name, p.Version)
+			return nil, detailError("patch.invalidPkg", p.Name+"="+p.Version)
 		}
 		out = append(out, aptSpec(p))
 	}
 	return out, nil
 }
+
+// https://manpages.debian.org/bookworm/apt/sources.list.5.en.html
+var aptSourceName = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(list|sources)$`)
 
 // sourceOpts writes the allowed repositories into a temporary SourceList
 // (one-line entries) and SourceParts directory (deb822 entries) and returns
@@ -151,7 +185,7 @@ func (a *apt) sourceOpts(s Sources) ([]string, func(), error) {
 	}
 	var list, deb822 []string
 	for _, r := range host {
-		if !r.Enabled || !a.allowed(s, r.URL, r.Suite, "") {
+		if !aptSourceName.MatchString(path.Base(r.File)) || !r.Enabled || !a.allowed(s, r.URL, r.Suite, "") {
 			continue
 		}
 		var components []string
@@ -168,7 +202,7 @@ func (a *apt) sourceOpts(s Sources) ([]string, func(), error) {
 		deb822 = appendNew(deb822, d...)
 	}
 	if len(list)+len(deb822) == 0 {
-		return nil, noop, errors.New("no allowed apt repository")
+		return nil, noop, detailError("patch.noRepo", "apt")
 	}
 	dir, err := os.MkdirTemp("", "scve-apt-sources-")
 	if err != nil {
@@ -188,7 +222,12 @@ func (a *apt) sourceOpts(s Sources) ([]string, func(), error) {
 		cleanup()
 		return nil, noop, err
 	}
-	return []string{"-o", "Dir::Etc::SourceList=" + listFile, "-o", "Dir::Etc::SourceParts=" + parts, "-o", "APT::Get::List-Cleanup=0"}, cleanup, nil
+	opts := []string{"-o", "Dir::Etc::SourceList=" + listFile, "-o", "Dir::Etc::SourceParts=" + parts, "-o", "APT::Get::List-Cleanup=0"}
+	// https://manpages.debian.org/bookworm/apt/apt-transport-http.1.en.html
+	if s.InternalOnly {
+		opts = append(opts, "-o", "Acquire::http::AllowRedirect=false", "-o", "Acquire::https::AllowRedirect=false")
+	}
+	return opts, cleanup, nil
 }
 
 func appendNew(dst []string, items ...string) []string {
@@ -438,16 +477,16 @@ func printSize(b []byte) (uint64, error) {
 			continue
 		}
 		if len(f) < 3 {
-			return 0, errors.New("missing download size")
+			return 0, detailError(ReasonSpaceUnknown)
 		}
 		n, err := strconv.ParseUint(f[2], 10, 64)
 		if err != nil || n == 0 || n > ^uint64(0)-total {
-			return 0, errors.New("invalid download size")
+			return 0, detailError(ReasonSpaceUnknown)
 		}
 		total += n
 	}
 	if total == 0 {
-		return 0, errors.New("unknown download size")
+		return 0, detailError(ReasonSpaceUnknown)
 	}
 	return total, nil
 }
@@ -463,7 +502,7 @@ func (a *apt) Fetch(ctx context.Context, dir string, pkgs []Pkg) ([]string, []Pk
 		return nil, nil, err
 	}
 	src := policy(ctx)
-	opts, cleanup, err := a.sourceOpts(src)
+	opts, cleanup, err := a.policyOptions(ctx, src)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -529,6 +568,16 @@ func copyInto(dir, src string) (string, error) {
 	return dst, nil
 }
 
+// https://salsa.debian.org/apt-team/apt/-/blob/main/apt-pkg/deb/debsystem.cc
+// Bound only lock acquisition, never dpkg itself.
+func aptWriteOptions(ctx context.Context) []string {
+	opts := slices.Clone(aptConfOpts)
+	if left, ok := ctx.Value(lockBudget{}).(time.Duration); ok {
+		opts[1] = "DPkg::Lock::Timeout=" + strconv.Itoa(int(left/time.Second))
+	}
+	return opts
+}
+
 func (a *apt) Install(ctx context.Context, s Sources, targets []Pkg) error {
 	specs, err := aptSpecs(targets)
 	if err != nil {
@@ -539,7 +588,7 @@ func (a *apt) Install(ctx context.Context, s Sources, targets []Pkg) error {
 		return err
 	}
 	defer cleanup()
-	args := append([]string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades"}, aptConfOpts...)
+	args := append([]string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades"}, aptWriteOptions(ctx)...)
 	args = append(args, opts...)
 	_, err = run(writeContext(ctx), a.run, aptEnv, "", "apt-get", append(args, specs...)...)
 	return err
@@ -551,8 +600,8 @@ func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
 	if len(files)+len(remove) == 0 {
 		return nil
 	}
-	args := append([]string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades"}, aptConfOpts...)
-	opts, cleanup, err := a.sourceOpts(policy(ctx))
+	args := append([]string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades"}, aptWriteOptions(ctx)...)
+	opts, cleanup, err := a.policyOptions(ctx, policy(ctx))
 	if err != nil {
 		return err
 	}
@@ -564,7 +613,7 @@ func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
 			return err
 		}
 		if strings.HasPrefix(filepath.Base(abs), "-") {
-			return fmt.Errorf("invalid package file %q", f)
+			return detailError("patch.invalidFile", f)
 		}
 		args = append(args, abs)
 	}
@@ -574,7 +623,7 @@ func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
 			name += ":" + p.Arch
 		}
 		if !ValidName(name) {
-			return fmt.Errorf("invalid package %q", name)
+			return detailError("patch.invalidPkg", name)
 		}
 		args = append(args, name+"-")
 	}
@@ -587,7 +636,7 @@ func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
 func (a *apt) Available(ctx context.Context, s Sources, names []string) ([]Offer, error) {
 	for _, n := range names {
 		if !ValidName(n) {
-			return nil, fmt.Errorf("invalid package %q", n)
+			return nil, detailError("patch.invalidPkg", n)
 		}
 	}
 	if len(names) == 0 {
@@ -681,4 +730,9 @@ func sourceRecords(offers []Offer, b []byte) []Offer {
 		}
 	}
 	return out
+}
+
+func (a apt) policyOptions(ctx context.Context, s Sources) ([]string, func(), error) {
+	a.suffixes = policySuffixes(ctx, a.suffixes)
+	return a.sourceOpts(s)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,24 +17,28 @@ type ExecRunner struct{}
 
 type packageWrite struct{}
 
-// A foreground terminal sends SIGINT to the entire process group. Put
-// package writers in a separate group as well as detaching cancellation.
+// Only ExecRunner launches systemd. Test runners receive the original argv.
 func writeContext(ctx context.Context) context.Context {
 	return context.WithValue(context.WithoutCancel(ctx), packageWrite{}, true)
 }
 
 func (ExecRunner) Run(ctx context.Context, name string, args, env []string, dir string) ([]byte, []byte, int, error) {
-	var cmd *exec.Cmd
 	if ctx.Value(packageWrite{}) == true {
-		cmd = exec.Command(name, args...)
-		isolateWriter(cmd)
-	} else {
-		cmd = exec.CommandContext(ctx, name, args...)
+		w, ok := ctx.Value(writerKey{}).(writerInfo)
+		if !ok {
+			return nil, nil, -1, os.ErrInvalid
+		}
+		return runWriter(w, name, args, env, dir)
 	}
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if name == "dpkg-deb" && len(args) > 0 && args[0] == "--fsys-tarfile" {
+		// Drain the full uncompressed payload without buffering it in RAM.
+		cmd.Stdout = io.Discard
+	}
 	err := cmd.Run()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -52,11 +57,15 @@ type cmdError struct {
 	stderr string
 }
 
-func (c *cmdError) Error() string {
+func (c *cmdError) tail() string {
 	msg := strings.TrimSpace(c.stderr)
 	if lines := strings.Split(msg, "\n"); len(lines) > 5 {
 		msg = strings.Join(lines[len(lines)-5:], "\n")
 	}
+	return msg
+}
+func (c *cmdError) Error() string {
+	msg := c.tail()
 	if msg == "" {
 		return fmt.Sprintf("%s exited with code %d", c.name, c.code)
 	}

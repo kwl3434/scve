@@ -25,12 +25,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 )
 
 type systemd struct {
-	run  Runner
-	root string
+	mu         sync.Mutex
+	rebootOnly []string
+	run        Runner
+	root       string
 }
 
 // NewSystemd returns the systemd Services backend.
@@ -39,6 +43,9 @@ func NewSystemd(run Runner) Services { return &systemd{run: run, root: "/"} }
 // NeedRestart asks needrestart (Debian family) or needs-restarting (RHEL
 // family) which services still use replaced files.
 func (s *systemd) NeedRestart(ctx context.Context, changed []Change) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rebootOnly = nil
 	out, stderr, code, err := s.run.Run(ctx, "needrestart", []string{"-b"}, []string{"LC_ALL=C"}, "")
 	if err == nil {
 		if code != 0 {
@@ -70,6 +77,12 @@ func (s *systemd) needsRestarting(ctx context.Context, flag string) ([]string, b
 			return nil, code == 1, nil
 		}
 		units := parseNeedsRestarting(out)
+		// https://github.com/rpm-software-management/dnf5/blob/main/dnf5-plugins/needs_restarting_plugin/needs_restarting.cpp
+		if _, tail, ok := strings.Cut(string(stderr), "should not be restarted but require a reboot:"); ok {
+			s.rebootOnly = parseNeedsRestarting([]byte(tail))
+			units = slices.DeleteFunc(units, func(u string) bool { return slices.Contains(s.rebootOnly, u) })
+			return units, true, nil
+		}
 		if len(units) > 0 || code == 0 && len(stderr) == 0 {
 			return units, false, nil
 		}
@@ -118,7 +131,7 @@ func parseNeedsRestarting(b []byte) []string {
 
 func (s *systemd) Restart(ctx context.Context, unit string) error {
 	if !ValidUnit(unit) {
-		return fmt.Errorf("invalid unit %q", unit)
+		return detailError("patch.invalidUnit", unit)
 	}
 	_, err := run(ctx, s.run, []string{"LC_ALL=C"}, "", "systemctl", "restart", unit)
 	return err
@@ -126,11 +139,27 @@ func (s *systemd) Restart(ctx context.Context, unit string) error {
 
 func (s *systemd) Active(ctx context.Context, unit string) (bool, error) {
 	if !ValidUnit(unit) {
-		return false, fmt.Errorf("invalid unit %q", unit)
+		return false, detailError("patch.invalidUnit", unit)
 	}
 	out, stderr, code, err := s.run.Run(ctx, "systemctl", []string{"is-active", unit}, []string{"LC_ALL=C"}, "")
 	if err != nil {
 		return false, fmt.Errorf("systemctl: %w", err)
+	}
+	if strings.HasPrefix(unit, "scve-tx-") {
+		// Transitional states are not proof the old writer has exited.
+		switch strings.TrimSpace(string(out)) {
+		case "inactive", "failed":
+			if code == 3 {
+				return false, nil
+			}
+		case "unknown":
+			if code == 4 {
+				return false, nil
+			}
+		case "active", "activating", "deactivating", "reloading", "refreshing", "maintenance":
+			return true, nil
+		}
+		return false, &cmdError{"systemctl is-active", code, string(stderr)}
 	}
 	return parseIsActive(out, stderr, code)
 }
@@ -147,7 +176,16 @@ func parseIsActive(stdout, stderr []byte, code int) (bool, error) {
 	return false, &cmdError{name: "systemctl is-active", code: code, stderr: string(stderr)}
 }
 
+func (s *systemd) excluded() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.rebootOnly)
+}
+
 func (s *systemd) RebootRequired(ctx context.Context) (bool, error) {
+	if len(s.excluded()) > 0 {
+		return true, nil
+	}
 	for _, p := range []string{"run/reboot-required", "var/run/reboot-required"} {
 		if _, err := os.Stat(filepath.Join(s.root, filepath.FromSlash(p))); err == nil {
 			return true, nil
