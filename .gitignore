@@ -1,0 +1,8 @@
+/scve
+/scve.exe
+/dist/
+*.test
+*.out
+coverage.*
+.cache/
+/data/
