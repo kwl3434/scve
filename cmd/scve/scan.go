@@ -61,7 +61,7 @@ func timestamps(store vulndb.Store, eco string) (updated, error) {
 
 func (o options) collect() (inventory.OS, []inventory.Package, error) {
 	if o.sbom == "" && o.rpm == "" {
-		return inventory.Collect(o.root, nil)
+		return inventory.CollectHost(o.root, nil)
 	}
 	f, err := os.Open(cmp.Or(o.sbom, o.rpm))
 	if err != nil {

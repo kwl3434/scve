@@ -175,8 +175,13 @@ func SelectTargets(ecosystem string, findings []match.Finding, installed []inven
 	return targets, skipped
 }
 
+// offerArch reports whether an offer can be the installed package. apt-cache
+// madison prints the architecture of the Packages index, not of the package,
+// so an Architecture: all package is offered as "amd64" (seen on Ubuntu 24.04:
+// "nginx-common | 1.24.0-2ubuntu7 | ... noble/main amd64 Packages").
 func offerArch(offer, installed string) bool {
-	return offer == "" || installed == "" || offer == installed || offer == "all" || offer == "noarch"
+	return offer == "" || installed == "" || offer == installed ||
+		offer == "all" || offer == "noarch" || installed == "all" || installed == "noarch"
 }
 
 // compare orders versions; a version that cannot be compared counts as lower,

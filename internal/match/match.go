@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kwl3434/scve/internal/inventory"
@@ -147,6 +148,9 @@ func evaluate(v vulndb.Vuln, release string, t target) (hit bool, fix string, sc
 		if a.Package.Ecosystem != release || a.Package.Name != t.name {
 			continue
 		}
+		if m, known := entryModular(a); known && m != modular(t.version) {
+			continue
+		}
 		ok, candidate, err := affected(a, t.version)
 		if err != nil {
 			return false, "", 0, err
@@ -221,4 +225,38 @@ func Match(osInfo inventory.OS, pkgs []inventory.Package, db *vulndb.DB, kev map
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// RHEL-family modules: one package name (nginx) can come from the default
+// stream (1.20.1-32.el9_9.2) or a module stream
+// (2:1.26.3-10.module_el9.9.0+364+649eade1.4, seen on AlmaLinux 9), and the
+// advisories of one never apply to the other. Module builds carry
+// ".module_" (Alma, Rocky) or ".module+" (RHEL) in their release.
+func modular(version string) bool {
+	return strings.Contains(version, ".module_") || strings.Contains(version, ".module+")
+}
+
+// entryModular reports whether an affected entry is for module builds, and
+// whether its versions say so at all.
+func entryModular(a vulndb.Affected) (isModule, known bool) {
+	check := func(v string) {
+		if v == "" || v == "0" {
+			return
+		}
+		if modular(v) {
+			isModule = true
+		}
+		known = true
+	}
+	for _, v := range a.Versions {
+		check(v)
+	}
+	for _, r := range a.Ranges {
+		for _, e := range r.Events {
+			check(e.Introduced)
+			check(e.Fixed)
+			check(e.LastAffected)
+		}
+	}
+	return isModule, known
 }

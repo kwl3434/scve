@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -258,7 +259,11 @@ func (e *Engine) soak(ctx context.Context, checks []Check, soak time.Duration) (
 	}
 	streak := make([]int, len(checks))
 	fails := make([]int, len(checks))
-	for round := 0; round < rounds; round++ {
+	// A check that is failing when the soak time is up is probed further until
+	// it passes or fails failuresInRow times in a row; a soak shorter than
+	// failuresInRow intervals must not end as passed while a check is down.
+	failing := func() bool { return slices.ContainsFunc(streak, func(n int) bool { return n > 0 }) }
+	for round := 0; round < rounds || (failing() && round < rounds+failuresInRow); round++ {
 		results := map[string]bool{}
 		httpKey := func(c Check) string { return c.URL + "\x00" + strconv.FormatBool(c.Insecure) }
 		for j, c := range checks {
@@ -282,7 +287,7 @@ func (e *Engine) soak(ctx context.Context, checks []Check, soak time.Duration) (
 			}
 		}
 		for j, c := range checks {
-			if c.Kind != "error_rate" {
+			if c.Kind != "error_rate" || round >= rounds {
 				continue
 			}
 			ok, seen := results[httpKey(c)]

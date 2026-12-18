@@ -542,7 +542,11 @@ func (e *Engine) unavailable(ctx context.Context, s Sources, need []Pkg) ([]Pkg,
 	}
 	var missing []Pkg
 	for _, p := range need {
-		if !slices.ContainsFunc(offers, func(o Offer) bool { return samePkg(o.Name, o.Arch, p.Name, p.Arch) && o.Version == p.Version }) {
+		if !slices.ContainsFunc(offers, func(o Offer) bool {
+			on, oa := splitArch(o.Name, o.Arch)
+			pn, pa := splitArch(p.Name, p.Arch)
+			return on == pn && offerArch(oa, pa) && o.Version == p.Version
+		}) {
 			missing = append(missing, p)
 		}
 	}

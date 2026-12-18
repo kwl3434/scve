@@ -1,11 +1,9 @@
 package agent
 
 import (
-	"bytes"
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"reflect"
 	"sort"
 	"strings"
@@ -76,15 +74,8 @@ type Payload struct {
 
 func Inventory(c Collector) (Payload, error) {
 	p := Payload{Schema: "scve.inventory/v1", Packages: []Package{}, Repos: []repo.Repo{}, Offers: []Offer{}}
-	o, pkgs, err := inventory.Collect(c.Root, c.RPMList)
+	o, pkgs, err := inventory.CollectHost(c.Root, c.RPMList)
 	apt := o.ID == "debian" || o.ID == "ubuntu"
-	if _, ok := o.Ecosystem(); ok && !apt && c.RPMList == nil && c.Root == "/" {
-		out, e := exec.Command("rpm", "-qa", "--qf", `%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n`).Output()
-		if e != nil {
-			return p, e
-		}
-		o, pkgs, err = inventory.Collect(c.Root, bytes.NewReader(out))
-	}
 	if err != nil {
 		return p, err
 	}

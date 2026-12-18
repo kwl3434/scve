@@ -22,7 +22,7 @@ func (o options) doctor(store vulndb.Store) int {
 		}
 		fmt.Println(status, label)
 	}
-	info, pkgs, err := inventory.Collect(o.root, nil)
+	info, pkgs, err := inventory.CollectHost(o.root, nil)
 	eco, supported := info.Ecosystem()
 	if supported {
 		check("OK", o.t("system", eco), "")
@@ -31,7 +31,7 @@ func (o options) doctor(store vulndb.Store) int {
 	}
 	// A mounted RPM host can supply the exported list without running host binaries.
 	rpm := supported && info.ID != "debian" && info.ID != "ubuntu"
-	if rpm {
+	if rpm && o.root != "/" {
 		if root, e := os.OpenRoot(o.root); e == nil {
 			defer root.Close()
 			if f, e := root.Open("rpm-qa.txt"); e == nil {
