@@ -6,7 +6,7 @@
 
 scve finds vulnerable packages on Linux servers, ranks how urgent each one is, installs the fix from the repositories your servers already use, and rolls back on its own when a service stops working after the patch.
 
-> **Status: early development.** Finding vulnerabilities (M1) and the manager server (M2) work. Automatic patching with rollback (M3a) passes its tests but has **not yet been tried on real servers**. Do not use it on production systems yet.
+> **Status: early development.** Finding vulnerabilities (M1) and the manager server (M2) work. Automatic patching with rollback (M3a) works on Ubuntu 24.04 and AlmaLinux 9 test machines but has **not yet been used on production servers**. Do not use it on production systems yet.
 
 ## Demo
 
