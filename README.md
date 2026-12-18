@@ -92,9 +92,7 @@ Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` fo
 
 ## Documents
 
-- [M1 — Find](docs/spec/m1-find.md)
-- [M2 — Server and manager](docs/spec/m2-server.md)
-- [M3 — Patch and rollback](docs/spec/m3-patch.md)
+- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, manager and agents, troubleshooting.
 
 ## License
 

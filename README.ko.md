@@ -92,9 +92,7 @@ scve agent run
 
 ## 문서
 
-- [M1 — 찾기](docs/spec/m1-find.md)
-- [M2 — 서버와 관리 화면](docs/spec/m2-server.md)
-- [M3 — 패치와 되돌리기](docs/spec/m3-patch.md)
+- [사용자 설명서](docs/manual/ko/README.md): 설치, 취약점 정보, 서버 점검, 패치와 되돌리기, 관리 서버와 에이전트, 문제 해결
 
 ## 라이선스
 

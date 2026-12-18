@@ -7,3 +7,6 @@ coverage.*
 .cache/
 /data/
 /web/node_modules/
+
+# Internal documents (private repository kwl3434/scve-internal)
+.internal/

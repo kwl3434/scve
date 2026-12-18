@@ -1,0 +1,578 @@
+[English](../en/README.md) · **한국어** · [日本語](../ja/README.md)
+
+# scve 사용자 매뉴얼
+
+## 1. scve가 하는 일
+
+scve는 시스템 관리자와 보안 담당자가 Linux 서버의 취약한 패키지를 찾고, 우선순위를 정하고, 안전하게 패치할 수 있도록 돕는 도구입니다.
+
+현재 제공하는 기능은 다음과 같습니다.
+
+- **취약 패키지 탐지:** 설치된 패키지(`dpkg`, `rpm`, CycloneDX JSON SBOM)를 읽어 OSV 취약점 데이터와 대조합니다.
+- **우선순위 분류:** CISA KEV(실제 악용 여부), FIRST EPSS(악용 확률), CVSS 점수를 바탕으로 각 취약점을 `긴급(urgent)`, `높음(high)`, `보통(normal)`으로 나누고 조치 기한을 정합니다.
+- **저장소 제공 여부 확인:** 서버의 `apt` 또는 `dnf`/`yum` 저장소 설정과 로컬 캐시를 확인해 수정 버전이 내부 저장소에 있는지, 외부 저장소에만 있는지, 아니면 반입이 필요한지 알려 줍니다.
+- **단일 서버 패치 및 자동 되돌리기:** 패치 계획을 미리 확인하고, 이전 버전 패키지를 백업한 뒤 허용된 저장소에서 업데이트를 설치합니다. 영향받는 서비스를 재시작하고 일정 시간(soak) 동안 상태를 검사해 이상이 생기면 이전 버전으로 자동 되돌립니다.
+- **관리 서버와 에이전트:** 여러 서버의 패키지 정보를 HTTPS로 모아 한국어·영어·일본어를 지원하는 웹 관리 화면에서 관리합니다. 역할별 권한, 팀별 서버 담당, 예외 관리, 알림, 감사 기록을 지원합니다.
+- **폐쇄망 지원:** 인터넷 연결 없이 파일로 취약점 데이터를 가져와(import) 사용할 수 있습니다.
+
+### 예정된 기능
+
+- **관리 서버에서의 단계별 배포(링 롤아웃):** 예정.
+- **분리망용 중계기(`scve relay`):** 예정.
+- **Windows 호스트 지원:** 예정.
+
+---
+
+## 2. 요구 사항 및 지원 시스템
+
+### 지원 Linux 배포판
+
+| 배포판 | 패키지 관리자 | OSV 생태계 형식 |
+|---|---|---|
+| Debian | `dpkg` / `apt` | `Debian:<주 버전>` (예: `Debian:12`) |
+| Ubuntu (`.04`, `.10` 릴리스) | `dpkg` / `apt` | `Ubuntu:22.04:LTS`, `Ubuntu:24.04:LTS`, `Ubuntu:24.10` |
+| Red Hat Enterprise Linux | `rpm` / `dnf` 또는 `yum` | `Red Hat:enterprise_linux:<주 버전>` (예: `Red Hat:enterprise_linux:9`) |
+| Rocky Linux | `rpm` / `dnf` 또는 `yum` | `Rocky Linux:<주 버전>` (예: `Rocky Linux:9`) |
+| AlmaLinux | `rpm` / `dnf` 또는 `yum` | `AlmaLinux:<주 버전>` (예: `AlmaLinux:9`) |
+
+### 기능별 요구 사항
+
+- **서버 점검(`scve scan`, `scve doctor`):** `/etc/os-release`(또는 `/usr/lib/os-release`), 설치 패키지 정보(`/var/lib/dpkg/status` 또는 `rpm -qa`), 저장소 설정 파일, 로컬 저장소 캐시에 대한 읽기 권한이 필요합니다.
+- **패치와 되돌리기(`scve fix`, `scve rollback`):**
+  - Linux 환경에서 `root` 권한으로 실행해야 합니다.
+  - `apt`(`dpkg-query`, `apt-get`), `dnf`(4 또는 5), `yum` 중 하나가 필요합니다.
+  - `systemd`(`systemctl`, `systemd-run`)가 필요합니다.
+  - 선택 사항: 재시작이 필요한 서비스를 자동 감지하려면 `needrestart`(Debian/Ubuntu) 또는 `needs-restarting`(RHEL 계열)을 설치하세요. 설치되어 있지 않으면 `/etc/scve/checks.json`에 등록된 서비스만 재시작합니다.
+  - `/var/lib/scve`에 충분한 여유 공간(`다운로드 크기 × 2 + 200 MiB`)이 필요합니다.
+- **관리 서버(`scve serve`):** SQLite 데이터베이스(`scve.db`), TLS 인증서, 취약점 데이터를 저장할 쓰기 가능한 디렉터리가 필요합니다.
+- **언어 설정:** CLI 출력은 영어(`en`), 한국어(`ko`), 일본어(`ja`)를 지원합니다. `--lang ko` 옵션을 주거나 `SCVE_LANG`, `LC_ALL`, `LC_MESSAGES`, `LANG` 환경 변수를 설정하세요.
+
+---
+
+## 3. 설치
+
+### 방법 A: 배포 실행 파일 내려받기
+
+1. [GitHub Releases](https://github.com/kwl3434/scve/releases) 페이지에서 아키텍처에 맞는 Linux 실행 파일(`amd64` 또는 `arm64`)과 `SHA256SUMS` 파일을 내려받습니다.
+2. 설치 전에 체크섬을 검증합니다.
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+3. 실행 파일을 `PATH` 경로에 설치하고 버전을 확인합니다.
+
+```sh
+sudo install -m 0755 scve /usr/local/bin/scve
+scve version
+```
+
+### 방법 B: 소스에서 빌드하기
+
+Go가 필요합니다(버전은 `go.mod` 참고). 웹 관리 화면은 실행 파일 안에 이미 포함되어 있습니다.
+
+```sh
+go build -o scve ./cmd/scve
+sudo install -m 0755 scve /usr/local/bin/scve
+```
+
+내장된 웹 관리 화면까지 다시 빌드하려면(Node.js와 npm 필요):
+
+```sh
+cd web && npm ci && npm run build
+cd ..
+go build -o scve ./cmd/scve
+```
+
+---
+
+## 4. 취약점 데이터
+
+scve는 세 가지 데이터를 함께 사용합니다.
+
+- **OSV** (`https://storage.googleapis.com/osv-vulnerabilities/`) — 배포판별 패키지 취약점 정보
+- **CISA KEV** (`https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json`) — 실제 공격에 악용된 취약점 목록
+- **FIRST EPSS** (`https://epss.empiricalsecurity.com/epss_scores-current.csv.gz`) — 취약점 악용 확률 점수
+
+### 데이터 저장 위치
+
+scve는 다음 순서로 데이터 디렉터리를 결정합니다.
+
+1. `--data DIR` 옵션
+2. `SCVE_DATA` 환경 변수
+3. `/var/lib/scve` (쓰기 가능한 경우)
+4. 사용자 설정 디렉터리 (Linux 기준 `~/.config/scve`)
+
+데이터 디렉터리 안에는 다음 파일이 저장됩니다.
+
+- `osv/<배포판>.zip` (예: `osv/Debian.zip`, `osv/Ubuntu.zip`, `osv/AlmaLinux.zip`)
+- `kev.json`
+- `epss.csv`
+- `meta.json` (갱신 시각, 파일 크기, SHA-256 해시, 포함된 릴리스 목록)
+
+### 온라인 갱신
+
+HTTPS 통신이 가능한 서버에서 현재 OS 릴리스의 취약점 데이터를 내려받습니다.
+
+```sh
+sudo scve db update
+```
+
+폐쇄망 반입용 번들을 만들거나 관리 서버용으로 여러 배포판 데이터를 받으려면 `--ecosystem`을 지정하세요.
+
+```sh
+scve db update --data ./vulndb --ecosystem Debian:12 --ecosystem Ubuntu:24.04:LTS --ecosystem "Rocky Linux:9"
+```
+
+저장된 파일 목록과 갱신 시각(UTC), 크기, SHA-256 값을 확인합니다.
+
+```sh
+scve db status
+```
+
+### 폐쇄망 오프라인 반입
+
+1. 인터넷이 연결된 장비에서 필요한 배포판의 데이터를 내려받아 압축합니다.
+
+```sh
+scve db update --data ./bundle --ecosystem Ubuntu:24.04:LTS --ecosystem AlmaLinux:9
+cd bundle && zip -r ../vulndb-bundle.zip osv kev.json epss.csv
+```
+
+2. `vulndb-bundle.zip` 파일(또는 폴더 자체)을 폐쇄망 서버로 옮긴 뒤 반입합니다.
+
+```sh
+sudo scve db import vulndb-bundle.zip --ecosystem Ubuntu:24.04:LTS --ecosystem AlmaLinux:9
+```
+
+단일 배포판의 원본 OSV `all.zip` 파일만 가져올 수도 있습니다(기존 `kev.json`과 `epss.csv`는 유지됩니다). 단, 스캔을 실행하려면 `kev.json`과 `epss.csv`가 모두 있어야 합니다.
+
+---
+
+## 5. 서버 점검하기
+
+### 사전 환경 점검 (`scve doctor`)
+
+스캔 전에 서버 환경이 정상인지 확인합니다.
+
+```sh
+scve doctor
+```
+
+폐쇄망 서버에서는 외부 HTTPS 연결 확인을 건너뜁니다.
+
+```sh
+scve doctor --offline
+```
+
+`scve doctor`는 다음 항목을 `OK`, `WARN`, `FAIL`로 출력합니다.
+
+- 지원하는 Linux 배포판 여부
+- 설치된 패키지 목록 읽기 가능 여부
+- 데이터 디렉터리 쓰기 가능 여부
+- 취약점 데이터베이스 존재 여부 및 경과 시간(48시간 초과 시 `WARN`)
+- 활성 저장소 목록과 위치 분류(`내부`, `외부`, `위치 미확인`)
+- 로컬 저장소 캐시 상태
+- OSV, KEV, EPSS 서버 HTTPS 연결 가능 여부(`--offline` 사용 시 생략)
+
+종료 코드: 모든 항목 통과 시 `0`, 잘못된 인자 입력 시 `2`, `FAIL` 항목이 하나라도 있으면 `3`.
+
+### 취약점 스캔 (`scve scan`)
+
+현재 실행 중인 Linux 서버를 스캔합니다.
+
+```sh
+scve scan
+```
+
+자주 쓰는 옵션:
+
+```sh
+# .local, .internal, .corp, .lan 외에 사내 도메인을 내부 저장소로 지정
+scve scan --internal-suffix corp.example.com
+
+# 결과를 JSON 파일로 저장 (파일 권한 0600)
+scve scan --json --out report.json
+
+# 로컬 시스템 대신 CycloneDX JSON SBOM 파일 스캔
+scve scan --sbom sbom.cdx.json
+
+# 마운트된 루트 경로와 내보낸 RPM 목록으로 스캔
+rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n' > rpm-qa.txt
+scve scan --root /mnt/host --rpm-list rpm-qa.txt
+```
+
+`scve scan`은 취약점이 발견되어도 종료 코드 `0`을 반환합니다(사용법 오류는 `2`, 실행 오류는 `3`).
+
+### 결과 읽기
+
+표는 우선순위 → 조치 기한(UTC) → 패키지 이름 → 취약점 ID 순으로 정렬됩니다.
+
+#### 우선순위와 조치 기한
+
+| 우선순위 | 기준 | 기본 조치 기한 |
+|---|---|---|
+| `긴급` (`urgent`) | CISA KEV 등재 (실제 공격에 악용됨) | 24시간 |
+| `높음` (`high`) | EPSS ≥ 0.1(10%) 또는 CVSS 기본 점수 ≥ 9.0 | 7일 |
+| `보통` (`normal`) | 그 밖의 취약점 | 30일 |
+
+#### 저장소 분류와 수정판 제공 여부
+
+scve는 외부 미러에 접속하지 않고 저장소 URL만으로 위치를 분류합니다.
+
+- **내부:** 사설 IP, 루프백, 링크-로컬 주소, 단일 이름 호스트(점이 없는 호스트명), `.local` / `.internal` / `.corp` / `.lan` 도메인, `--internal-suffix`로 지정한 도메인
+- **외부:** 배포판 공식 미러 및 기타 공인 호스트
+- **위치 미확인:** 형식이 잘못된 URL이거나 치환되지 않은 변수가 남은 경우
+
+로컬 패키지 캐시(`/var/lib/apt/lists/*_Packages`, `/var/cache/{dnf,yum}/**/repodata/*primary.xml` 또는 `.gz`)를 읽어 수정판 제공 여부를 판별합니다.
+
+| 표 표시 | JSON 값 | 뜻 |
+|---|---|---|
+| `내부 저장소` | `fixable-internal` | 활성화된 내부 저장소에서 수정 버전을 제공합니다 |
+| `외부 저장소` | `fixable-external` | 활성화된 외부 저장소에서만 수정 버전을 제공합니다 |
+| `반입 필요` | `needs-import` | 수정 버전은 알려졌지만 이 서버의 활성 저장소에 없습니다 |
+| `수정판 미확인` | `no-fix` | 알려진 수정 버전이 없습니다 |
+
+표 아래에는 우선순위별 건수, 수정판 제공 여부별 건수, 그리고 몇 건의 패키지 업그레이드로 몇 개의 CVE를 해결할 수 있는지 요약이 출력됩니다.
+
+#### JSON 출력 형식
+
+`scve scan --json`은 `scve.report/v1` 스키마의 JSON 문서 하나를 출력합니다.
+
+```json
+{
+  "schema": "scve.report/v1",
+  "generated_at": "2026-01-15T09:00:00Z",
+  "host": { "os": "Ubuntu 24.04.1 LTS", "ecosystem": "Ubuntu:24.04:LTS" },
+  "db": {
+    "osv_updated_at": "2026-01-15T08:00:00Z",
+    "kev_updated_at": "2026-01-15T08:00:00Z",
+    "epss_updated_at": "2026-01-15T08:00:00Z"
+  },
+  "repos": [
+    { "kind": "apt", "url": "https://repo.corp.local/ubuntu", "location": "internal", "enabled": true }
+  ],
+  "findings": [
+    {
+      "package": "nginx",
+      "installed_version": "1.24.0-2ubuntu7",
+      "id": "CVE-2025-0001",
+      "advisories": ["UBUNTU-CVE-2025-0001"],
+      "fixed_version": "1.24.0-2ubuntu7.1",
+      "kev": true,
+      "epss": 0.42,
+      "priority": "urgent",
+      "due": "2026-01-16T09:00:00Z",
+      "fix": "fixable-internal"
+    }
+  ],
+  "notes": []
+}
+```
+
+---
+
+## 6. 단일 서버 패치와 되돌리기
+
+Linux 서버에서 CLI로 직접 취약 패키지를 패치하고, 서비스 검사에 실패하면 이전 버전으로 자동 되돌릴 수 있습니다.
+
+### 1단계: `--plan`으로 먼저 미리 보기
+
+패치하기 전에 반드시 계획부터 확인하세요. `--plan`은 읽기 전용으로 동작하며 패키지를 바꾸거나 파일을 내려받지 않습니다. 작업 잠금도 걸지 않으며 로컬 `command` 검사도 실행하지 않습니다.
+
+```sh
+# 수정 가능한 모든 취약점 미리 보기
+sudo scve fix --plan
+
+# 우선순위, 특정 CVE, 특정 패키지만 골라서 미리 보기
+sudo scve fix --plan --priority urgent
+sudo scve fix --plan --cve CVE-2025-0001
+sudo scve fix --plan --package nginx --package openssl
+```
+
+미리 보기에는 다음 정보가 표시됩니다.
+
+- 변경될 패키지(`현재 버전 -> 대상 버전`)와 출처 저장소(내부/외부)
+- 패키지 관리자가 의존성 때문에 함께 설치·변경·제거하는 패키지
+- 되돌리기 가능 여부(허용된 저장소에서 현재 버전을 내려받을 수 있는지)
+- 재시작 예정 서비스(추가 서비스는 설치 후 감지)
+- 건너뛴 취약점과 이유(예: `반입 필요`, `수정판 미확인`)
+
+`--json`을 붙이면 `scve.fix-plan/v1` 형식으로 출력합니다.
+
+### 2단계: 상태 검사 설정 파일 만들기 (`/etc/scve/checks.json`)
+
+`scve fix`를 실행하기 전에 `/etc/scve/checks.json`에 서비스 정상 여부를 확인할 항목을 적어 두세요.
+
+파일 보안 규칙(지키지 않으면 패치를 거절합니다):
+
+- `root` 소유의 일반 파일이어야 합니다.
+- 그룹이나 다른 사용자에게 쓰기 권한이 없어야 합니다(`chmod 644` 또는 `chmod 600`).
+- 알 수 없는 항목이 없는 올바른 JSON 형식이어야 합니다.
+
+`/etc/scve/checks.json` 전체 예시:
+
+```json
+{
+  "stateful": false,
+  "checks": [
+    { "kind": "unit", "unit": "nginx.service" },
+    { "kind": "port", "addr": "127.0.0.1:443" },
+    { "kind": "http", "url": "https://127.0.0.1/healthz", "insecure": true },
+    { "kind": "error_rate", "url": "http://127.0.0.1:8080/health", "max_pct": 1.0 },
+    { "kind": "command", "argv": ["/usr/local/bin/check-app", "--quick"] }
+  ],
+  "hooks": {
+    "pre_patch": ["/usr/local/sbin/take-lvm-snapshot.sh"],
+    "post_rollback": ["/usr/local/sbin/notify-ops.sh"]
+  }
+}
+```
+
+소유자와 권한 설정:
+
+```sh
+sudo chown root:root /etc/scve/checks.json
+sudo chmod 600 /etc/scve/checks.json
+```
+
+#### 지원하는 검사 종류
+
+| 종류(`kind`) | 항목 | 통과 조건 |
+|---|---|---|
+| `unit` | `unit` | `systemctl is-active <unit>` 결과가 `active` |
+| `port` | `addr` (`호스트:포트`) | 3초 안에 TCP 연결 성공 |
+| `http` | `url`, 선택 `insecure` (`true`면 TLS 인증서 검증 생략) | 5초 안에 HTTP GET 응답 코드 `200`~`399` |
+| `error_rate` | `url`, `max_pct` (`0`~`100`), 선택 `insecure` | 관찰 시간(soak) 전체 실패율 ≤ `max_pct` |
+| `command` | `argv` (문자열 배열, 셸 미사용) | 30초 안에 종료 코드 `0` 반환(로컬 파일 전용) |
+
+#### 로컬 훅(`hooks`)
+
+- `pre_patch`: 현재 패키지 목록 스냅샷을 저장한 뒤, 패키지 내려받기와 설치 전에 실행합니다(제한 시간 30분). 0이 아닌 코드로 끝나면 아무것도 바꾸지 않고 중단합니다.
+- `post_rollback`: 되돌리기가 끝난 뒤 실행합니다(제한 시간 30분).
+- 두 훅 모두 셸을 거치지 않고 `argv` 그대로 직접 실행합니다.
+
+### 3단계: 패치 적용 (`scve fix`)
+
+```sh
+sudo scve fix --priority urgent
+```
+
+기본적으로 계획을 보여 준 뒤 `이 계획대로 적용할까요? [y/N]`를 묻습니다. 자동화 환경에서는 `--yes`를 붙이세요(터미널이 없고 `--yes`도 없으면 종료 코드 `3`으로 거절합니다).
+
+패치 작업은 다음 순서로 진행됩니다.
+
+1. **사전 점검:** `root` 권한, `/etc/scve/checks.json` 안전성, 끝나지 않은 이전 작업 유무, 패키지 DB 상태, 고정(hold)된 패키지 여부(`apt-mark showhold` 또는 `dnf versionlock` — scve는 고정을 풀지 않습니다), 여유 디스크 공간(`다운로드 크기 × 2 + 200 MiB`), 패치 전 서비스 상태 검사를 확인합니다.
+2. **스냅샷과 `pre_patch` 훅:** 설치된 패키지 전체 목록과 고정 목록을 `/var/lib/scve/tx/<작업ID>/tx.json`에 기록하고 `pre_patch` 훅을 실행합니다.
+3. **이전 버전 저장:** 현재 설치된 버전의 `.deb` 또는 `.rpm` 파일을 `/var/lib/scve/tx/<작업ID>/old/`에 저장하고 SHA-256 해시를 기록합니다. 이전 버전을 저장할 수 없으면 `--no-rollback`을 지정한 경우에만 진행합니다.
+4. **설치:** `systemd-run` 일회성 유닛으로 비대화형 설치를 수행하며 기존 설정 파일은 유지합니다.
+5. **서비스 재시작:** 영향받는 서비스(`needrestart` / `needs-restarting`과 로컬 `unit` 검사 대상)를 재시작하고 30초 기다립니다. 실행 중인 커널은 절대 제거하지 않으며 자동 재부팅도 하지 않습니다(재부팅이 필요하면 안내만 출력합니다).
+6. **관찰 시간(soak) 상태 검사:** 10초마다 설정된 검사를 반복 실행합니다.
+
+#### 관찰 시간(soak)
+
+기본 관찰 시간은 `5m`이며 `--soak`으로 바꿀 수 있습니다.
+
+```sh
+sudo scve fix --priority urgent --soak 10m --yes
+```
+
+관찰 시간 동안 검사가 연속 3회 실패하거나 `error_rate`가 `max_pct`를 넘으면 실패로 판단하고, 상태 유지(stateful) 서버가 아닌 경우 자동으로 이전 버전으로 되돌립니다.
+
+#### 상태 유지(stateful) 서버
+
+데이터베이스처럼 새 버전이 기록한 데이터를 이전 버전이 읽지 못할 수 있는 서버는 `/etc/scve/checks.json`에 `"stateful": true`를 넣거나 `--stateful`을 지정하세요.
+
+```sh
+sudo scve fix --stateful --priority urgent
+```
+
+상태 유지 서버에서는 실패가 발생해도 **자동으로 되돌리지 않습니다.** 작업 상태를 `failed-needs-human`으로 기록하고 종료 코드 `5`로 끝납니다. 관리자가 상태를 확인한 뒤 안전하다고 판단되면 `sudo scve rollback <작업ID>`로 수동 되돌리기를 실행할 수 있습니다.
+
+#### 내부 전용 저장소와 외부 저장소
+
+- 서버에 활성화된 **내부 저장소**가 하나라도 있으면 기본값은 **내부 저장소 전용**입니다.
+- `--internal-only`를 붙이면 내부 저장소 전용 정책을 명시적으로 강제합니다.
+- 외부 저장소까지 허용하려면 `--allow-external`을 붙이세요.
+- 내부 전용 모드에서는 `apt`의 HTTP/HTTPS 리다이렉트를 차단하며, `dnf`/`yum`에서는 `mirrorlist`/`metalink`나 외부 `gpgkey` URL을 쓰는 저장소를 제외합니다.
+
+### 수동 되돌리기와 작업 기록
+
+지난 패치 작업 목록 보기(최신순):
+
+```sh
+scve tx list
+scve tx list --json
+```
+
+특정 작업 상세 보기(상태, 패키지 변경 내역, 불일치 항목, 재부팅 필요 여부, 단계별 기록):
+
+```sh
+scve tx show <작업ID>
+scve tx show <작업ID> --json
+```
+
+완료되었거나 실패한 작업을 수동으로 되돌리기:
+
+```sh
+sudo scve rollback --last
+sudo scve rollback <작업ID> --yes
+```
+
+수동 되돌리기 규칙:
+
+- 해당 작업이 남긴 패키지 버전이 그대로 유지되어 있어야 합니다. 그 뒤에 다른 작업이나 사람이 패키지를 바꿨다면 해당 패키지와 버전을 알리고 거절합니다.
+- 이전 버전 패키지 파일은 최근 완료된 작업 5건 또는 30일 중 더 많이 남기는 기준만큼 보관됩니다. 파일이 이미 삭제되었다면 되돌릴 수 없습니다.
+- 비정상 종료나 전원 끊김으로 중단된 작업이 있으면 `scve rollback`(및 `scve agent run`)이 먼저 복구를 마무리합니다.
+
+### `scve fix`와 `scve rollback` 종료 코드
+
+| 종료 코드 | 뜻 |
+|---|---|
+| `0` | 패치 완료 및 모든 검사 통과 (또는 `--plan` 성공) |
+| `2` | 할 일 없음 (대상 패키지 없음, 또는 `rollback --last` 대상 없음) |
+| `3` | 아무것도 바꾸기 전에 거절됨 (root 아님, 검사 파일 권한/형식 오류, 고정 패키지, 패치 전 상태 이상, 공간 부족, 터미널 없이 `--yes` 누락, 미완료 작업 존재, 수동 되돌리기 거절) |
+| `4` | 설치 또는 검사 실패로 이전 버전으로 자동 복구됨, 또는 수동 되돌리기 성공 |
+| `5` | 되돌리기 실패(즉시 서버 확인 필요) 또는 상태 유지 서버 실패로 사람 확인 필요 |
+| `1` | 그 밖의 오류 (잘못된 인자, 미지원 OS, 패키지 관리자 없음, 작업 기록 쓰기 실패 등) |
+
+---
+
+## 7. 관리 서버와 에이전트
+
+관리 서버는 여러 Linux 서버의 패키지 정보를 모아 중앙에서 취약점을 대조하고, 보안·운영 담당자용 웹 관리 화면을 제공합니다. 에이전트 서버에는 인터넷 연결이나 취약점 데이터가 필요하지 않습니다.
+
+### 첫 관리자 계정 만들기
+
+관리 서버를 처음 실행하기 전에 최초 `admin` 계정을 만듭니다.
+
+```sh
+scve serve init-admin --data /var/lib/scve-server
+```
+
+터미널에서 관리자 이름과 비밀번호를 입력합니다. 사용자가 아직 없을 때만 실행할 수 있습니다.
+
+### 서버 실행과 TLS 설정
+
+`scve serve`는 항상 HTTPS(TLS 1.2 이상)로 동작합니다.
+
+**자동 자체 서명 인증서 사용** (첫 실행 시 `<data>/server.pem` 생성):
+
+```sh
+scve serve --listen :8443 --data /var/lib/scve-server --public-url https://scve.corp.internal:8443
+```
+
+실행하면 서버 인증서의 SHA-256 지문이 출력됩니다.
+
+```text
+서버 SHA-256 지문 <64자리 16진수>
+```
+
+에이전트를 등록할 때 이 지문을 사용합니다.
+
+**사내 CA 또는 공인 인증서 사용:**
+
+```sh
+scve serve --listen :8443 --data /var/lib/scve-server \
+  --tls-cert /etc/scve/server.crt --tls-key /etc/scve/server.key \
+  --public-url https://scve.corp.internal:8443
+```
+
+관리 서버는 `<data>/scve.db`에 SQLite 데이터베이스를, `<data>/vulndb`에 취약점 데이터를 저장합니다. 웹 관리 화면(**관리 → 취약점 데이터**)에서 갱신·반입하면 모든 서버가 자동으로 다시 매칭되며, CLI로 `<data>/vulndb`를 직접 준비할 수도 있습니다.
+
+```sh
+scve db update --data /var/lib/scve-server/vulndb --ecosystem Ubuntu:24.04:LTS --ecosystem AlmaLinux:9
+```
+
+### 에이전트 등록과 실행
+
+1. 웹 관리 화면(`https://<서버>:8443`)에 관리자로 로그인합니다.
+2. **관리 → 토큰**에서 **등록 토큰 만들기**를 누릅니다(일회용, 24시간 후 만료, 그룹 지정 가능). 토큰은 한 번만 표시되므로 바로 복사해 두세요.
+3. 각 Linux 서버에서 에이전트를 등록합니다.
+
+```sh
+# 관리 서버가 자체 서명 인증서를 쓰는 경우 (지문 고정)
+sudo scve agent enroll \
+  --server https://scve.corp.internal:8443 \
+  --token <등록_토큰> \
+  --fingerprint <SHA256_지문> \
+  --group web
+
+# 신뢰하는 CA 인증서를 쓰는 경우
+sudo scve agent enroll \
+  --server https://scve.corp.internal:8443 \
+  --token <등록_토큰> \
+  --group web
+```
+
+등록에 성공하면 서버 주소, 호스트별 토큰, 고정된 지문이 `/etc/scve/agent.json`(권한 `0600`)에 저장됩니다.
+
+4. 등록 상태를 확인하고 에이전트를 실행합니다.
+
+```sh
+# 등록 여부 확인
+sudo scve agent status
+
+# 한 번만 보고하고 종료
+sudo scve agent run --once
+
+# 주기적으로 실행 (기본 간격: 6h, 지터 및 재시도 백오프 적용)
+sudo scve agent run --interval 6h
+```
+
+### 사용자 역할
+
+- **보안 담당자(`admin`):** 모든 화면과 서버, 사용자, 팀, 토큰, 정책, 알림, 취약점 데이터를 관리합니다.
+- **조치 담당자(`remediator`):** 자신이 속한 팀이 담당하는 서버만 조회하고 조치합니다. 관리 화면과 감사 기록은 볼 수 없으며, 서버의 담당 팀 변경이나 전체 서버 예외 추가는 할 수 없습니다.
+- **감사 담당자(`auditor`):** 관리 화면과 감사 기록을 포함해 모든 화면을 읽기 전용으로 봅니다.
+
+### 웹 관리 화면 구성
+
+| 화면 | 용도 |
+|---|---|
+| **오늘 할 일** | 긴급 미조치, 기한 초과, 반입 대기, 24시간 내 만료 예정 예외 건수와 패키지 업그레이드 단위로 묶은 긴급 목록을 보여 줍니다. |
+| **위험 현황** | 최근 30일간 우선순위별 미해결 취약점 추이, 우선순위별 평균 조치 시간(목표 대비), 기한 초과 서버 목록, CSV/JSON 내보내기를 제공합니다. |
+| **CVE 상세** | 특정 CVE를 검색해 대상 패키지, 해결 버전, 가장 빠른 기한, 공식 보안 권고, 영향받는 서버 목록을 확인하고 정책 예외를 등록합니다. |
+| **업그레이드** | 미조치 취약점을 패키지 업그레이드 단위(OS·패키지·해결 버전)로 묶어 한 번의 업그레이드로 여러 서버의 CVE를 해결할 대상을 파악합니다. |
+| **서버 자산** | 보고 중인 서버 목록과 요약 지표를 보여 줍니다. 서버를 누르면 상세 패널이 열려 취약 패키지, 저장소, 설치 패키지, 그룹·담당 팀 변경, 서버 삭제를 할 수 있습니다. |
+| **저장소·반입** | 서버가 보고한 저장소 목록과 내부 저장소에 없어 반입이 필요한 패키지 목록을 확인하고, 반입 목록을 CSV로 내려받습니다. |
+| **예외 관리** | 만료일과 감사 사유를 적어 특정 서버 또는 전체 서버에 CVE 예외를 등록·삭제합니다. 예외 기간에는 미조치 건수에서 제외됩니다. |
+| **관리** | **사용자**, **팀**, **토큰**(등록 토큰, `읽기`/`조치` API 토큰), **정책**(높음 EPSS 기준, 우선순위별 조치 기한), **알림**(웹훅·Slack·이메일 대상과 전송 실패 내역), **취약점 데이터**(온라인 갱신, `.zip` 반입)를 관리합니다. |
+| **감사 기록** | 모든 변경 이력(시각, 수행자, 웹/API 경로, 작업, 대상, 상세)을 최신순으로 보여 줍니다. |
+
+---
+
+## 8. 문제 해결
+
+`scve doctor`에서 자주 발생하는 오류·경고와 해결 방법입니다.
+
+| 점검 결과 | 원인 | 조치 방법 |
+|---|---|---|
+| `FAIL 운영체제 · -` | 지원하지 않는 배포판이거나 `os-release`를 읽을 수 없음 | `/etc/os-release`(또는 `--root`)를 확인하세요. Debian, Ubuntu, RHEL, Rocky Linux, AlmaLinux만 지원합니다. |
+| `FAIL 설치된 패키지 0개` (dpkg) | `/var/lib/dpkg/status`를 읽지 못함 | `/var/lib/dpkg/status`(또는 `--root`) 경로와 읽기 권한을 확인하세요. |
+| `FAIL 설치된 패키지 0개` (RPM) | `/` 외의 `--root`를 점검할 때 RPM 목록 파일이 없음 | `rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n'` 결과를 `--root` 아래 `rpm-qa.txt`로 저장(`doctor`용)하거나 `scve scan --rpm-list 파일`로 지정하세요. |
+| `FAIL 데이터 폴더 · ...` | 데이터 디렉터리에 쓰기 권한이 없음 | `/var/lib/scve`에 쓰기 권한이 있는 계정으로 실행하거나 `--data DIR` 또는 `SCVE_DATA`로 쓰기 가능한 경로를 지정하세요. |
+| `FAIL 취약점 데이터베이스` | 이 배포판의 OSV, KEV, EPSS 데이터가 없음 | `scve db update`(온라인) 또는 `scve db import 경로`(오프라인)로 데이터를 준비하세요. |
+| `WARN ... 48시간 초과` | 취약점 데이터가 2일 이상 오래됨 | `scve db update` 또는 `scve db import`로 최신 데이터를 반영하세요. |
+| `FAIL` / `WARN` 저장소 오류 또는 `위치 미확인` | 저장소 설정 파일 오류, 활성 저장소 없음, 치환되지 않은 URL 변수 | `/etc/apt/sources.list*` 또는 `/etc/yum.repos.d/*.repo`를 확인하세요. 사내 저장소가 `외부`로 표시되면 `scve scan`과 `scve fix`에 `--internal-suffix <도메인>`을 지정하세요. |
+| `WARN 로컬 저장소 색인 0개` | 로컬 패키지 캐시가 비어 있음 | 패키지 캐시를 갱신하세요(`sudo apt-get update` 또는 `sudo dnf makecache`). |
+| `WARN ...primary.xml.zst 건너뜀` | RPM 캐시가 Zstandard 압축 형식임 | 로컬 스캔에서 해당 색인을 읽으려면 `.zst` 파일의 압축을 푸세요. |
+| `FAIL https://...` (네트워크 확인) | 외부 HTTPS 연결 불가 또는 프록시 설정 오류 | 방화벽과 프록시(`HTTPS_PROXY`)를 확인하세요. 폐쇄망에서는 `scve doctor --offline`을 사용하고 `scve db import`로 데이터를 가져오세요. |
+
+### 그 밖의 자주 겪는 문제
+
+- **`scve fix`가 `/etc/scve/checks.json` 오류로 거절됨:** JSON 형식과 항목 이름을 확인하고, 소유자와 권한을 `sudo chown root:root /etc/scve/checks.json && sudo chmod 600 /etc/scve/checks.json`으로 맞추세요.
+- **`scve fix`가 끝나지 않은 작업 때문에 거절됨:** `scve tx list`로 중단된 작업을 확인한 뒤 `sudo scve rollback <작업ID>`(또는 `sudo scve rollback --last`)로 복구를 먼저 마무리하세요.
+- **자체 서명 인증서를 쓰는 관리 서버에 `scve agent enroll`이 실패함:** `scve serve` 시작 시 출력된 SHA-256 지문을 `--fingerprint <SHA256>` 옵션으로 전달하세요.
+
+---
+
+## 9. 라이선스
+
+scve는 **PolyForm Internal Use License 1.0.0**(`https://polyformproject.org/licenses/internal-use/1.0.0`)을 따릅니다.
+
+요약:
+
+- **무료 허용 범위:** 본인과 소속 회사의 내부 업무 목적이라면 무료로 사용하고 수정할 수 있습니다.
+- **별도 상업 라이선스 필요:** scve를 배포·판매하거나, 제3자에게 서비스 형태로 제공하거나, 다른 제품에 포함하려면 별도의 상업 라이선스가 필요합니다. GitHub(`https://github.com/kwl3434/scve`)를 통해 저자에게 문의하세요.
+- **보증 및 책임:** 이 소프트웨어는 어떠한 보증 없이 있는 그대로 제공됩니다.

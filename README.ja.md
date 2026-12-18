@@ -92,9 +92,7 @@ scve agent run
 
 ## ドキュメント
 
-- [M1 — 検出](docs/spec/m1-find.md)
-- [M2 — サーバーと管理画面](docs/spec/m2-server.md)
-- [M3 — パッチとロールバック](docs/spec/m3-patch.md)
+- [ユーザーマニュアル](docs/manual/ja/README.md)：インストール、脆弱性情報、サーバーの確認、パッチとロールバック、管理サーバーとエージェント、トラブルシューティング
 
 ## ライセンス
 
