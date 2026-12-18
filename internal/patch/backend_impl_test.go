@@ -126,7 +126,7 @@ func TestAptPlanParsesSimulation(t *testing.T) {
 		"libbar/i386 1:1.0-1 -> 1:1.1-1",
 	})
 	c := run.only(t, "apt-get")
-	want := []string{"-s", "-q", "install", "--no-install-recommends", "--allow-downgrades", "libssl3:amd64=3.0.2-0ubuntu1.12", "openssl=3.0.2-0ubuntu1.12"}
+	want := []string{"-s", "-q", "install", "--no-install-recommends", "--allow-downgrades", "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=", "libssl3:amd64=3.0.2-0ubuntu1.12", "openssl=3.0.2-0ubuntu1.12"}
 	if !slices.Equal(c.args, want) {
 		t.Errorf("apt-get args %q, want %q", c.args, want)
 	}
@@ -145,7 +145,7 @@ func TestAptInstallAndRestoreArgs(t *testing.T) {
 	}
 	c := run.only(t, "apt-get")
 	want := []string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades",
-		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "libssl3:amd64=3.0.2-0ubuntu1.12"}
+		"-o", "DPkg::Lock::Timeout=0", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "libssl3:amd64=3.0.2-0ubuntu1.12"}
 	if !slices.Equal(c.args, want) {
 		t.Errorf("install args %q, want %q", c.args, want)
 	}
@@ -159,7 +159,7 @@ func TestAptInstallAndRestoreArgs(t *testing.T) {
 	c = run.only(t, "apt-get")
 	abs, _ := filepath.Abs(file)
 	want = []string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades",
-		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", abs, "libfoo:amd64-", "libbar-"}
+		"-o", "DPkg::Lock::Timeout=0", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", abs, "libfoo:amd64-", "libbar-"}
 	if !slices.Equal(c.args, want) {
 		t.Errorf("restore args %q, want %q", c.args, want)
 	}
@@ -271,10 +271,10 @@ func TestAptMadisonAndPrintURIs(t *testing.T) {
 		"libssl3/amd64=3.0.2-0ubuntu1 http://mirror.corp.example/ubuntu",
 		"openssl/amd64=3.0.2-0ubuntu1.12 http://mirror.corp.example/ubuntu",
 	})
-	if c := run.only(t, "apt-cache"); !slices.Equal(c.args, []string{"madison", "libssl3", "openssl"}) {
+	if c := run.only(t, "apt-cache"); !slices.Equal(c.args, []string{"-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=", "madison", "libssl3", "openssl"}) {
 		t.Errorf("apt-cache args %q", c.args)
 	}
-	if n := parsePrintURIs(fixture(t, "apt-get-print-uris.txt")); n != 1902384+1186528 {
+	if n, err := printSize(fixture(t, "apt-get-print-uris.txt")); err != nil || n != 1902384+1186528 {
 		t.Errorf("download size %d", n)
 	}
 }
@@ -300,9 +300,9 @@ func TestDnfParsers(t *testing.T) {
 		"libcurl-compat/x86_64 0:7.76.1-26.el9 -> ",
 	})
 
-	sortedEq(t, "dnf4 versionlock", parseVersionlock(fixture(t, "versionlock-dnf4.txt")), []string{"curl", "kernel-core"})
-	sortedEq(t, "yum versionlock", parseVersionlock(fixture(t, "versionlock-yum.txt")), []string{"openssl"})
-	sortedEq(t, "dnf5 versionlock", parseVersionlock(fixture(t, "versionlock-dnf5.txt")), []string{"nginx"})
+	sortedEq(t, "dnf4 versionlock", parseVersionlock(fixture(t, "versionlock-dnf4.txt")), []string{"curl-0:7.76.1-26.el9.*", "!kernel-core-0:5.14.0-503.14.1.el9_5.*"})
+	sortedEq(t, "yum versionlock", parseVersionlock(fixture(t, "versionlock-yum.txt")), []string{"0:openssl-1.0.2k-26.el7_9.*"})
+	sortedEq(t, "dnf5 versionlock", parseVersionlock(fixture(t, "versionlock-dnf5.txt")), []string{"Package name: nginx\nevr = 1:1.20.1-14.el9"})
 
 	offers := parseRepoquery(fixture(t, "repoquery.txt"), []yumSection{{id: "corp-baseos", urls: []string{"http://mirror.corp.example/rocky/9/BaseOS/x86_64/os/"}}})
 	if len(offers) != 3 || offers[1].Version != "0:7.76.1-29.el9" || offers[1].Repo != "http://mirror.corp.example/rocky/9/BaseOS/x86_64/os/" {
@@ -329,8 +329,11 @@ func TestDnfArgs(t *testing.T) {
 	if len(plan) == 0 {
 		t.Fatal("empty plan")
 	}
-	c := run.only(t, "dnf")
-	want := []string{"install", "--assumeno", "--setopt=install_weak_deps=False", "--disablerepo=*", "--enablerepo=corp-baseos", "curl-0:7.76.1-29.el9.x86_64"}
+	if len(run.calls) != 3 || !slices.Equal(run.calls[1].args, []string{"--version"}) || run.calls[2].name != "dnf" {
+		t.Fatalf("unexpected commands: %+v", run.calls)
+	}
+	c := run.calls[2]
+	want := []string{"install", "--assumeno", "--cacheonly", "--setopt=exit_on_lock=True", "--setopt=install_weak_deps=False", "--disablerepo=*", "--enablerepo=corp-baseos", "curl-0:7.76.1-29.el9.x86_64"}
 	if !slices.Equal(c.args, want) {
 		t.Errorf("dnf args %q, want %q", c.args, want)
 	}
@@ -351,7 +354,7 @@ func TestDnfArgs(t *testing.T) {
 
 func TestDnfRestoreOneTransaction(t *testing.T) {
 	run := &stubRunner{out: map[string][]byte{
-		"rpm -qp": []byte("curl\tx86_64\nlibcurl-compat\tx86_64\n"),
+		"rpm -qp": []byte("curl\t0:7.76.1-26.el9\tx86_64\nlibcurl-compat\t0:7.76.1-26.el9\tx86_64\n"),
 		"rpm -qa": fixture(t, "rpm-qa.txt"),
 		"dnf":     []byte("dnf 4.14.0\n"),
 	}}
@@ -366,7 +369,7 @@ func TestDnfRestoreOneTransaction(t *testing.T) {
 			shell = &run.calls[i]
 		}
 	}
-	if shell == nil || len(shell.args) != 3 || shell.args[1] != "-y" {
+	if shell == nil || len(shell.args) != 4 || shell.args[1] != "-y" || shell.args[2] != "--setopt=exit_on_lock=True" {
 		t.Fatalf("no dnf shell call: %+v", run.calls)
 	}
 }
@@ -387,7 +390,7 @@ func TestSystemdBackend(t *testing.T) {
 	}
 	sortedEq(t, "fallback units", got, []string{"nginx.service", "sshd.service"})
 	// Neither installed.
-	run = &stubRunner{missing: map[string]bool{"needrestart": true, "needs-restarting": true}}
+	run = &stubRunner{missing: map[string]bool{"needrestart": true, "needs-restarting": true, "dnf5": true, "dnf": true}}
 	if _, err := NewSystemd(run).NeedRestart(context.Background(), nil); !errors.Is(err, ErrNoRestartDetection) {
 		t.Errorf("err %v, want ErrNoRestartDetection", err)
 	}
@@ -484,15 +487,15 @@ func TestLocalURL(t *testing.T) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP("10.1.2.3"), Mask: net.CIDRMask(24, 32)}}, nil
 	}
 	for url, want := range map[string]bool{
-		"http://127.0.0.1:8080/health":        true,
-		"http://localhost/health":             true,
-		"http://10.1.2.3:8080/health":         true,
-		"http://10.1.2.4:8080/health":         false,
-		"http://[::ffff:127.0.0.1]/":          true,
-		"http://example.com/":                 false,
-		"http://u:p@127.0.0.1/":               false,
-		"ftp://127.0.0.1/":                    false,
-		"http://0.0.0.0/":                     false,
+		"http://127.0.0.1:8080/health":       true,
+		"http://localhost/health":            true,
+		"http://10.1.2.3:8080/health":        true,
+		"http://10.1.2.4:8080/health":        false,
+		"http://[::ffff:127.0.0.1]/":         true,
+		"http://example.com/":                false,
+		"http://u:p@127.0.0.1/":              false,
+		"ftp://127.0.0.1/":                   false,
+		"http://0.0.0.0/":                    false,
 		"http://127.0.0.1.attacker.example/": false,
 	} {
 		got := validateCheck(Check{Kind: "http", URL: url}) == ""

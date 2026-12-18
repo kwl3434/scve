@@ -37,7 +37,7 @@ type PackageManager interface {
 	Name() string // "apt", "dnf" or "yum"
 	Installed(ctx context.Context) ([]Pkg, error)
 	Holds(ctx context.Context) ([]string, error)
-	Refresh(ctx context.Context, s Sources) error                            // apt-get update / dnf makecache, allowed sources only
+	Refresh(ctx context.Context, s Sources) error                         // apt-get update / dnf makecache, allowed sources only
 	Plan(ctx context.Context, s Sources, targets []Pkg) ([]Change, error) // dry run, nothing changes
 	Fetch(ctx context.Context, dir string, pkgs []Pkg) (files []string, missing []Pkg, err error)
 	Install(ctx context.Context, s Sources, targets []Pkg) error
@@ -79,13 +79,21 @@ type Request struct {
 }
 
 type Event struct {
-	Time   time.Time `json:"time"`
-	Step   string    `json:"step"`
-	Status string    `json:"status"` // started, passed, failed, skipped
-	Detail string    `json:"detail,omitempty"`
+	DetailKey string    `json:"detail_key,omitempty"`
+	Params    []string  `json:"params,omitempty"`
+	Time      time.Time `json:"time"`
+	Step      string    `json:"step"`
+	Status    string    `json:"status"` // started, passed, failed, skipped
+	Detail    string    `json:"detail,omitempty"`
 }
 
 type Tx struct {
+	Digests         map[string]string `json:"digests,omitempty"`
+	ManualRollback  bool              `json:"manual_rollback,omitempty"`
+	ScopeUnknown    bool              `json:"scope_unknown,omitempty"`
+	PlannedRestarts []string          `json:"planned_restarts,omitempty"`
+	Holds           []string          `json:"holds,omitempty"`
+
 	ID             string   `json:"id"`
 	State          string   `json:"state"`
 	Request        Request  `json:"request"`
@@ -103,17 +111,22 @@ type Tx struct {
 type Hooks struct{ PrePatch, PostRollback []string } // argv, local only
 
 type Engine struct {
+	// Production sets these from trusted host configuration, never a request.
+	RunningKernel func(context.Context) (string, error)
+	ConfigPath    string
+	RequireRoot   bool
+
 	PM            PackageManager
 	Svc           Services
 	Probe         Prober
 	Hooks         Hooks
 	StateDir      string
-	Now           func() time.Time                                // nil = time.Now
+	Now           func() time.Time                                 // nil = time.Now
 	Sleep         func(ctx context.Context, d time.Duration) error // nil = real sleep; tests advance a fake clock
-	FreeSpace     func(dir string) (uint64, error)                // nil = real
-	LockWait      time.Duration                                   // 0 = 10 min
-	CheckInterval time.Duration                                   // 0 = 10 s
-	RestartGrace  time.Duration                                   // 0 = 30 s
+	FreeSpace     func(dir string) (uint64, error)                 // nil = real
+	LockWait      time.Duration                                    // 0 = 10 min
+	CheckInterval time.Duration                                    // 0 = 10 s
+	RestartGrace  time.Duration                                    // 0 = 30 s
 }
 
 type Runner interface {
@@ -167,6 +180,8 @@ const (
 	ReasonHeld            = "patch.reason.held"
 	ReasonNotOffered      = "patch.reason.not-offered"
 	ReasonPackageManager  = "patch.reason.package-manager"
+	ReasonSpaceUnknown    = "patch.reason.space-unknown"
+	ReasonUnfinished      = "patch.reason.unfinished"
 	ReasonSpace           = "patch.reason.space"
 	ReasonUnhealthy       = "patch.reason.unhealthy"
 	ReasonNoRollback      = "patch.reason.no-rollback"

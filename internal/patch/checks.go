@@ -28,16 +28,37 @@ var interfaceAddrs = net.InterfaceAddrs
 // It returns a reason key and a detail, or "" when the request is valid.
 func validateRequest(r Request) (string, string) {
 	if len(r.Targets) == 0 {
-		return ReasonNoTargets, "no targets"
+		return ReasonNoTargets, ""
 	}
 	for _, t := range r.Targets {
 		if !ValidName(t.Name) || !ValidName(t.Version) || (t.Arch != "" && !ValidName(t.Arch)) {
-			return ReasonInvalidTarget, fmt.Sprintf("invalid target %q=%q (%q)", t.Name, t.Version, t.Arch)
+			return ReasonInvalidTarget, fmt.Sprintf("%q=%q (%q)", t.Name, t.Version, t.Arch)
 		}
 	}
-	for _, c := range r.Checks {
-		if detail := validateCheck(c); detail != "" {
-			return ReasonCheckNotAllowed, detail
+	for i, source := range r.Sources.Repos {
+		for _, v := range append([]string{source.URL, source.Kind, source.File, source.Suite, source.Location}, source.Components...) {
+			if strings.ContainsAny(v, "\x00\r\n") {
+				return ReasonNotOffered, fmt.Sprintf("Sources.Repos[%d]", i)
+			}
+		}
+	}
+	for i, c := range r.Checks {
+		if validateCheck(c) != "" {
+			// Keep identifiers as data. The localized reason explains the
+			// restriction. Never copy command arguments or URL credentials.
+			label := fmt.Sprintf("#%d %q", i+1, c.Kind)
+			switch c.Kind {
+			case "unit":
+				label += " " + strconv.Quote(c.Unit)
+			case "port":
+				label += " " + strconv.Quote(c.Addr)
+			case "http", "error_rate":
+				label += " " + PublicURL(c.URL)
+				if c.Kind == "error_rate" {
+					label += fmt.Sprintf(" (%v%%)", c.MaxPct)
+				}
+			}
+			return ReasonCheckNotAllowed, label
 		}
 	}
 	return "", ""
@@ -52,16 +73,19 @@ func validateCheck(c Check) string {
 	case "port":
 		host, port, err := net.SplitHostPort(c.Addr)
 		n, perr := strconv.Atoi(port)
+		if !c.Local && !localHost(host) {
+			return fmt.Sprintf("port check: non-local address %q", c.Addr)
+		}
 		if err != nil || host == "" || perr != nil || n < 1 || n > 65535 || strings.HasPrefix(host, "-") {
 			return fmt.Sprintf("port check: invalid address %q", c.Addr)
 		}
 	case "http", "error_rate":
 		u, err := url.Parse(c.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Sprintf("%s check: invalid URL %q", c.Kind, c.URL)
+			return fmt.Sprintf("%s check: invalid URL %q", c.Kind, PublicURL(c.URL))
 		}
 		if !c.Local && !localURL(u) {
-			return fmt.Sprintf("%s check: a server-defined URL must point to loopback or this host: %q", c.Kind, c.URL)
+			return fmt.Sprintf("%s check: a server-defined URL must point to loopback or this host: %q", c.Kind, PublicURL(c.URL))
 		}
 		if c.Kind == "error_rate" && (c.MaxPct < 0 || c.MaxPct > 100) {
 			return fmt.Sprintf("error_rate check: threshold %v%% is outside 0-100", c.MaxPct)
@@ -86,7 +110,10 @@ func localURL(u *url.URL) bool {
 	if u.User != nil {
 		return false
 	}
-	host := u.Hostname()
+	return localHost(u.Hostname())
+}
+
+func localHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
@@ -130,52 +157,38 @@ func runnableLater(c Check) bool {
 	return validateCheck(c) == ""
 }
 
-func checkName(c Check) string {
-	switch c.Kind {
-	case "unit":
-		return "unit " + c.Unit
-	case "port":
-		return "port " + c.Addr
-	case "http", "error_rate":
-		return c.Kind + " " + c.URL
-	case "command":
-		return "command " + strings.Join(c.Argv, " ")
-	}
-	return c.Kind
-}
-
 // probe runs one check once.
 func (e *Engine) probe(ctx context.Context, c Check) (bool, string) {
 	switch c.Kind {
 	case "unit":
 		active, err := e.Svc.Active(ctx, c.Unit)
 		if err != nil {
-			return false, fmt.Sprintf("unit %s: %v", c.Unit, err)
+			return false, c.Unit
 		}
 		if !active {
-			return false, fmt.Sprintf("unit %s is not active", c.Unit)
+			return false, c.Unit
 		}
 	case "port":
 		pctx, cancel := context.WithTimeout(ctx, portTimeout)
 		defer cancel()
 		if err := e.Probe.Port(pctx, c.Addr); err != nil {
-			return false, fmt.Sprintf("port %s: %v", c.Addr, err)
+			return false, c.Addr
 		}
 	case "http", "error_rate":
 		pctx, cancel := context.WithTimeout(ctx, httpTimeout)
 		defer cancel()
 		status, err := e.Probe.HTTP(pctx, c.URL, c.Insecure)
 		if err != nil {
-			return false, fmt.Sprintf("http %s: %v", c.URL, err)
+			return false, PublicURL(c.URL)
 		}
 		if status < 200 || status > 399 {
-			return false, fmt.Sprintf("http %s: status %d", c.URL, status)
+			return false, fmt.Sprintf("%s (HTTP %d)", PublicURL(c.URL), status)
 		}
 	case "command":
 		pctx, cancel := context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
 		if err := e.Probe.Command(pctx, c.Argv); err != nil {
-			return false, fmt.Sprintf("command %s: %v", strings.Join(c.Argv, " "), err)
+			return false, c.Argv[0]
 		}
 	default:
 		return false, fmt.Sprintf("unknown check kind %q", c.Kind)
@@ -241,7 +254,7 @@ func (e *Engine) soak(ctx context.Context, checks []Check, soak time.Duration) (
 			}
 			streak[j]++
 			if streak[j] >= failuresInRow {
-				return fmt.Sprintf("%s failed %d times in a row: %s", checkName(c), failuresInRow, detail), false
+				return detail, false
 			}
 		}
 		for j, c := range checks {
@@ -262,7 +275,7 @@ func (e *Engine) soak(ctx context.Context, checks []Check, soak time.Duration) (
 			// Over the whole soak the rate is fails/rounds; stop as soon as
 			// the threshold can no longer be met.
 			if float64(fails[j])*100 > c.MaxPct*float64(rounds) {
-				return fmt.Sprintf("error rate of %s: %d failed probes of %d exceed %v%%", c.URL, fails[j], rounds, c.MaxPct), false
+				return fmt.Sprintf("error_rate %s %d/%d > %v%%", PublicURL(c.URL), fails[j], rounds, c.MaxPct), false
 			}
 		}
 		if e.sleep(ctx, iv) != nil {

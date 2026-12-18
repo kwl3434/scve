@@ -14,8 +14,22 @@ import (
 // env is added to the current environment.
 type ExecRunner struct{}
 
+type packageWrite struct{}
+
+// A foreground terminal sends SIGINT to the entire process group. Put
+// package writers in a separate group as well as detaching cancellation.
+func writeContext(ctx context.Context) context.Context {
+	return context.WithValue(context.WithoutCancel(ctx), packageWrite{}, true)
+}
+
 func (ExecRunner) Run(ctx context.Context, name string, args, env []string, dir string) ([]byte, []byte, int, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	var cmd *exec.Cmd
+	if ctx.Value(packageWrite{}) == true {
+		cmd = exec.Command(name, args...)
+		isolateWriter(cmd)
+	} else {
+		cmd = exec.CommandContext(ctx, name, args...)
+	}
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
@@ -59,7 +73,7 @@ func run(ctx context.Context, r Runner, env []string, dir, name string, args ...
 	}
 	if code != 0 {
 		ce := &cmdError{name: name, code: code, stderr: string(stderr)}
-		if isLockError(ce) {
+		if code == 200 || isLockError(ce) {
 			return stdout, fmt.Errorf("%w: %w", ErrDBLocked, ce)
 		}
 		return stdout, ce

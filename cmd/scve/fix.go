@@ -8,8 +8,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -30,26 +28,25 @@ import (
 	"golang.org/x/term"
 )
 
-const patchStateDir = "/var/lib/scve"
+const patchStateDir = patch.DefaultStateDir
 
 // Exit codes of fix, rollback and tx.
 const (
-	exitDone       = 0
-	exitError      = 1
-	exitNothing    = 2
-	exitRefused    = 3
-	exitRolledBack = 4
-	exitHuman      = 5
+	exitDone    = 0
+	exitError   = 1
+	exitNothing = 2
+	exitRefused = 3
 )
 
 type patchFlags struct {
-	plan, yes, json, allowExternal, stateful, noRollback, last bool
-	cves, packages                                            []string
-	priority, stateDir, id                                    string
-	soak                                                      time.Duration
+	output                                                                   *patch.Document
+	plan, yes, json, allowExternal, internalOnly, stateful, noRollback, last bool
+	cves, packages                                                           []string
+	priority, stateDir, id                                                   string
+	soak                                                                     time.Duration
 }
 
-func patchMain(command string, args []string) int {
+func patchMain(command string, args []string) (code int) {
 	var o options
 	var f patchFlags
 	usage := func() int {
@@ -75,6 +72,7 @@ func patchMain(command string, args []string) int {
 		fs.Func("cve", "", repeat(&f.cves))
 		fs.Func("package", "", repeat(&f.packages))
 		fs.StringVar(&f.priority, "priority", "", "")
+		fs.BoolVar(&f.internalOnly, "internal-only", false, "")
 		fs.BoolVar(&f.allowExternal, "allow-external", false, "")
 		fs.BoolVar(&f.json, "json", false, "")
 		fs.BoolVar(&f.yes, "yes", false, "")
@@ -93,11 +91,19 @@ func patchMain(command string, args []string) int {
 	}
 	err := fs.Parse(args)
 	o.lang = i18n.Lang(o.lang)
+	if f.json {
+		f.output = &patch.Document{}
+		defer func() {
+			if err := f.output.Write(os.Stdout, code); err != nil {
+				code = exitError
+			}
+		}()
+	}
 	if err != nil || fs.NArg() != 0 ||
 		command == "rollback" && (f.id == "") == !f.last ||
 		command == "tx show" && f.id == "" ||
 		f.priority != "" && !slices.Contains(priorities, f.priority) ||
-		f.soak < 0 || f.stateDir == "" {
+		f.internalOnly && f.allowExternal || f.soak < 0 || f.stateDir == "" {
 		return usage()
 	}
 
@@ -120,44 +126,24 @@ func patchMain(command string, args []string) int {
 		fmt.Fprintln(os.Stderr, o.t("patch.detail", err.Error()))
 		return exitRefused
 	}
-	run := patch.ExecRunner{}
-	pm := detectPackageManager(run)
-	if pm == nil {
+	eng := patch.HostEngine(f.stateDir, cfg, o.suffixes)
+	if eng.PM == nil {
 		fmt.Fprintln(os.Stderr, o.t("patch.noBackend"))
-		return exitError
-	}
-	eng := &patch.Engine{PM: pm, Svc: patch.NewSystemd(run), Probe: patch.NewProber(), Hooks: cfg.EngineHooks(), StateDir: f.stateDir}
-	recovered, err := eng.Recover(ctx)
-	for _, tx := range recovered {
-		fmt.Println(o.t("patch.recovered", tx.ID, o.state(tx.State)))
-	}
-	if errors.Is(err, patch.ErrBusy) {
-		fmt.Fprintln(os.Stderr, o.t("patch.reason", o.t(patch.ReasonTxRunning)))
-		return exitRefused
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
 		return exitError
 	}
 	if command == "rollback" {
 		return o.rollbackCommand(ctx, eng, f)
 	}
-	return o.fixCommand(ctx, eng, pm, cfg, f)
-}
-
-func detectPackageManager(run patch.Runner) patch.PackageManager {
-	_, dpkg := exec.LookPath("dpkg-query")
-	_, aptGet := exec.LookPath("apt-get")
-	if dpkg == nil && aptGet == nil {
-		return patch.NewApt(run)
+	// Fix never recovers an earlier transaction or mutates before confirmation.
+	if tx, blocked := eng.PendingRefusal(); blocked {
+		if f.json {
+			f.output.Value = tx.Report(o.lang)
+		} else {
+			o.printReason(tx)
+		}
+		return exitRefused
 	}
-	if _, err := exec.LookPath("dnf"); err == nil {
-		return patch.NewDnf(run, false)
-	}
-	if _, err := exec.LookPath("yum"); err == nil {
-		return patch.NewDnf(run, true)
-	}
-	return nil
+	return o.fixCommand(ctx, eng, eng.PM, cfg, f)
 }
 
 func (o options) state(s string) string { return o.t("patch.state." + s) }
@@ -171,6 +157,7 @@ func (o options) version(v string) string {
 
 // collectHost reads this host's inventory like the agent does: dpkg status
 // directly, rpm through rpm -qa.
+// https://rpm.org/docs/6.0.x/man/rpm.8
 func collectHost() (inventory.OS, []inventory.Package, error) {
 	info, pkgs, err := inventory.Collect("/", nil)
 	if _, ok := info.Ecosystem(); ok && info.ID != "debian" && info.ID != "ubuntu" {
@@ -179,6 +166,14 @@ func collectHost() (inventory.OS, []inventory.Package, error) {
 			return info, nil, e
 		}
 		return inventory.Collect("/", bytes.NewReader(out))
+	}
+	if err == nil && (info.ID == "debian" || info.ID == "ubuntu") {
+		b, err := os.ReadFile("/var/lib/dpkg/status")
+		if err != nil {
+			return info, nil, err
+		}
+		pkgs, err = patch.DpkgInventory(b)
+		return info, pkgs, err
 	}
 	return info, pkgs, err
 }
@@ -246,20 +241,8 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 	}
 
 	// --internal-only is the default when the host has an internal repository.
-	hasInternal := false
-	for _, r := range repos {
-		if r.Enabled && r.Location == "internal" {
-			hasInternal = true
-		}
-	}
-	internalOnly := hasInternal && !f.allowExternal
-	src := patch.Sources{InternalOnly: internalOnly}
-	for _, r := range repos {
-		if r.Enabled && (!internalOnly || r.Location == "internal") {
-			src.Repos = append(src.Repos, r)
-		}
-	}
-
+	src := patch.HostSources(repos, f.internalOnly, f.allowExternal)
+	internalOnly := src.InternalOnly
 	var selected []match.Finding
 	var skipped []patch.Skipped
 	availability := map[string]string{}
@@ -281,7 +264,6 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 		if !ok {
 			return fail("patch.noBackend")
 		}
-		_ = pm.Refresh(ctx, src) // fresh lists for the offers; Engine.Plan refreshes again and waits for locks
 		var names []string
 		for _, fd := range selected {
 			s := cmp.Or(fd.Source, fd.Package)
@@ -291,9 +273,12 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 				}
 			}
 		}
-		offers, err := lister.Available(ctx, src, names)
+		var offers []patch.Offer
+		if !internalOnly || len(src.Repos) > 0 {
+			offers, err = patch.OffersForFix(ctx, lister, src, names)
+		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
 			return exitError
 		}
 		var sk []patch.Skipped
@@ -306,6 +291,9 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 		}
 	}
 	report := planReport{Schema: "scve.fix-plan/v1", Targets: targets, Skipped: skipped}
+	for i := range report.Targets {
+		report.Targets[i].Repo = patch.PublicURL(report.Targets[i].Repo)
+	}
 	if report.Targets == nil {
 		report.Targets = []patch.Target{}
 	}
@@ -314,7 +302,7 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 	}
 	if len(targets) == 0 {
 		if f.json {
-			_ = json.NewEncoder(os.Stdout).Encode(report)
+			f.output.Value = report
 		} else {
 			o.printSkipped(skipped)
 			fmt.Println(o.t("patch.nothing"))
@@ -331,17 +319,17 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 	}
 	ptx, err := eng.Plan(ctx, req)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
+		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
 		return exitError
 	}
-	report.Tx = ptx
-	if f.json && f.plan {
-		_ = json.NewEncoder(os.Stdout).Encode(report)
+	report.Tx = ptx.Report(o.lang)
+	if f.json {
+		f.output.Value = report
 	} else {
-		o.printPlan(pm.Name(), targets, skipped, ptx, cfg, f)
+		o.printPlan(pm.Name(), targets, skipped, ptx)
 	}
 	if ptx.State != patch.StatePlanned {
-		if !f.json || !f.plan {
+		if !f.json {
 			o.printReason(ptx)
 		}
 		return exitRefused
@@ -355,16 +343,22 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 	if f.plan {
 		return exitDone
 	}
+	if f.json && !f.yes && term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprintln(os.Stderr, o.t("patch.planTitle", pm.Name()))
+		for _, c := range ptx.Plan {
+			fmt.Fprintln(os.Stderr, o.t("patch.diffRow", c.Name, o.version(c.From), o.version(c.To)))
+		}
+	}
 	if !o.confirm(f.yes, o.t("patch.confirm")) {
 		return exitRefused
 	}
 	tx, err := eng.Apply(ctx, req)
 	if f.json {
-		_ = json.NewEncoder(os.Stdout).Encode(tx)
+		f.output.Value = tx.Report(o.lang)
 	} else {
 		o.printResult(tx, err)
 	}
-	return exitFor(tx, err)
+	return patch.ExitCode(tx, err)
 }
 
 func (o options) printSkipped(skipped []patch.Skipped) {
@@ -373,7 +367,7 @@ func (o options) printSkipped(skipped []patch.Skipped) {
 	}
 }
 
-func (o options) printPlan(pmName string, targets []patch.Target, skipped []patch.Skipped, ptx patch.Tx, cfg patch.LocalConfig, f patchFlags) {
+func (o options) printPlan(pmName string, targets []patch.Target, skipped []patch.Skipped, ptx patch.Tx) {
 	fmt.Println(o.t("patch.planTitle", pmName))
 	for _, t := range targets {
 		fmt.Println(o.t("patch.planRow", t.Pkg.Name, o.version(t.From), t.Pkg.Version, o.t(repo.Classify(t.Repo, o.suffixes))))
@@ -389,16 +383,11 @@ func (o options) printPlan(pmName string, targets []patch.Target, skipped []patc
 		fmt.Println(o.t("patch.extra", strings.Join(extra, ", ")))
 	}
 	if ptx.Reason == patch.ReasonNoRollback {
-		fmt.Println(o.t("patch.rollbackNo", lastDetail(ptx, patch.StateFetching)))
+		fmt.Println(o.t("patch.rollbackNo", lastDetail(ptx, patch.StateFetching, o.lang)))
 	} else if ptx.State == patch.StatePlanned {
 		fmt.Println(o.t("patch.rollbackOK"))
 	}
-	var units []string
-	for _, c := range cfg.Checks {
-		if c.Kind == "unit" {
-			units = append(units, c.Unit)
-		}
-	}
+	units := ptx.PlannedRestarts
 	if len(units) > 0 {
 		fmt.Println(o.t("patch.restarts", strings.Join(units, ", ")))
 	} else {
@@ -409,11 +398,11 @@ func (o options) printPlan(pmName string, targets []patch.Target, skipped []patc
 
 // lastDetail returns the detail of the last event of step (any step when
 // step is empty) that has one.
-func lastDetail(tx patch.Tx, step string) string {
+func lastDetail(tx patch.Tx, step, lang string) string {
 	for i := len(tx.Events) - 1; i >= 0; i-- {
 		ev := tx.Events[i]
 		if ev.Detail != "" && (step == "" || ev.Step == step) && ev.Status != "started" {
-			return ev.Detail
+			return ev.Text(lang)
 		}
 	}
 	return ""
@@ -423,10 +412,9 @@ func (o options) printReason(tx patch.Tx) {
 	if tx.Reason != "" {
 		fmt.Fprintln(os.Stderr, o.t("patch.reason", o.t(tx.Reason)))
 	}
-	for i := len(tx.Events) - 1; i >= 0; i-- {
-		if ev := tx.Events[i]; ev.Status == "failed" && ev.Detail != "" {
-			fmt.Fprintln(os.Stderr, o.t("patch.detail", ev.Detail))
-			break
+	for _, ev := range tx.Events {
+		if ev.Status == "failed" && ev.Detail != "" {
+			fmt.Fprintln(os.Stderr, o.t("patch.detail", ev.Text(o.lang)))
 		}
 	}
 }
@@ -445,22 +433,8 @@ func (o options) printResult(tx patch.Tx, err error) {
 		fmt.Println(o.t("patch.reboot"))
 	}
 	if err != nil && tx.State != patch.StateRefused {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
+		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
 	}
-}
-
-func exitFor(tx patch.Tx, err error) int {
-	switch tx.State {
-	case patch.StateDone:
-		return exitDone
-	case patch.StateRefused, patch.StateUnhealthyBefore, patch.StateAborted:
-		return exitRefused
-	case patch.StateRolledBack:
-		return exitRolledBack
-	case patch.StateRollbackFailed, patch.StateFailedNeedsHuman:
-		return exitHuman
-	}
-	return exitError
 }
 
 // confirm asks once (y/N). Without a terminal and without --yes it refuses.
@@ -487,11 +461,11 @@ func (o options) rollbackCommand(ctx context.Context, eng *patch.Engine, f patch
 	if f.last {
 		list, err := eng.List()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
 			return exitError
 		}
 		for _, tx := range list {
-			if tx.State == patch.StateDone || tx.State == patch.StateFailedNeedsHuman {
+			if !patch.Terminal(tx.State) || tx.State == patch.StateDone || tx.State == patch.StateFailedNeedsHuman || tx.State == patch.StateRollbackFailed {
 				id = tx.ID
 				break
 			}
@@ -503,7 +477,7 @@ func (o options) rollbackCommand(ctx context.Context, eng *patch.Engine, f patch
 	}
 	tx, err := eng.Get(id)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
+		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
 		return exitError
 	}
 	fmt.Println(o.t("patch.result", tx.ID, o.state(tx.State)))
@@ -513,31 +487,41 @@ func (o options) rollbackCommand(ctx context.Context, eng *patch.Engine, f patch
 	if !o.confirm(f.yes, o.t("patch.confirmRollback", tx.ID)) {
 		return exitRefused
 	}
+	recovered, err := eng.Recover(ctx)
+	for _, r := range recovered {
+		fmt.Println(o.t("patch.recovered", r.ID, o.state(r.State)))
+	}
+	if code := patch.RecoveryCode(recovered, err); code != 0 {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
+		}
+		return code
+	}
+	for _, r := range recovered {
+		if r.ID == id {
+			return patch.ExitCode(r, nil)
+		}
+	}
 	rb, err := eng.Rollback(ctx, id)
 	o.printResult(rb, err)
-	switch {
-	case rb.State == patch.StateRolledBack:
-		return exitDone
-	case rb.State == patch.StateRefused || errors.Is(err, patch.ErrBusy) || errors.Is(err, patch.ErrRefused):
-		return exitRefused
-	case rb.State == patch.StateRollbackFailed:
-		return exitHuman
-	}
-	return exitError
+	return patch.ExitCode(rb, err)
 }
 
 func (o options) txCommand(eng *patch.Engine, command string, f patchFlags) int {
 	if command == "tx list" {
 		list, err := eng.List()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
+			fmt.Fprintln(os.Stderr, o.t("patch.error", patch.PublicDiagnostic(err.Error())))
 			return exitError
 		}
 		if f.json {
 			if list == nil {
 				list = []patch.Tx{}
 			}
-			_ = json.NewEncoder(os.Stdout).Encode(list)
+			for i := range list {
+				list[i] = list[i].Report(o.lang)
+			}
+			f.output.Value = list
 			return exitDone
 		}
 		if len(list) == 0 {
@@ -556,11 +540,16 @@ func (o options) txCommand(eng *patch.Engine, command string, f patchFlags) int 
 	}
 	tx, err := eng.Get(f.id)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, o.t("patch.error", err.Error()))
+		detail := patch.PublicDiagnostic(err.Error())
+		if f.json {
+			f.output.Value = map[string]any{"exit_code": exitError, "reason": patch.ReasonJournal, "detail": o.t(patch.ReasonJournal) + " " + detail}
+		} else {
+			fmt.Fprintln(os.Stderr, o.t("patch.error", detail))
+		}
 		return exitError
 	}
 	if f.json {
-		_ = json.NewEncoder(os.Stdout).Encode(tx)
+		f.output.Value = tx.Report(o.lang)
 		return exitDone
 	}
 	fmt.Println(o.t("patch.result", tx.ID, o.state(tx.State)))
@@ -577,7 +566,7 @@ func (o options) txCommand(eng *patch.Engine, command string, f patchFlags) int 
 		fmt.Println(o.t("patch.reboot"))
 	}
 	for _, ev := range tx.Events {
-		fmt.Printf("%s  %s  %s  %s\n", ev.Time.UTC().Format(time.RFC3339), ev.Step, ev.Status, ev.Detail)
+		fmt.Printf("%s  %s  %s  %s\n", ev.Time.UTC().Format(time.RFC3339), o.state(ev.Step), o.t("patch.status."+ev.Status), ev.Text(o.lang))
 	}
 	return exitDone
 }

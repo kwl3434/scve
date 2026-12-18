@@ -160,6 +160,8 @@ type fakePM struct {
 	installs       int
 	restores       int
 	calls          []pmCall
+	multi          map[string]bool // names installed side by side (kernels): one entry per version
+	downloadSize   uint64          // what DownloadSize reports (errs["DownloadSize"] makes it unknown)
 
 	onFetch, onInstall, onRestore func(ctx context.Context)
 }
@@ -169,24 +171,46 @@ func newFakePM(t *testing.T, clk *fakeClock, name, ext string) *fakePM {
 		t: t, clk: clk, name: name, ext: ext,
 		installed: map[string]patch.Pkg{}, offers: map[string]map[string]bool{},
 		missing: map[string]bool{}, files: map[string]patch.Pkg{}, errs: map[string]error{},
-		restoreSkip: map[string]bool{}, installApplies: -1,
+		restoreSkip: map[string]bool{}, installApplies: -1, multi: map[string]bool{},
 	}
 }
 
 func pkey(name, arch string) string { return name + "\x00" + arch }
 
+// skeyLocked is the storage key of an installed package: name and arch, plus
+// the version for packages that install side by side (p.multi).
+func (p *fakePM) skeyLocked(x patch.Pkg) string {
+	if p.multi[x.Name] {
+		return pkey(x.Name, x.Arch) + "\x00" + x.Version
+	}
+	return pkey(x.Name, x.Arch)
+}
+
 func (p *fakePM) setInstalled(pkgs ...patch.Pkg) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, x := range pkgs {
-		p.installed[pkey(x.Name, x.Arch)] = x
+		p.installed[p.skeyLocked(x)] = x
 	}
 }
 
 func (p *fakePM) removeInstalled(name, arch string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.installed, pkey(name, arch))
+	for k, x := range p.installed {
+		if x.Name == name && x.Arch == arch {
+			delete(p.installed, k)
+		}
+	}
+}
+
+func (p *fakePM) hasVersionLocked(name, arch, version string) bool {
+	for _, x := range p.installed {
+		if x.Name == name && (arch == "" || x.Arch == arch) && x.Version == version {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *fakePM) offer(r repo.Repo, nameVersions ...string) {
@@ -269,12 +293,12 @@ func (p *fakePM) offeredLocked(s patch.Sources, name, version string) bool {
 }
 
 func (p *fakePM) currentLocked(name, arch string) (patch.Pkg, bool) {
-	if arch != "" {
+	if arch != "" && !p.multi[name] {
 		x, ok := p.installed[pkey(name, arch)]
 		return x, ok
 	}
 	for _, x := range p.installed {
-		if x.Name == name {
+		if x.Name == name && (arch == "" || x.Arch == arch) {
 			return x, true
 		}
 	}
@@ -286,15 +310,17 @@ func (p *fakePM) applyTargetLocked(tg patch.Pkg) {
 	if cur, ok := p.currentLocked(tg.Name, tg.Arch); ok {
 		arch = cur.Arch
 	}
-	p.installed[pkey(tg.Name, arch)] = patch.Pkg{Name: tg.Name, Arch: arch, Version: tg.Version}
+	x := patch.Pkg{Name: tg.Name, Arch: arch, Version: tg.Version}
+	p.installed[p.skeyLocked(x)] = x
 }
 
 func (p *fakePM) applyChangeLocked(c patch.Change) {
 	if c.To == "" {
-		delete(p.installed, pkey(c.Name, c.Arch))
+		delete(p.installed, p.skeyLocked(patch.Pkg{Name: c.Name, Arch: c.Arch, Version: c.From}))
 		return
 	}
-	p.installed[pkey(c.Name, c.Arch)] = patch.Pkg{Name: c.Name, Arch: c.Arch, Version: c.To}
+	x := patch.Pkg{Name: c.Name, Arch: c.Arch, Version: c.To}
+	p.installed[p.skeyLocked(x)] = x
 }
 
 func (p *fakePM) listLocked() []patch.Pkg {
@@ -302,7 +328,12 @@ func (p *fakePM) listLocked() []patch.Pkg {
 	for _, x := range p.installed {
 		out = append(out, x)
 	}
-	slices.SortFunc(out, func(a, b patch.Pkg) int { return strings.Compare(pkey(a.Name, a.Arch), pkey(b.Name, b.Arch)) })
+	slices.SortFunc(out, func(a, b patch.Pkg) int {
+		if c := strings.Compare(pkey(a.Name, a.Arch), pkey(b.Name, b.Arch)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Version, b.Version)
+	})
 	return out
 }
 
@@ -404,6 +435,12 @@ func (p *fakePM) Plan(ctx context.Context, s patch.Sources, targets []patch.Pkg)
 		arch, from := tg.Arch, ""
 		if ok {
 			arch, from = cur.Arch, cur.Version
+		}
+		if p.multi[tg.Name] { // installs next to the versions already there
+			if p.hasVersionLocked(tg.Name, arch, tg.Version) {
+				continue
+			}
+			from = ""
 		}
 		if from == tg.Version {
 			continue
@@ -521,20 +558,79 @@ func (p *fakePM) Restore(ctx context.Context, files []string, remove []patch.Pkg
 	}
 	for _, x := range apply {
 		if !p.restoreSkip[x.Name] {
-			p.installed[pkey(x.Name, x.Arch)] = x
+			p.installed[p.skeyLocked(x)] = x
 		}
 	}
+	// A remove entry with a version removes only that version (rpm NEVRA);
+	// without a version it removes every installed version of name/arch.
 	for _, r := range remove {
 		if p.restoreSkip[r.Name] {
 			continue
 		}
 		for k, x := range p.installed {
-			if x.Name == r.Name && (r.Arch == "" || x.Arch == r.Arch) {
+			if x.Name == r.Name && (r.Arch == "" || x.Arch == r.Arch) && (r.Version == "" || x.Version == r.Version) {
 				delete(p.installed, k)
 			}
 		}
 	}
 	return p.errs["Restore"]
+}
+
+// DownloadSize reports the download size of the targets from repository
+// metadata (apt-get --print-uris; nothing is downloaded). errs["DownloadSize"]
+// makes the size unknown.
+func (p *fakePM) DownloadSize(ctx context.Context, s patch.Sources, targets []patch.Pkg) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.recordLocked(pmCall{Method: "DownloadSize", Sources: s, Pkgs: slices.Clone(targets)})
+	if err := p.errs["DownloadSize"]; err != nil {
+		return 0, err
+	}
+	return p.downloadSize, nil
+}
+
+// Available lists the versions the allowed repositories offer (repository
+// metadata only: apt-cache madison, dnf repoquery). Nothing is downloaded.
+func (p *fakePM) Available(ctx context.Context, s patch.Sources, names []string) ([]patch.Offer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.recordLocked(pmCall{Method: "Available", Sources: s})
+	if err := p.errs["Available"]; err != nil {
+		return nil, err
+	}
+	var out []patch.Offer
+	for _, r := range p.effective(s) {
+		for nv := range p.offers[r.URL] {
+			name, version, _ := strings.Cut(nv, "=")
+			if !slices.Contains(names, name) {
+				continue
+			}
+			arch := ""
+			if cur, ok := p.currentLocked(name, ""); ok {
+				arch = cur.Arch
+			}
+			out = append(out, patch.Offer{Name: name, Arch: arch, Version: version, Repo: r.URL})
+		}
+	}
+	slices.SortFunc(out, func(a, b patch.Offer) int {
+		return strings.Compare(a.Name+"="+a.Version+" "+a.Repo, b.Name+"="+b.Version+" "+b.Repo)
+	})
+	return out, nil
+}
+
+// unoffer withdraws versions from a repository's metadata.
+func (p *fakePM) unoffer(r repo.Repo, nameVersions ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, nv := range nameVersions {
+		delete(p.offers[r.URL], nv)
+	}
 }
 
 // ------------------------------------------------------------- fake Services

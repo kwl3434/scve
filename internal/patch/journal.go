@@ -44,17 +44,41 @@ func (e *Engine) save(tx *Tx) error {
 		return fmt.Errorf("invalid tx id %q", tx.ID)
 	}
 	dir := e.txDir(tx.ID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := durableDir(dir); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(tx, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(e.journal(tx.ID), append(b, '\n'))
+	return writeAtomic(e.journal(tx.ID), append(b, '\n'), syncDir)
 }
 
-func writeAtomic(path string, data []byte) error {
+// Persist every newly created directory entry, including tx/<id> in tx.
+func durableDir(dir string) error { return makeDurable(dir, syncDir) }
+func makeDurable(dir string, flush func(string) error) error {
+	if info, err := os.Stat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%s: not a directory", dir)
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return fs.ErrNotExist
+	}
+	if err := makeDurable(parent, flush); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return flush(parent)
+}
+
+func writeAtomic(path string, data []byte, flush func(string) error) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".tx-*.tmp")
 	if err != nil {
@@ -72,27 +96,33 @@ func writeAtomic(path string, data []byte) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	syncDir(dir)
-	return nil
+	return flush(dir)
 }
 
 func (e *Engine) load(id string) (Tx, error) {
 	if !validID.MatchString(id) {
-		return Tx{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+		return Tx{}, fmt.Errorf("%w: %s", ErrNotFound, e.journal(id))
 	}
 	b, err := readFile(e.journal(id))
 	if errors.Is(err, fs.ErrNotExist) {
-		return Tx{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+		return Tx{}, fmt.Errorf("%w: %s", ErrNotFound, e.journal(id))
 	}
 	if err != nil {
 		return Tx{}, err
 	}
 	var tx Tx
 	if err := json.Unmarshal(b, &tx); err != nil {
-		return Tx{}, fmt.Errorf("journal %s: %w", id, err)
+		return Tx{}, fmt.Errorf("journal %s: %w", e.journal(id), err)
 	}
-	if tx.ID == "" {
-		tx.ID = id
+	if tx.ID != id {
+		return Tx{}, fmt.Errorf("%s: journal id mismatch", e.journal(id))
+	}
+	if !Terminal(tx.State) {
+		switch tx.State {
+		case StateCheckingBefore, StateSnapshot, StateFetching, StateInstalling, StateRestarting, StateChecking, StateRollingBack:
+		default:
+			return Tx{}, fmt.Errorf("%s: invalid journal state", e.journal(id))
+		}
 	}
 	return tx, nil
 }
@@ -100,8 +130,7 @@ func (e *Engine) load(id string) (Tx, error) {
 // Get returns the journal of one tx.
 func (e *Engine) Get(id string) (Tx, error) { return e.load(id) }
 
-// List returns every journaled tx, newest first. Unreadable journals are
-// skipped.
+// List returns every journaled tx, newest first. A damaged journal blocks recovery and retention.
 func (e *Engine) List() ([]Tx, error) {
 	entries, err := os.ReadDir(e.txRoot())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -112,12 +141,12 @@ func (e *Engine) List() ([]Tx, error) {
 	}
 	var out []Tx
 	for _, en := range entries {
-		if !en.IsDir() || !validID.MatchString(en.Name()) {
+		if !en.IsDir() {
 			continue
 		}
 		tx, err := e.load(en.Name())
 		if err != nil {
-			continue
+			return nil, err
 		}
 		out = append(out, tx)
 	}
@@ -191,7 +220,7 @@ func (e *Engine) lock() (func(), error) {
 	if e.StateDir == "" {
 		return nil, errors.New("no state directory")
 	}
-	if err := os.MkdirAll(e.StateDir, 0o700); err != nil {
+	if err := durableDir(e.StateDir); err != nil {
 		return nil, err
 	}
 	f, err := lockFile(filepath.Join(e.StateDir, "tx.lock"))
@@ -199,4 +228,18 @@ func (e *Engine) lock() (func(), error) {
 		return nil, err
 	}
 	return func() { _ = f.Close() }, nil
+}
+
+// Pending performs no recovery and creates no files.
+func (e *Engine) Pending() (string, error) {
+	list, err := e.List()
+	if err != nil {
+		return "", err
+	}
+	for _, tx := range list {
+		if !Terminal(tx.State) {
+			return tx.ID, nil
+		}
+	}
+	return "", nil
 }

@@ -91,7 +91,7 @@ func mergeDiff(diff, fresh []Change) []Change {
 	for _, f := range fresh {
 		found := false
 		for _, d := range diff {
-			if d.Name == f.Name && d.Arch == f.Arch && (d.From == f.From || d.To == f.To) {
+			if d.Name == f.Name && d.Arch == f.Arch && d.From == f.From && d.To == f.To {
 				found = true
 				break
 			}
@@ -106,28 +106,15 @@ func mergeDiff(diff, fresh []Change) []Change {
 // restored reports whether the package of change c is back at its snapshot
 // state in cur.
 func restored(c Change, snap, cur pkgState) bool {
-	if c.From != "" && !cur.has(c.Name, c.Arch, c.From) {
-		return false
-	}
-	if len(snap.versions(c.Name, c.Arch)) == 0 {
-		return len(cur.versions(c.Name, c.Arch)) == 0
-	}
-	if c.To != "" && !snap.has(c.Name, c.Arch, c.To) && cur.has(c.Name, c.Arch, c.To) {
-		return false
-	}
-	return true
+	return slices.Equal(snap.versions(c.Name, c.Arch), cur.versions(c.Name, c.Arch))
 }
 
-// leftAsTx reports whether the package of change c is still where the tx left
-// it (manual rollback rule).
 func leftAsTx(c Change, snap, cur pkgState) bool {
-	if c.To == "" {
-		if len(snap.versions(c.Name, c.Arch)) <= 1 {
-			return len(cur.versions(c.Name, c.Arch)) == 0
-		}
-		return !cur.has(c.Name, c.Arch, c.From)
+	var before []Pkg
+	for _, v := range snap.versions(c.Name, c.Arch) {
+		before = append(before, Pkg{c.Name, c.Arch, v})
 	}
-	return cur.has(c.Name, c.Arch, c.To) && (c.From == "" || !cur.has(c.Name, c.Arch, c.From))
+	return restored(c, stateOf(applyDiff(before, []Change{c})), cur)
 }
 
 func inPlan(c Change, plan []Change) bool {
@@ -165,7 +152,7 @@ func oldFileFor(files []string, name, arch, version string) string {
 		for _, prefix := range []string{debPrefix, debPrefixRaw} {
 			if rest, ok := strings.CutPrefix(base, prefix); ok {
 				fileArch, ext, ok := strings.Cut(rest, ".")
-				if ok && ext != "" && fileArch != "" && (arch == "" || fileArch == arch || fileArch == "all" || fileArch == "noarch") {
+				if ok && (ext == "deb" || ext == "rpm") && fileArch != "" && (arch == "" || fileArch == arch || fileArch == "all" || fileArch == "noarch") {
 					return f
 				}
 			}
@@ -182,7 +169,7 @@ func oldFileFor(files []string, name, arch, version string) string {
 
 func describeVersion(v string) string {
 	if v == "" {
-		return "not installed"
+		return "-"
 	}
 	return v
 }

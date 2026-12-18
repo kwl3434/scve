@@ -1,9 +1,11 @@
 package patch
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/kwl3434/scve/internal/inventory"
 	"github.com/kwl3434/scve/internal/match"
@@ -11,8 +13,9 @@ import (
 
 // Offer is one package version an allowed repository offers.
 type Offer struct {
-	Name, Arch, Version string
-	Repo                string // repository URL
+	Name, Arch, Version       string
+	Repo                      string // repository URL
+	SourceName, SourceVersion string
 }
 
 // Lister is implemented by the apt and dnf/yum backends; scve fix uses it to
@@ -59,7 +62,16 @@ func SelectTargets(ecosystem string, findings []match.Finding, installed []inven
 			skipped = append(skipped, Skipped{Package: f.Package, ID: f.ID, Reason: "no-fix"})
 			continue
 		}
-		src := cmp.Or(f.Source, f.Package)
+		src := f.Source
+		if src == "" {
+			src = f.Package
+			for _, p := range installed {
+				if p.Name == f.Package && p.SourceName != "" {
+					src = p.SourceName
+					break
+				}
+			}
+		}
 		g := bySource[src]
 		if g == nil {
 			g = &group{source: src}
@@ -89,24 +101,55 @@ func SelectTargets(ecosystem string, findings []match.Finding, installed []inven
 				}
 			}
 		}
-		// Candidate versions per member: offered, fixing, not a downgrade.
-		cands := make([][]string, len(members))
-		ok := len(members) > 0
+		// Intersect source versions, retaining the lowest eligible binary
+		// for each version. A Debian binNMU can have a different binary EVR.
+		deb := strings.HasPrefix(ecosystem, "Debian") || strings.HasPrefix(ecosystem, "Ubuntu")
+		choices := make([]map[string]Offer, len(members))
 		for i, m := range members {
-			if compare(ecosystem, m.Version, g.fixed) >= 0 {
-				cands[i] = append(cands[i], m.Version)
+			choices[i] = map[string]Offer{}
+			current := m.Version
+			if deb {
+				current = cmp.Or(m.SourceVersion, m.Version)
+			}
+			if compare(ecosystem, current, g.fixed) >= 0 {
+				choices[i][current] = Offer{Name: m.Name, Version: m.Version, Arch: m.Arch}
 			}
 			for _, o := range offers {
-				if o.Name != m.Name || !offerArch(o.Arch, m.Arch) {
+				if o.Name != m.Name || !offerArch(o.Arch, m.Arch) || compare(ecosystem, o.Version, m.Version) < 0 {
 					continue
 				}
-				if compare(ecosystem, o.Version, g.fixed) >= 0 && compare(ecosystem, o.Version, m.Version) >= 0 && !slices.Contains(cands[i], o.Version) {
-					cands[i] = append(cands[i], o.Version)
+				v := o.Version
+				if deb {
+					if o.SourceName != "" && o.SourceName != g.source {
+						continue
+					}
+					v = cmp.Or(o.SourceVersion, o.Version)
+				}
+				if compare(ecosystem, v, g.fixed) < 0 || compare(ecosystem, v, current) < 0 {
+					continue
+				}
+				if prev, ok := choices[i][v]; !ok || compare(ecosystem, o.Version, prev.Version) < 0 {
+					choices[i][v] = o
 				}
 			}
-			if len(cands[i]) == 0 {
-				ok = false
+		}
+		chosen := make([]Offer, len(members))
+		ok := len(members) > 0
+		for i, ch := range choices {
+			best := ""
+			for v := range ch {
+				if deb && slices.ContainsFunc(choices, func(m map[string]Offer) bool { _, found := m[v]; return !found }) {
+					continue
+				}
+				if best == "" || compare(ecosystem, v, best) < 0 {
+					best = v
+				}
 			}
+			if best == "" {
+				ok = false
+				break
+			}
+			chosen[i] = ch[best]
 		}
 		if !ok {
 			for _, f := range g.findings {
@@ -114,21 +157,6 @@ func SelectTargets(ecosystem string, findings []match.Finding, installed []inven
 			}
 			continue
 		}
-		lowest := func(vs []string) string {
-			best := ""
-			for _, v := range vs {
-				if best == "" || compare(ecosystem, v, best) < 0 {
-					best = v
-				}
-			}
-			return best
-		}
-		// Prefer one common version for the whole group.
-		common := slices.Clone(cands[0])
-		for _, c := range cands[1:] {
-			common = slices.DeleteFunc(common, func(v string) bool { return !slices.Contains(c, v) })
-		}
-		shared := lowest(common)
 		var ids []string
 		for _, f := range g.findings {
 			if !slices.Contains(ids, f.ID) {
@@ -136,20 +164,11 @@ func SelectTargets(ecosystem string, findings []match.Finding, installed []inven
 			}
 		}
 		for i, m := range members {
-			v := shared
-			if v == "" {
-				v = lowest(cands[i])
-			}
+			v := chosen[i].Version
 			if v == m.Version {
 				continue
 			}
-			t := Target{Pkg: Pkg{Name: m.Name, Arch: m.Arch, Version: v}, From: m.Version, Findings: ids}
-			for _, o := range offers {
-				if o.Name == m.Name && o.Version == v && offerArch(o.Arch, m.Arch) {
-					t.Repo = o.Repo
-					break
-				}
-			}
+			t := Target{Pkg: Pkg{Name: m.Name, Arch: m.Arch, Version: v}, From: m.Version, Findings: ids, Repo: chosen[i].Repo}
 			targets = append(targets, t)
 		}
 	}
@@ -171,4 +190,17 @@ func compare(ecosystem, a, b string) int {
 		return -1
 	}
 	return c
+}
+
+// DpkgInventory keeps M1's inventory semantics unchanged for other callers.
+// https://manpages.debian.org/bookworm/dpkg/dpkg-query.1.en.html
+func DpkgInventory(status []byte) ([]inventory.Package, error) {
+	lines := bytes.Split(status, []byte("\n"))
+	for i, b := range lines {
+		k, v, ok := strings.Cut(string(b), ":")
+		if ok && k == "Status" && strings.TrimSpace(v) == "hold ok installed" {
+			lines[i] = []byte("Status: install ok installed")
+		}
+	}
+	return inventory.ParseDpkgStatus(bytes.NewReader(bytes.Join(lines, []byte("\n"))))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kwl3434/scve/internal/auth"
+	"github.com/kwl3434/scve/internal/patch"
 )
 
 func Path() string {
@@ -72,6 +74,11 @@ func Run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "linux" {
+		if err := recoverHost(ctx, patch.DefaultStateDir); err != nil {
+			return err
+		}
+	}
 	client := HTTPClient(c.Fingerprint)
 	defer client.CloseIdleConnections()
 	for {
@@ -89,4 +96,25 @@ func Run(ctx context.Context, path string, once bool, interval time.Duration) er
 		case <-time.After(delay):
 		}
 	}
+}
+
+// An inventory-only host may have neither patch journals nor a backend.
+func recoverHost(ctx context.Context, dir string) error {
+	cfg, err := patch.LoadLocalConfig(patch.LocalConfigPath)
+	if err != nil {
+		return err
+	}
+	eng := patch.HostEngine(dir, cfg, nil)
+	return recoverBeforeInventory(ctx, eng)
+}
+
+func recoverBeforeInventory(ctx context.Context, eng *patch.Engine) error {
+	txs, err := eng.Recover(ctx)
+	if err != nil {
+		return err
+	}
+	if patch.RecoveryCode(txs, nil) != 0 {
+		return errors.New("patch recovery needs intervention")
+	}
+	return nil
 }

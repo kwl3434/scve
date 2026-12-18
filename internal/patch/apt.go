@@ -2,36 +2,35 @@ package patch
 
 // apt/dpkg backend.
 //
-// Sources of the command-line facts (docs/spec/m3-patch.md, "Backend facts to
-// VERIFY"). None of them could be checked against the live documentation or
-// a real host while this was written (no network, no Linux); each is marked
-// UNVERIFIED with the page that must confirm it. Run the M3a Linux check
-// (WSL or CI) before relying on this backend.
-//
+// Command references. Integration with distribution-specific plugins still
+// requires a Linux test host.
+// https://manpages.debian.org/bookworm/apt/apt-get.8.en.html
+// https://manpages.debian.org/bookworm/dpkg/dpkg-deb.1.en.html
+// https://manpages.debian.org/bookworm/apt/apt-mark.8.en.html
 //  1. DEBIAN_FRONTEND=noninteractive: debconf(7)
-//     https://manpages.debian.org/debconf.7 (UNVERIFIED)
+//     https://manpages.debian.org/debconf.7
 //     -o Dpkg::Options::=--force-confdef / --force-confold: dpkg(1), --force-things
-//     https://manpages.debian.org/dpkg.1 (UNVERIFIED)
+//     https://manpages.debian.org/dpkg.1
 //     NEEDRESTART_SUSPEND=1 keeps needrestart's apt hook from restarting
-//     services inside apt: https://github.com/liske/needrestart README (UNVERIFIED);
-//     NEEDRESTART_MODE=l (list only) is set as a second guard (UNVERIFIED).
+//     services inside apt: https://github.com/liske/needrestart README;
+//     NEEDRESTART_MODE=l (list only) is set as a second guard.
 //  2. apt-get -s prints "Inst name [old] (new release [arch])" and
 //     "Remv name [old]"; apt-get download name=ver saves name_ver_arch.deb with
 //     ':' as %3a; local ./file.deb and "name-" removal in one apt-get install:
-//     apt-get(8) https://manpages.debian.org/apt-get.8 (UNVERIFIED; the
+//     apt-get(8) https://manpages.debian.org/apt-get.8 (the
 //     parser also accepts trailing "[...]" after the parenthesis).
 //  3. -o Dir::Etc::SourceList=<file> -o Dir::Etc::SourceParts=<dir>
 //     -o APT::Get::List-Cleanup=0 limits apt to the allowed repositories;
 //     deb822 .sources files are read from SourceParts:
 //     apt.conf(5) https://manpages.debian.org/apt.conf.5 and sources.list(5)
-//     https://manpages.debian.org/sources.list.5 (UNVERIFIED).
+//     https://manpages.debian.org/sources.list.5.
 //  4. dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Abbrev}\n';
 //     Status-Abbrev is three characters (want, status, error flag); only
-//     "ii"/"hi" count: dpkg-query(1) https://manpages.debian.org/dpkg-query.1 (UNVERIFIED).
+//     "ii"/"hi" count: dpkg-query(1) https://manpages.debian.org/dpkg-query.1.
 //  -  apt-cache madison prints "name | version | URL suite/component arch Packages":
-//     apt-cache(8) https://manpages.debian.org/apt-cache.8 (UNVERIFIED).
+//     apt-cache(8) https://manpages.debian.org/apt-cache.8.
 //  -  apt-get --print-uris prints "'URI' file size hash" per download:
-//     apt-get(8) (UNVERIFIED).
+//     apt-get(8).
 
 import (
 	"bufio"
@@ -39,9 +38,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,12 +53,17 @@ const dpkgFormat = `${binary:Package}\t${Version}\t${db:Status-Abbrev}\n`
 
 var aptEnv = []string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "NEEDRESTART_MODE=l", "LC_ALL=C"}
 
-var aptConfOpts = []string{"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
+// https://manpages.debian.org/bookworm/apt/apt.conf.5.en.html
+// A preview must not create or replace APT's binary metadata caches.
+var aptReadOpts = []string{"-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="}
+
+var aptConfOpts = []string{"-o", "DPkg::Lock::Timeout=0", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
 
 type apt struct {
-	run   Runner
-	root  string // host root, "/" in production
-	cache string // apt's package cache
+	run      Runner
+	root     string // host root, "/" in production
+	suffixes []string
+	cache    string // apt's package cache
 }
 
 // NewApt returns the apt/dpkg backend.
@@ -98,7 +104,7 @@ func parseDpkgQuery(b []byte) []Pkg {
 }
 
 func (a *apt) Holds(ctx context.Context) ([]string, error) {
-	out, err := run(ctx, a.run, []string{"LC_ALL=C"}, "", "apt-mark", "showhold")
+	out, err := run(ctx, a.run, []string{"LC_ALL=C"}, "", "apt-mark", append([]string{"showhold"}, aptReadOpts...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -136,27 +142,28 @@ func aptSpecs(ps []Pkg) ([]string, error) {
 // the apt options that use them. Without a limit it returns no options.
 func (a *apt) sourceOpts(s Sources) ([]string, func(), error) {
 	noop := func() {}
-	repos := s.Repos
-	if len(repos) == 0 {
-		if !s.InternalOnly {
-			return nil, noop, nil
-		}
-		host, err := repo.ParseApt(a.root)
-		if err != nil {
-			return nil, noop, err
-		}
-		for _, r := range host {
-			if r.Enabled {
-				repos = append(repos, r)
-			}
-		}
+	if len(s.Repos) == 0 && !s.InternalOnly {
+		return nil, noop, nil
+	}
+	host, err := repo.ParseApt(a.root)
+	if err != nil {
+		return nil, noop, err
 	}
 	var list, deb822 []string
-	for _, r := range repos {
-		if r.Kind != "" && r.Kind != "apt" || s.InternalOnly && r.Location != "internal" || r.URL == "" {
+	for _, r := range host {
+		if !r.Enabled || !a.allowed(s, r.URL, r.Suite, "") {
 			continue
 		}
-		l, d := aptEntries(a.root, r)
+		var components []string
+		for _, c := range r.Components {
+			if a.allowed(s, r.URL, r.Suite, c) {
+				components = append(components, c)
+			}
+		}
+		if len(r.Components) > 0 && len(components) == 0 {
+			continue
+		}
+		l, d := a.entries(r, components, s)
 		list = appendNew(list, l...)
 		deb822 = appendNew(deb822, d...)
 	}
@@ -200,79 +207,110 @@ func appendNew(dst []string, items ...string) []string {
 	return dst
 }
 
-// aptEntries copies the entry of r from its source file, keeping options such
-// as signed-by; when the file cannot be read it writes a plain entry.
-func aptEntries(root string, r repo.Repo) (list, deb822 []string) {
-	plain := strings.TrimSpace("deb " + r.URL + " " + r.Suite + " " + strings.Join(r.Components, " "))
-	if r.File == "" {
-		return []string{plain}, nil
+// Only the locally configured classifier can label a URL internal. File,
+// Location and source text supplied by a remote request are never copied.
+func (a *apt) allowed(s Sources, uri, suite, component string) bool {
+	if s.InternalOnly && repo.Classify(uri, a.suffixes) != "internal" {
+		return false
 	}
-	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(r.File)))
-	if err != nil {
-		return []string{plain}, nil
+	if len(s.Repos) == 0 {
+		return true
 	}
-	if path.Ext(r.File) == ".sources" {
-		if d := deb822Entry(string(b), r); d != "" {
-			return nil, []string{d}
-		}
-		return []string{plain}, nil
-	}
-	for _, raw := range lines(b) {
-		line, _, _ := strings.Cut(raw, "#")
-		line = strings.TrimSpace(line)
-		f := strings.Fields(line)
-		if len(f) < 3 || f[0] != "deb" {
-			continue
-		}
-		rest := f[1:]
-		if strings.HasPrefix(rest[0], "[") {
-			_, after, ok := strings.Cut(line, "]")
-			if !ok {
-				continue
-			}
-			rest = strings.Fields(after)
-		}
-		if len(rest) >= 2 && rest[0] == r.URL && rest[1] == r.Suite {
-			return []string{line}, nil
+	for _, r := range s.Repos {
+		if (r.Kind == "" || r.Kind == "apt") && r.URL == uri && r.Suite == suite && (component == "" || slices.Contains(r.Components, component)) {
+			return true
 		}
 	}
-	return []string{plain}, nil
+	return false
 }
 
-// deb822Entry returns the paragraph of a .sources file that holds r,
-// narrowed to r's URI and suite.
-func deb822Entry(text string, r repo.Repo) string {
-	for _, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
-		var keep []string
+func (a *apt) entries(r repo.Repo, components []string, s Sources) (list, deb822 []string) {
+	b, err := os.ReadFile(filepath.Join(a.root, filepath.FromSlash(r.File)))
+	if err != nil {
+		return nil, nil
+	}
+	if path.Ext(r.File) != ".sources" {
+		for _, raw := range lines(b) {
+			line, _, _ := strings.Cut(raw, "#")
+			fields := strings.Fields(line)
+			if len(fields) < 3 || fields[0] != "deb" {
+				continue
+			}
+			rest := fields[1:]
+			if strings.HasPrefix(rest[0], "[") {
+				_, after, ok := strings.Cut(line, "]")
+				if !ok {
+					continue
+				}
+				rest = strings.Fields(after)
+			}
+			if len(rest) < 2 || rest[0] != r.URL || rest[1] != r.Suite || !slices.Equal(rest[2:], r.Components) {
+				continue
+			}
+			list = append(list, strings.Join(append(fields[:len(fields)-len(r.Components)], components...), " "))
+		}
+		return list, nil
+	}
+	for _, para := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n\n") {
 		fields := map[string]string{}
+		var keep []string
 		key := ""
+		valid := true
 		for _, l := range strings.Split(para, "\n") {
-			if strings.HasPrefix(l, "#") || strings.TrimSpace(l) == "" {
+			if strings.HasPrefix(l, "#") || l == "" {
 				continue
 			}
 			if l[0] == ' ' || l[0] == '\t' {
-				if key != "types" && key != "uris" && key != "suites" && key != "enabled" {
-					keep = append(keep, l)
+				if key == "" || strings.TrimSpace(l) == "" {
+					valid = false
+					break
 				}
-				continue
+				fields[key] += " " + strings.TrimSpace(l)
+			} else {
+				k, v, ok := strings.Cut(l, ":")
+				key = strings.ToLower(strings.TrimSpace(k))
+				if _, seen := fields[key]; !ok || seen {
+					valid = false
+					break
+				}
+				fields[key] = strings.TrimSpace(v)
 			}
-			name, value, ok := strings.Cut(l, ":")
-			if !ok {
-				continue
-			}
-			key = strings.ToLower(strings.TrimSpace(name))
-			fields[key] = strings.TrimSpace(value)
-			if key != "types" && key != "uris" && key != "suites" && key != "enabled" {
-				keep = append(keep, l)
+			switch key {
+			case "types", "uris", "suites", "components", "enabled":
+			case "uris-add", "suites-add", "components-add":
+				valid = false
+			default:
+				keep = append(keep, l) // Includes all lines of inline Signed-By keys.
 			}
 		}
-		if !containsField(fields["types"], "deb") || !containsField(fields["uris"], r.URL) || !containsField(fields["suites"], r.Suite) {
+		if !valid || !containsField(fields["types"], "deb") || !containsField(fields["uris"], r.URL) || !containsField(fields["suites"], r.Suite) || !slices.Equal(strings.Fields(fields["components"]), r.Components) {
+			continue
+		}
+		switch strings.ToLower(fields["enabled"]) {
+		case "", "1", "yes", "true", "on":
+		default:
+			continue
+		}
+		for _, uri := range strings.Fields(fields["uris"]) {
+			if !a.allowed(s, uri, r.Suite, "") {
+				valid = false
+			}
+			for _, c := range components {
+				if !a.allowed(s, uri, r.Suite, c) {
+					valid = false
+				}
+			}
+		}
+		if !valid {
 			continue
 		}
 		head := []string{"Types: deb", "URIs: " + r.URL, "Suites: " + r.Suite}
-		return strings.Join(append(head, keep...), "\n")
+		if len(components) > 0 {
+			head = append(head, "Components: "+strings.Join(components, " "))
+		}
+		deb822 = append(deb822, strings.Join(append(head, keep...), "\n"))
 	}
-	return ""
+	return nil, deb822
 }
 
 func containsField(value, want string) bool {
@@ -304,7 +342,8 @@ func (a *apt) Plan(ctx context.Context, s Sources, targets []Pkg) ([]Change, err
 		return nil, err
 	}
 	defer cleanup()
-	args := append([]string{"-s", "-q", "install", "--no-install-recommends", "--allow-downgrades"}, opts...)
+	args := append([]string{"-s", "-q", "install", "--no-install-recommends", "--allow-downgrades"}, aptReadOpts...)
+	args = append(args, opts...)
 	out, err := run(ctx, a.run, aptEnv, "", "apt-get", append(args, specs...)...)
 	if err != nil {
 		return nil, err
@@ -369,60 +408,85 @@ func (a *apt) DownloadSize(ctx context.Context, s Sources, targets []Pkg) (uint6
 		return 0, err
 	}
 	defer cleanup()
-	args := append([]string{"install", "--print-uris", "-qq", "--no-install-recommends", "--allow-downgrades"}, opts...)
+	// APT omits files it finds in the archive cache. Use an empty archive
+	// directory for this query only, so even a fully cached retry includes
+	// the sizes of all incoming packages and dependencies.
+	// https://manpages.debian.org/bookworm/apt/apt.conf.5.en.html (Dir::Cache)
+	// https://manpages.debian.org/bookworm/apt/apt-get.8.en.html (--print-uris)
+	archives, err := os.MkdirTemp("", "scve-apt-size-")
+	if err != nil {
+		return 0, err
+	}
+	defer os.RemoveAll(archives)
+	if err := os.Mkdir(filepath.Join(archives, "partial"), 0700); err != nil {
+		return 0, err
+	}
+	args := append([]string{"install", "--print-uris", "-o", "Debug::NoLocking=1", "-o", "Dir::Cache::archives=" + archives, "-qq", "--no-install-recommends", "--allow-downgrades"}, aptReadOpts...)
+	args = append(args, opts...)
 	out, err := run(ctx, a.run, aptEnv, "", "apt-get", append(args, specs...)...)
 	if err != nil {
 		return 0, err
 	}
-	return parsePrintURIs(out), nil
+	return printSize(out)
 }
 
-func parsePrintURIs(b []byte) uint64 {
+func printSize(b []byte) (uint64, error) {
 	var total uint64
 	for _, l := range lines(b) {
 		f := strings.Fields(l)
-		if len(f) < 3 || !strings.HasPrefix(f[0], "'") {
+		if len(f) == 0 || !strings.HasPrefix(f[0], "'") {
 			continue
 		}
-		if n, err := strconv.ParseUint(f[2], 10, 64); err == nil {
-			total += n
+		if len(f) < 3 {
+			return 0, errors.New("missing download size")
 		}
+		n, err := strconv.ParseUint(f[2], 10, 64)
+		if err != nil || n == 0 || n > ^uint64(0)-total {
+			return 0, errors.New("invalid download size")
+		}
+		total += n
 	}
-	return total
+	if total == 0 {
+		return 0, errors.New("unknown download size")
+	}
+	return total, nil
 }
 
 // Fetch saves the package file of each version: from apt's cache when it is
 // still there, otherwise with apt-get download from the enabled repositories.
 func (a *apt) Fetch(ctx context.Context, dir string, pkgs []Pkg) ([]string, []Pkg, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := durableDir(dir); err != nil {
 		return nil, nil, err
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, nil, err
 	}
+	src := policy(ctx)
+	opts, cleanup, err := a.sourceOpts(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer cleanup()
 	var files []string
 	var missing []Pkg
 	for _, p := range pkgs {
 		if _, err := aptSpecs([]Pkg{p}); err != nil {
 			return files, missing, err
 		}
-		if f := findIn(dir, p); f != "" {
-			files = append(files, f)
-			continue
+		cache := ""
+		if !src.InternalOnly && len(src.Repos) == 0 && a.cache != "" {
+			cache = findIn(a.cache, p)
 		}
-		if cached := findIn(a.cache, p); cached != "" {
-			if f, err := copyInto(dir, cached); err == nil {
-				files = append(files, f)
-				continue
-			}
+		f, err := saveArchive(ctx, a, dir, p, cache, func(stage string) error {
+			args := append([]string{"download", "-q"}, opts...)
+			_, err := run(ctx, a.run, aptEnv, stage, "apt-get", append(args, aptSpec(p))...)
+			return err
+		})
+		if err != nil {
+			return files, missing, err
 		}
-		if _, err := run(ctx, a.run, aptEnv, dir, "apt-get", "download", "-q", aptSpec(p)); err != nil {
-			if errors.Is(err, ErrDBLocked) || ctx.Err() != nil {
-				return files, missing, err
-			}
-		}
-		if f := findIn(dir, p); f != "" {
+		if f != "" {
 			files = append(files, f)
 		} else {
 			missing = append(missing, p)
@@ -477,7 +541,7 @@ func (a *apt) Install(ctx context.Context, s Sources, targets []Pkg) error {
 	defer cleanup()
 	args := append([]string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades"}, aptConfOpts...)
 	args = append(args, opts...)
-	_, err = run(ctx, a.run, aptEnv, "", "apt-get", append(args, specs...)...)
+	_, err = run(writeContext(ctx), a.run, aptEnv, "", "apt-get", append(args, specs...)...)
 	return err
 }
 
@@ -488,6 +552,12 @@ func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
 		return nil
 	}
 	args := append([]string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades"}, aptConfOpts...)
+	opts, cleanup, err := a.sourceOpts(policy(ctx))
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	args = append(args, opts...)
 	for _, f := range files {
 		abs, err := filepath.Abs(f)
 		if err != nil {
@@ -508,7 +578,7 @@ func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
 		}
 		args = append(args, name+"-")
 	}
-	_, err := run(ctx, a.run, aptEnv, "", "apt-get", args...)
+	_, err = run(writeContext(ctx), a.run, aptEnv, "", "apt-get", args...)
 	return err
 }
 
@@ -528,7 +598,7 @@ func (a *apt) Available(ctx context.Context, s Sources, names []string) ([]Offer
 		return nil, err
 	}
 	defer cleanup()
-	out, err := run(ctx, a.run, []string{"LC_ALL=C"}, "", "apt-cache", append(append(opts, "madison"), names...)...)
+	out, err := run(ctx, a.run, []string{"LC_ALL=C"}, "", "apt-cache", append(append(append(opts, aptReadOpts...), "madison"), names...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +614,7 @@ func parseMadison(b []byte) []Offer {
 		}
 		name, version := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 		f := strings.Fields(parts[2])
-		if name == "" || version == "" || len(f) < 2 || !strings.Contains(f[0], "://") || f[len(f)-1] != "Packages" {
+		if name == "" || version == "" || len(f) < 2 || !validURI(f[0]) || f[len(f)-1] != "Packages" {
 			continue
 		}
 		arch := ""
@@ -553,6 +623,62 @@ func parseMadison(b []byte) []Offer {
 		}
 		n, a := splitArch(name, arch)
 		out = append(out, Offer{Name: n, Arch: a, Version: version, Repo: f[0]})
+	}
+	return out
+}
+
+func validURI(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme != "" && (u.Host != "" || u.Scheme == "file" && strings.HasPrefix(u.Path, "/"))
+}
+
+// Source versions are in the binary Packages record, not the madison table.
+// https://manpages.debian.org/bookworm/apt/apt-cache.8.en.html
+// https://www.debian.org/doc/debian-policy/ch-controlfields.html#source
+func (a *apt) SourceOffers(ctx context.Context, s Sources, names []string) ([]Offer, error) {
+	offers, err := a.Available(ctx, s, names)
+	if err != nil || len(offers) == 0 {
+		return offers, err
+	}
+	opts, cleanup, err := a.sourceOpts(s)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := append(append(opts, aptReadOpts...), "show")
+	b, err := run(ctx, a.run, aptEnv, "", "apt-cache", append(args, names...)...)
+	if err != nil {
+		return nil, err
+	}
+	return sourceRecords(offers, b), nil
+}
+func sourceRecords(offers []Offer, b []byte) []Offer {
+	var out []Offer
+	for _, para := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n\n") {
+		fields := map[string]string{}
+		for _, line := range strings.Split(para, "\n") {
+			k, v, _ := strings.Cut(line, ":")
+			switch k {
+			case "Package", "Version", "Architecture", "Source":
+				fields[k] = strings.TrimSpace(v)
+			}
+		}
+		for _, o := range offers {
+			if o.Name != fields["Package"] || o.Version != fields["Version"] || !offerArch(fields["Architecture"], o.Arch) {
+				continue
+			}
+			o.Arch = fields["Architecture"]
+			src, version, _ := strings.Cut(fields["Source"], "(")
+			o.SourceName = strings.TrimSpace(src)
+			if o.SourceName == "" {
+				o.SourceName = o.Name
+			}
+			o.SourceVersion = strings.TrimSpace(strings.TrimSuffix(version, ")"))
+			if o.SourceVersion == "" {
+				o.SourceVersion = o.Version
+			}
+			out = append(out, o)
+		}
 	}
 	return out
 }

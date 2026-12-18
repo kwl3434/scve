@@ -756,6 +756,9 @@ func TestJournalWrittenBeforeEachStep(t *testing.T) {
 }
 
 // Engine.Plan runs step 1 and the dry run and writes nothing.
+// Updated after the first review (spec "Rules added after the first review":
+// --plan and Engine.Plan are read-only): no Refresh, no download (Fetch), no
+// lock file and nothing else written into StateDir.
 func TestEnginePlan(t *testing.T) {
 	t.Run("planned", func(t *testing.T) {
 		e := newEnv(t)
@@ -767,13 +770,17 @@ func TestEnginePlan(t *testing.T) {
 			t.Fatalf("state %q, want planned (reason %q)", tx.State, tx.Reason)
 		}
 		sameSet(t, "Plan", keysChanges(tx.Plan), keysChanges(debianPlan()))
-		for _, m := range []string{"Install", "Restore"} {
+		for _, m := range []string{"Refresh", "Fetch", "Install", "Restore"} {
 			if n := e.pm.count(m); n != 0 {
-				t.Errorf("Plan called %s %d times", m, n)
+				t.Errorf("Plan called %s %d times; Plan is read-only", m, n)
 			}
 		}
-		if entries, err := os.ReadDir(filepath.Join(e.dir, "tx")); err == nil && len(entries) > 0 {
-			t.Errorf("Plan wrote %d entries under StateDir/tx", len(entries))
+		if entries, err := os.ReadDir(e.dir); err == nil && len(entries) > 0 {
+			var names []string
+			for _, en := range entries {
+				names = append(names, en.Name())
+			}
+			t.Errorf("Plan wrote %q into StateDir; Plan is read-only (no tx.lock, no journal)", names)
 		}
 		if list, err := e.eng.List(); err != nil || len(list) != 0 {
 			t.Errorf("List after Plan = %d txs, err %v; want none", len(list), err)

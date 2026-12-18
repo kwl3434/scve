@@ -3,19 +3,19 @@ package patch
 // systemd services backend.
 //
 // Sources (docs/spec/m3-patch.md, "Backend facts to VERIFY", items 6 and 7);
-// none could be checked against the documentation or a real host while this
-// was written, so each is UNVERIFIED until the M3a Linux check:
+// https://dnf5.readthedocs.io/en/latest/dnf5_plugins/needs_restarting.8.html
+// https://github.com/liske/needrestart/blob/master/needrestart
 //
 //   - needrestart -b (batch mode) prints "NEEDRESTART-SVC: <unit>" per service
 //     and "NEEDRESTART-KSTA: <n>" (0 unknown, 1 current, 2 ABI-compatible
 //     upgrade pending, 3 version upgrade pending):
-//     https://github.com/liske/needrestart (README, batch mode) (UNVERIFIED)
+//     https://github.com/liske/needrestart (README, batch mode)
 //   - needs-restarting -s prints one service unit per line; needs-restarting -r
 //     exits 1 when a reboot is needed: dnf-plugins-core needs-restarting(1)
-//     https://dnf-plugins-core.readthedocs.io/en/latest/needs_restarting.html (UNVERIFIED)
-//   - /run/reboot-required exists on Debian/Ubuntu when a reboot is pending (UNVERIFIED)
+//     https://dnf-plugins-core.readthedocs.io/en/latest/needs_restarting.html
+//   - /run/reboot-required exists on Debian/Ubuntu when a reboot is pending
 //   - systemctl is-active prints the state word and exits 0 only for active:
-//     https://www.freedesktop.org/software/systemd/man/latest/systemctl.html (UNVERIFIED)
+//     https://www.freedesktop.org/software/systemd/man/latest/systemctl.html
 //   - Neither restart detector installed: Services.NeedRestart returns
 //     ErrNoRestartDetection; the engine restarts only locally configured units
 //     and records "restart detection unavailable" (spec decision).
@@ -39,14 +39,42 @@ func NewSystemd(run Runner) Services { return &systemd{run: run, root: "/"} }
 // NeedRestart asks needrestart (Debian family) or needs-restarting (RHEL
 // family) which services still use replaced files.
 func (s *systemd) NeedRestart(ctx context.Context, changed []Change) ([]string, error) {
-	if out, _, _, err := s.run.Run(ctx, "needrestart", []string{"-b"}, []string{"LC_ALL=C"}, ""); err == nil {
+	out, stderr, code, err := s.run.Run(ctx, "needrestart", []string{"-b"}, []string{"LC_ALL=C"}, "")
+	if err == nil {
+		if code != 0 {
+			return nil, &cmdError{"needrestart", code, string(stderr)}
+		}
 		units, _ := parseNeedrestart(out)
 		return units, nil
 	}
-	if out, _, code, err := s.run.Run(ctx, "needs-restarting", []string{"-s"}, []string{"LC_ALL=C"}, ""); err == nil && code == 0 {
-		return parseNeedsRestarting(out), nil
+	units, _, err := s.needsRestarting(ctx, "-s")
+	return units, err
+}
+
+// DNF5 reports positive results with status 1. For --services require
+// actual service output so an unavailable plugin cannot look like success.
+func (s *systemd) needsRestarting(ctx context.Context, flag string) ([]string, bool, error) {
+	for _, name := range []string{"needs-restarting", "dnf5", "dnf"} {
+		args := []string{flag}
+		if name != "needs-restarting" {
+			args = append([]string{"needs-restarting"}, args...)
+		}
+		out, stderr, code, err := s.run.Run(ctx, name, args, []string{"LC_ALL=C"}, "")
+		if err != nil || code < 0 || code > 1 {
+			continue
+		}
+		if flag == "-r" {
+			if code == 1 && len(stderr) > 0 && len(out) == 0 {
+				continue
+			}
+			return nil, code == 1, nil
+		}
+		units := parseNeedsRestarting(out)
+		if len(units) > 0 || code == 0 && len(stderr) == 0 {
+			return units, false, nil
+		}
 	}
-	return nil, ErrNoRestartDetection
+	return nil, false, ErrNoRestartDetection
 }
 
 func parseNeedrestart(b []byte) (units []string, kernelStatus string) {
@@ -125,12 +153,14 @@ func (s *systemd) RebootRequired(ctx context.Context) (bool, error) {
 			return true, nil
 		}
 	}
-	if out, _, _, err := s.run.Run(ctx, "needrestart", []string{"-b"}, []string{"LC_ALL=C"}, ""); err == nil {
+	out, stderr, code, err := s.run.Run(ctx, "needrestart", []string{"-b"}, []string{"LC_ALL=C"}, "")
+	if err == nil {
+		if code != 0 {
+			return false, &cmdError{"needrestart", code, string(stderr)}
+		}
 		_, ksta := parseNeedrestart(out)
 		return ksta == "2" || ksta == "3", nil
 	}
-	if _, _, code, err := s.run.Run(ctx, "needs-restarting", []string{"-r"}, []string{"LC_ALL=C"}, ""); err == nil {
-		return code == 1, nil
-	}
-	return false, nil
+	_, reboot, err := s.needsRestarting(ctx, "-r")
+	return reboot, err
 }

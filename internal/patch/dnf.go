@@ -2,28 +2,32 @@ package patch
 
 // dnf (4 and 5) and yum backend.
 //
-// Sources of the command-line facts (docs/spec/m3-patch.md, "Backend facts to
-// VERIFY", item 5). None could be checked against the documentation or a real
-// host while this was written (no network, no Linux); each is UNVERIFIED and
-// must be confirmed by the M3a Linux check (WSL or CI):
-//
+// Command references:
+// https://dnf.readthedocs.io/en/latest/conf_ref.html (exit_on_lock)
+// https://dnf.readthedocs.io/en/latest/command_ref.html#shell-command
+// https://dnf5.readthedocs.io/en/latest/commands/do.8.html
+// https://dnf5.readthedocs.io/en/latest/commands/download.8.html
+// https://dnf-plugins-core.readthedocs.io/en/latest/download.html
+// https://man7.org/linux/man-pages/man8/yum.8.html
+// https://man7.org/linux/man-pages/man1/yumdownloader.1.html
+// https://rpm.org/docs/6.0.x/man/rpm.8
 //   - rpm -qa --qf '%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n' prints
 //     "(none)" for a missing epoch, written here as "0":
-//     https://rpm.org/docs/ (query formats) (UNVERIFIED)
+//     https://rpm.org/docs/ (query formats)
 //   - --disablerepo='*' --enablerepo=<id,...> (dnf4, yum; dnf5 is expected to
 //     keep these as aliases): https://dnf.readthedocs.io/en/latest/command_ref.html
-//     and https://dnf5.readthedocs.io/ (UNVERIFIED)
+//     and https://dnf5.readthedocs.io/
 //   - install --assumeno prints the transaction table and exits 1 without
-//     changing anything (dnf4/dnf5/yum) (UNVERIFIED)
+//     changing anything (dnf4/dnf5/yum)
 //   - dnf download --destdir=<dir> (dnf-plugins-core / dnf5), yumdownloader
-//     --destdir=<dir> (yum-utils) (UNVERIFIED)
+//     --destdir=<dir> (yum-utils)
 //   - one transaction with downgrades of local rpm files and removals: dnf4 and
 //     yum "shell <script>" with "downgrade", "install", "remove", "run";
-//     dnf5 "do --action=..." (UNVERIFIED)
+//     dnf5 "do --action=..."
 //   - versionlock list: dnf4 "name-epoch:version-release.arch", yum
-//     "epoch:name-version-release.arch", dnf5 "Package name: name" (UNVERIFIED)
+//     "epoch:name-version-release.arch", dnf5 "Package name: name"
 //   - dnf repoquery --available --qf, yum repoquery --show-duplicates --qf
-//     (UNVERIFIED)
+//
 
 import (
 	"context"
@@ -32,8 +36,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/kwl3434/scve/internal/match"
 	"github.com/kwl3434/scve/internal/repo"
 )
 
@@ -42,10 +50,12 @@ const rpmFormat = `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`
 var rpmEnv = []string{"LC_ALL=C"}
 
 type dnf struct {
-	run  Runner
-	yum  bool
-	root string
-	five *bool // dnf5, detected once
+	run       Runner
+	yum       bool
+	root      string
+	suffixes  []string
+	five      *bool // dnf5, detected once
+	versionMu sync.Mutex
 }
 
 // NewDnf returns the dnf backend, or the yum backend when yum is true.
@@ -83,40 +93,19 @@ func parseRPMQuery(b []byte) []Pkg {
 }
 
 func (d *dnf) Holds(ctx context.Context) ([]string, error) {
-	stdout, _, code, err := d.run.Run(ctx, d.Name(), []string{"versionlock", "list", "-q"}, rpmEnv, "")
-	if err != nil || code != 0 {
-		// The versionlock plugin is not installed, so nothing is locked
-		// through it; the dry run still fails for versions excluded otherwise.
-		return nil, nil
+	out, err := run(ctx, d.run, rpmEnv, "", d.Name(), append([]string{"versionlock", "list", "-q", "--cacheonly"}, d.lockOpts(ctx)...)...)
+	if err != nil {
+		// An absent optional plugin is distinct from a broken lock file.
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "no such command: versionlock") || strings.Contains(msg, "no such command: 'versionlock'") || strings.Contains(msg, "unknown command: versionlock") {
+			return nil, nil
+		}
+		return nil, err
 	}
-	return parseVersionlock(stdout), nil
+	return parseVersionlock(out), nil
 }
 
-var (
-	lockNEVRA = regexp.MustCompile(`^(.+?)-\d+:[^-]+-[^-]+$`) // dnf4: name-epoch:version-release.arch
-	lockENVRA = regexp.MustCompile(`^\d+:(.+)-[^-]+-[^-]+$`)  // yum: epoch:name-version-release.arch
-)
-
-func parseVersionlock(b []byte) []string {
-	var out []string
-	for _, l := range lines(b) {
-		l = strings.TrimSpace(l)
-		if name, ok := strings.CutPrefix(l, "Package name:"); ok {
-			out = appendNew(out, strings.TrimSpace(name))
-			continue
-		}
-		if l == "" || strings.ContainsAny(l, " \t") || strings.HasPrefix(l, "#") {
-			continue
-		}
-		l = strings.TrimPrefix(l, "!")
-		if m := lockNEVRA.FindStringSubmatch(l); m != nil {
-			out = appendNew(out, m[1])
-		} else if m := lockENVRA.FindStringSubmatch(l); m != nil {
-			out = appendNew(out, m[1])
-		}
-	}
-	return out
-}
+var lockENVRA = regexp.MustCompile(`^\d+:(.+)-[^-]+-[^-]+$`) // yum: epoch:name-version-release.arch
 
 // nevra is "name-epoch:version-release.arch" (arch omitted when empty).
 func nevra(p Pkg) (string, error) {
@@ -182,6 +171,14 @@ func parseRepoFile(b []byte, file string) []yumSection {
 	inURL := false
 	for _, raw := range lines(b) {
 		line := strings.TrimSpace(raw)
+		// Match repo.ParseYum's inline comment handling for enabled and
+		// baseurl, including disabled entries sharing a URL with another id.
+		for i, ch := range line {
+			if (ch == '#' || ch == ';') && i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
+				line = strings.TrimSpace(line[:i])
+				break
+			}
+		}
 		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
@@ -194,7 +191,8 @@ func parseRepoFile(b []byte, file string) []yumSection {
 		if cur == nil {
 			continue
 		}
-		if inURL && (raw[0] == ' ' || raw[0] == '\t') && strings.Contains(line, "://") && !strings.Contains(line, "=") {
+		scheme, _, hasScheme := strings.Cut(line, "://")
+		if inURL && (raw[0] == ' ' || raw[0] == '\t') && hasScheme && !strings.Contains(scheme, "=") {
 			cur.urls = append(cur.urls, strings.Fields(line)...)
 			continue
 		}
@@ -240,39 +238,35 @@ func (d *dnf) repoIDs(s Sources) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	if len(s.Repos) == 0 {
-		for _, sec := range secs {
-			internal := sec.enabled && len(sec.urls) > 0
-			for _, u := range sec.urls {
-				if repo.Classify(u, nil) != "internal" {
-					internal = false
-				}
-			}
-			if internal {
-				ids = appendNew(ids, sec.id)
-			}
-		}
+	host, err := repo.ParseYum(d.root, nil)
+	if err != nil {
+		return nil, err
 	}
-	for _, r := range s.Repos {
-		if r.Kind != "" && r.Kind != "yum" || s.InternalOnly && r.Location != "internal" {
+	var ids []string
+	seen := map[string]int{}
+	for _, sec := range secs {
+		seen[sec.id]++
+	}
+	for _, sec := range secs {
+		if !sec.enabled || len(sec.urls) == 0 || seen[sec.id] != 1 || sec.id == "main" {
 			continue
 		}
-		id := ""
-		for pass := 0; pass < 2 && id == ""; pass++ {
-			for _, sec := range secs {
-				if pass == 0 && sec.file != r.File {
-					continue
-				}
-				for _, u := range sec.urls {
-					if urlMatches(u, r.URL) {
-						id = sec.id
-					}
-				}
+		ok := true
+		for _, u := range sec.urls {
+			if strings.Contains(u, ",") || !slices.ContainsFunc(host, func(r repo.Repo) bool { return r.Enabled && r.File == sec.file && r.URL == u }) ||
+				s.InternalOnly && repo.Classify(u, d.suffixes) != "internal" {
+				ok = false
+				break
+			}
+			if len(s.Repos) > 0 && !slices.ContainsFunc(s.Repos, func(r repo.Repo) bool {
+				return (r.Kind == "" || r.Kind == "yum") && r.Suite == "" && len(r.Components) == 0 && urlMatches(u, r.URL)
+			}) {
+				ok = false
+				break
 			}
 		}
-		if id != "" {
-			ids = appendNew(ids, id)
+		if ok {
+			ids = append(ids, sec.id)
 		}
 	}
 	if len(ids) == 0 {
@@ -294,12 +288,39 @@ func (d *dnf) repoOpts(s Sources) ([]string, error) {
 	return []string{"--disablerepo=*", "--enablerepo=" + strings.Join(ids, ",")}, nil
 }
 
+func (d *dnf) lockOpts(ctx context.Context) []string {
+	if d.isDnf5(ctx) {
+		return nil
+	}
+	return []string{"--setopt=exit_on_lock=True"}
+}
+
+// DNF5 waits inside a blocking fcntl call and has no exit_on_lock.
+// Check for competing readers and writers before starting the transaction.
+// Leave DNF's own lock enabled in case another writer races this check.
+// https://dnf5.readthedocs.io/en/latest/dnf5.8.html (dump-main-config)
+// https://github.com/rpm-software-management/dnf5/blob/main/libdnf5/base/base.cpp
+// https://github.com/rpm-software-management/dnf5/blob/main/libdnf5/utils/locker.cpp
+func (d *dnf) checkWriteLock(ctx context.Context) error {
+	out, err := run(ctx, d.run, rpmEnv, "", d.Name(), "--dump-main-config")
+	if err != nil {
+		return err
+	}
+	for _, line := range lines(out) {
+		k, dir, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(k) == "persistdir" {
+			return checkRepoLock(filepath.Join(d.root, strings.TrimSpace(dir), "system-repo.lock"))
+		}
+	}
+	return nil
+}
+
 func (d *dnf) Refresh(ctx context.Context, s Sources) error {
 	opts, err := d.repoOpts(s)
 	if err != nil {
 		return err
 	}
-	_, err = run(ctx, d.run, rpmEnv, "", d.Name(), append([]string{"makecache", "-q"}, opts...)...)
+	_, err = run(ctx, d.run, rpmEnv, "", d.Name(), append(append([]string{"makecache", "-q"}, d.lockOpts(ctx)...), opts...)...)
 	return err
 }
 
@@ -324,7 +345,7 @@ func (d *dnf) Plan(ctx context.Context, s Sources, targets []Pkg) ([]Change, err
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"install", "--assumeno"}
+	args := append([]string{"install", "--assumeno", "--cacheonly"}, d.lockOpts(ctx)...)
 	if !d.yum {
 		args = append(args, "--setopt=install_weak_deps=False")
 	}
@@ -336,7 +357,7 @@ func (d *dnf) Plan(ctx context.Context, s Sources, targets []Pkg) ([]Change, err
 	text := string(stdout) + "\n" + string(stderr)
 	if code != 0 && !(code == 1 && (strings.Contains(text, "Operation aborted") || strings.Contains(text, "Exiting on user command"))) {
 		ce := &cmdError{name: d.Name(), code: code, stderr: text}
-		if isLockError(ce) {
+		if code == 200 || isLockError(ce) {
 			return nil, fmt.Errorf("%w: %w", ErrDBLocked, ce)
 		}
 		return nil, ce
@@ -372,7 +393,23 @@ func parseDnfTable(b []byte, installed []Pkg) []Change {
 			f = append([]string{pending}, f...)
 			pending = ""
 		}
+		// https://github.com/rpm-software-management/dnf/blob/master/dnf/cli/output.py
 		if f[0] == "replacing" {
+			if len(f) >= 3 {
+				n, a, v := f[1], "", f[2]
+				if len(f) >= 4 && !strings.Contains(f[2], "-") {
+					a, v = f[2], f[3]
+				} else if i := strings.LastIndex(n, "."); i > 0 {
+					n, a = n[:i], n[i+1:]
+				}
+				if !strings.Contains(v, ":") {
+					v = "0:" + v
+				}
+				c := Change{Name: n, Arch: a, From: v}
+				if !slices.Contains(out, c) && !slices.ContainsFunc(out, func(x Change) bool { return x.Name == n && x.Arch == a && x.From == v }) {
+					out = append(out, c)
+				}
+			}
 			continue
 		}
 		if len(f) == 1 {
@@ -422,12 +459,20 @@ func rpmFileName(p Pkg) string {
 }
 
 func (d *dnf) Fetch(ctx context.Context, dir string, pkgs []Pkg) ([]string, []Pkg, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := durableDir(dir); err != nil {
 		return nil, nil, err
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, nil, err
+	}
+	src := policy(ctx)
+	opts, err := d.repoOpts(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !d.yum {
+		opts = append(opts, d.lockOpts(ctx)...)
 	}
 	var files []string
 	var missing []Pkg
@@ -436,26 +481,22 @@ func (d *dnf) Fetch(ctx context.Context, dir string, pkgs []Pkg) ([]string, []Pk
 		if err != nil {
 			return files, missing, err
 		}
-		if f := findIn(dir, p); f != "" {
-			files = append(files, f)
-			continue
+		cache := ""
+		if !src.InternalOnly && len(src.Repos) == 0 {
+			cache = d.cached(p)
 		}
-		if cached := d.cached(p); cached != "" {
-			if f, err := copyInto(dir, cached); err == nil {
-				files = append(files, f)
-				continue
+		f, err := saveArchive(ctx, d, dir, p, cache, func(stage string) error {
+			name, args := "dnf", []string{"download", "-q", "--destdir=" + stage}
+			if d.yum {
+				name, args = "yumdownloader", []string{"-q", "--destdir=" + stage}
 			}
+			_, err := run(ctx, d.run, rpmEnv, stage, name, append(append(args, opts...), spec)...)
+			return err
+		})
+		if err != nil {
+			return files, missing, err
 		}
-		name, args := "dnf", []string{"download", "-q", "--destdir=" + dir, spec}
-		if d.yum {
-			name, args = "yumdownloader", []string{"-q", "--destdir=" + dir, spec}
-		}
-		if _, err := run(ctx, d.run, rpmEnv, dir, name, args...); err != nil {
-			if errors.Is(err, ErrDBLocked) || ctx.Err() != nil {
-				return files, missing, err
-			}
-		}
-		if f := findIn(dir, p); f != "" {
+		if f != "" {
 			files = append(files, f)
 		} else {
 			missing = append(missing, p)
@@ -484,19 +525,23 @@ func (d *dnf) Install(ctx context.Context, s Sources, targets []Pkg) error {
 	if err != nil {
 		return err
 	}
-	_, err = run(ctx, d.run, rpmEnv, "", d.Name(), append(d.installArgs("install", opts), specs...)...)
+	_, err = run(writeContext(ctx), d.run, rpmEnv, "", d.Name(), append(d.installArgs("install", append(opts, d.lockOpts(ctx)...)), specs...)...)
 	return err
 }
 
 func (d *dnf) isDnf5(ctx context.Context) bool {
+	d.versionMu.Lock()
+	defer d.versionMu.Unlock()
 	if d.five != nil {
 		return *d.five
 	}
 	five := false
 	if !d.yum {
-		if out, _, code, err := d.run.Run(ctx, "dnf", []string{"--version"}, rpmEnv, ""); err == nil && code == 0 {
-			five = strings.Contains(strings.ToLower(string(out)), "dnf5")
+		out, _, code, err := d.run.Run(ctx, "dnf", []string{"--version"}, rpmEnv, "")
+		if err != nil || code != 0 || ctx.Err() != nil {
+			return false // never cache a failed or cancelled detection
 		}
+		five = strings.Contains(strings.ToLower(string(out)), "dnf5")
 	}
 	d.five = &five
 	return five
@@ -508,32 +553,52 @@ func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) error {
 	if len(files)+len(remove) == 0 {
 		return nil
 	}
+	opts, err := d.repoOpts(policy(ctx))
+	if err != nil {
+		return err
+	}
+	opts = append(opts, d.lockOpts(ctx)...)
 	var abs []string
 	for _, f := range files {
+		if strings.ContainsAny(f, "\r\n\x00") || filepath.Ext(f) != ".rpm" {
+			return fmt.Errorf("invalid RPM path")
+		}
 		a, err := filepath.Abs(f)
 		if err != nil {
 			return err
 		}
+		if strings.ContainsAny(a, "\r\n\x00") {
+			return errors.New("invalid RPM path")
+		}
 		abs = append(abs, a)
 	}
-	var down, add []string
+	actions := map[string][]string{}
+	byAction := map[string][]string{}
 	if len(abs) > 0 {
-		out, err := run(ctx, d.run, rpmEnv, "", "rpm", append([]string{"-qp", "--qf", `%{NAME}\t%{ARCH}\n`}, abs...)...)
+		out, err := run(ctx, d.run, rpmEnv, "", "rpm", append([]string{"-qp", "--qf", rpmFormat}, abs...)...)
 		if err != nil {
 			return err
+		}
+		meta := parseRPMQuery(out)
+		if len(meta) != len(abs) {
+			return errors.New("incomplete local RPM metadata")
 		}
 		inst, err := d.Installed(ctx)
 		if err != nil {
 			return err
 		}
 		cur := stateOf(inst)
-		names := strings.Fields(strings.ReplaceAll(string(out), "\t", " "))
-		for i, f := range abs {
-			if 2*i+1 < len(names) && len(cur.versions(names[2*i], names[2*i+1])) > 0 {
-				down = append(down, f)
-			} else {
-				add = append(add, f)
+		for i, p := range meta {
+			spec, err := nevra(p)
+			if err != nil {
+				return err
 			}
+			action, err := restoreAction(p, cur.versions(p.Name, p.Arch))
+			if err != nil {
+				return err
+			}
+			byAction[action] = append(byAction[action], spec)
+			actions[action] = append(actions[action], abs[i])
 		}
 	}
 	var rm []string
@@ -544,7 +609,7 @@ func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) error {
 			if p.Arch != "" {
 				s += "." + p.Arch
 			}
-			if !ValidName(p.Name) {
+			if !ValidName(p.Name) || (p.Arch != "" && !ValidName(p.Arch)) {
 				err = fmt.Errorf("invalid package %q", p.Name)
 			}
 		}
@@ -554,25 +619,45 @@ func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) error {
 		rm = append(rm, s)
 	}
 	if d.isDnf5(ctx) {
-		args := []string{"do", "-y"}
-		if len(down) > 0 {
-			args = append(append(args, "--action=downgrade"), down...)
-		}
-		if len(add) > 0 {
-			args = append(append(args, "--action=install"), add...)
+		args := append([]string{"do", "-y"}, opts...)
+		for _, action := range []string{"downgrade", "upgrade", "reinstall", "install"} {
+			if fs := actions[action]; len(fs) > 0 {
+				args = append(append(args, "--action="+action), fs...)
+			}
 		}
 		if len(rm) > 0 {
 			args = append(append(args, "--action=remove"), rm...)
 		}
-		_, err := run(ctx, d.run, rpmEnv, "", "dnf", args...)
+		_, err := run(writeContext(ctx), d.run, rpmEnv, "", "dnf", args...)
 		return err
 	}
 	var script strings.Builder
-	if len(down) > 0 {
-		script.WriteString("downgrade " + strings.Join(down, " ") + "\n")
-	}
-	if len(add) > 0 {
-		script.WriteString("install " + strings.Join(add, " ") + "\n")
+	if len(abs) > 0 {
+		// DNF4 can add local files only before the first goal. For a mixed
+		// transaction "install" selects exact local RPMs in either direction.
+		// Equal EVRs require an explicit reinstall using the now-loaded NEVRA.
+		// https://github.com/rpm-software-management/dnf/blob/master/dnf/base.py
+		// https://github.com/rpm-software-management/dnf/blob/master/dnf/cli/commands/shell.py
+		verb := "install"
+		if len(actions) == 1 {
+			for k := range actions {
+				verb = k
+			}
+		}
+		script.WriteString(verb)
+		for _, p := range abs {
+			script.WriteString(" '" + strings.ReplaceAll(p, "'", "'\"'\"'") + "'")
+		}
+		script.WriteString("\n")
+		if len(actions) > 1 {
+			// The command-line repository is now populated. Refine the goals by
+			// exact NEVRA without passing a local file in another subcommand.
+			for _, action := range []string{"upgrade", "downgrade", "reinstall"} {
+				if names := byAction[action]; len(names) > 0 {
+					script.WriteString(action + " " + strings.Join(names, " ") + "\n")
+				}
+			}
+		}
 	}
 	if len(rm) > 0 {
 		script.WriteString("remove " + strings.Join(rm, " ") + "\n")
@@ -587,12 +672,14 @@ func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) error {
 	if err := errors.Join(werr, f.Close()); err != nil {
 		return err
 	}
-	_, err = run(ctx, d.run, rpmEnv, "", d.Name(), "shell", "-y", f.Name())
+	_, err = run(writeContext(ctx), d.run, rpmEnv, "", d.Name(), append(append([]string{"shell", "-y"}, opts...), f.Name())...)
 	return err
 }
 
 // Available lists the versions the allowed repositories offer for names.
 func (d *dnf) Available(ctx context.Context, s Sources, names []string) ([]Offer, error) {
+	ctx, cancel := withDefault(ctx, defaultLockWait)
+	defer cancel()
 	for _, n := range names {
 		if !ValidName(n) {
 			return nil, fmt.Errorf("invalid package %q", n)
@@ -608,7 +695,13 @@ func (d *dnf) Available(ctx context.Context, s Sources, names []string) ([]Offer
 	qf := `%{name}\t%{epoch}:%{version}-%{release}\t%{arch}\t%{repoid}\n`
 	name, args := "dnf", []string{"repoquery", "-q", "--available", "--qf", qf}
 	if d.yum {
-		name, args = "repoquery", []string{"-q", "--show-duplicates", "--qf", qf}
+		name, args = "repoquery", []string{"-q", "--show-duplicates", "--cache", "--qf", qf}
+	} else {
+		args = append(args, "--cacheonly")
+		if d.isDnf5(ctx) {
+			args[3] = "--queryformat"
+		}
+		args = append(args, d.lockOpts(ctx)...)
 	}
 	out, err := run(ctx, d.run, rpmEnv, "", name, append(append(args, opts...), names...)...)
 	if err != nil {
@@ -641,4 +734,72 @@ func parseRepoquery(b []byte, secs []yumSection) []Offer {
 		out = append(out, Offer{Name: f[0], Arch: f[2], Version: v, Repo: url})
 	}
 	return out
+}
+
+// Query every incoming NEVRA in the solved plan (including dependencies).
+// https://dnf5.readthedocs.io/en/latest/commands/repoquery.8.html
+// https://dnf.readthedocs.io/en/latest/command_ref.html#repoquery-command
+func (d *dnf) DownloadSize(ctx context.Context, s Sources, pkgs []Pkg) (uint64, error) {
+	opts, err := d.repoOpts(s)
+	if err != nil {
+		return 0, err
+	}
+	var total uint64
+	for _, p := range pkgs {
+		spec, err := nevra(p)
+		if err != nil {
+			return 0, err
+		}
+		name, args := "dnf", []string{"repoquery", "--available", "-q", "--cacheonly", "--qf", "%{downloadsize}"}
+		if d.yum {
+			name, args = "repoquery", []string{"-q", "--cache", "--show-duplicates", "--qf", "%{packagesize}"}
+		}
+		if !d.yum {
+			if d.isDnf5(ctx) {
+				args[4] = "--queryformat"
+			}
+			args = append(args, d.lockOpts(ctx)...)
+		}
+		out, err := run(ctx, d.run, rpmEnv, "", name, append(append(args, opts...), spec)...)
+		if err != nil {
+			return 0, err
+		}
+		var size uint64
+		for _, v := range strings.Fields(string(out)) {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return 0, err
+			}
+			size = max(size, n)
+		}
+		if size == 0 || size > ^uint64(0)-total {
+			return 0, fmt.Errorf("unknown download size for %s", spec)
+		}
+		total += size
+	}
+	return total, nil
+}
+
+// https://rpm.org/docs/6.0.x/man/rpm-version.7
+func restoreAction(p Pkg, versions []string) (string, error) {
+	if len(versions) == 0 {
+		return "install", nil
+	}
+	if slices.Contains(versions, p.Version) {
+		return "reinstall", nil
+	}
+	if kernelName(p.Name) || len(versions) > 1 {
+		return "install", nil
+	}
+	c, err := match.CompareVersions("Red Hat", p.Version, versions[0])
+	if err != nil {
+		return "", err
+	}
+	if c < 0 {
+		return "downgrade", nil
+	}
+	if c > 0 {
+		return "upgrade", nil
+	}
+	return "reinstall", nil
 }

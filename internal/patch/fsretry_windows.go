@@ -51,4 +51,4 @@ func readFile(path string) ([]byte, error) {
 
 // syncDir is a no-op: Windows cannot flush a directory handle, and holding
 // one open only gets in the way of the next rename.
-func syncDir(string) {}
+func syncDir(string) error { return nil }
