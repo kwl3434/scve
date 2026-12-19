@@ -1,5 +1,5 @@
 {
-  "usage": "使い方\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]...\n  scve db import PATH [--data DIR] [--ecosystem E]...\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [同じ選択条件] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
+  "usage": "使い方\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]...\n  scve db import PATH [--data DIR] [--ecosystem E]...\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [同じ選択条件] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
   "patch.state.restarting-after-rollback": "復元後のサービス再起動中",
   "patch.state.checking-after-rollback": "復元後の状態確認中",
   "patch.state.hook-after-rollback": "復元後のスクリプト実行中",
@@ -173,5 +173,21 @@
   "patch.event.rebootUnknown": "再起動の要否を確認できません。",
   "patch.event.restore": "パッケージの復元に失敗しました。",
   "patch.event.verify": "インストール済みのバージョンを確認できません。",
-  "patch.event.hookFailed": "ローカルフックの実行に失敗しました (%s)。"
+  "patch.event.hookFailed": "ローカルフックの実行に失敗しました (%s)。",
+  "job.reason.signature": "ジョブの署名が固定されたサーバー鍵で検証できません。",
+  "job.reason.machine-id": "別のホスト向けのジョブです。",
+  "job.reason.malformed": "ジョブ文書の形式が不正です。",
+  "job.reason.schema": "不明なジョブ形式です。",
+  "job.reason.id": "ジョブ ID が不正です。",
+  "job.reason.replayed": "このジョブはすでに受信済みです。",
+  "job.reason.not-yet-valid": "ジョブの発行時刻が未来すぎます。時計を確認してください。",
+  "job.reason.expired": "ジョブの有効期限が切れています。",
+  "job.reason.lifetime": "ジョブの有効期間が不正です。",
+  "job.reason.sources": "ジョブのリポジトリ指定をこのホストでは使えません。",
+  "job.reason.soak": "ジョブの観察時間が不正です。",
+  "job.reason.allow-patch-off": "このホストではパッチが無効です。root で scve agent allow-patch on を実行すると有効になります。",
+  "job.reason.no-engine": "このホストで対応するパッケージマネージャーが見つかりません。",
+  "job.reason.replay-list": "ジョブをローカルの再利用防止リストに記録できません。",
+  "agent.allowPatchOn": "サーバーのジョブがこのホストにパッチを適用できるようになりました。",
+  "agent.allowPatchOff": "サーバーのジョブはこのホストにパッチを適用しません。"
 }

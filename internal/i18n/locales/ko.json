@@ -1,5 +1,5 @@
 {
-  "usage": "사용법\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]...\n  scve db import PATH [--data DIR] [--ecosystem E]...\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [같은 선택 조건] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
+  "usage": "사용법\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]...\n  scve db import PATH [--data DIR] [--ecosystem E]...\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [같은 선택 조건] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
   "patch.state.restarting-after-rollback": "복구 후 서비스 재시작 중",
   "patch.state.checking-after-rollback": "복구 후 상태 확인 중",
   "patch.state.hook-after-rollback": "복구 후 스크립트 실행 중",
@@ -173,5 +173,21 @@
   "patch.event.rebootUnknown": "재부팅 필요 여부를 확인할 수 없습니다.",
   "patch.event.restore": "패키지 복원에 실패했습니다.",
   "patch.event.verify": "설치된 버전을 확인할 수 없습니다.",
-  "patch.event.hookFailed": "로컬 훅 실행에 실패했습니다 (%s)."
+  "patch.event.hookFailed": "로컬 훅 실행에 실패했습니다 (%s).",
+  "job.reason.signature": "작업 서명이 고정된 서버 키로 확인되지 않습니다.",
+  "job.reason.machine-id": "다른 호스트에 보낸 작업입니다.",
+  "job.reason.malformed": "작업 문서 형식이 잘못되었습니다.",
+  "job.reason.schema": "알 수 없는 작업 형식입니다.",
+  "job.reason.id": "작업 ID가 올바르지 않습니다.",
+  "job.reason.replayed": "이미 받은 작업입니다.",
+  "job.reason.not-yet-valid": "작업 발급 시각이 너무 미래입니다. 시계를 확인하세요.",
+  "job.reason.expired": "작업 유효 기간이 지났습니다.",
+  "job.reason.lifetime": "작업 유효 기간이 올바르지 않습니다.",
+  "job.reason.sources": "작업의 저장소 선택을 이 호스트에서 쓸 수 없습니다.",
+  "job.reason.soak": "작업의 관찰 시간이 올바르지 않습니다.",
+  "job.reason.allow-patch-off": "이 호스트는 패치가 꺼져 있습니다. root로 scve agent allow-patch on 을 실행하면 켜집니다.",
+  "job.reason.no-engine": "이 호스트에서 지원하는 패키지 관리자를 찾지 못했습니다.",
+  "job.reason.replay-list": "작업을 로컬 재사용 방지 목록에 기록하지 못했습니다.",
+  "agent.allowPatchOn": "이제 서버 작업이 이 호스트를 패치할 수 있습니다.",
+  "agent.allowPatchOff": "서버 작업이 이 호스트를 패치하지 않습니다."
 }

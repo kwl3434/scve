@@ -8,7 +8,7 @@ info:
     User, team, token and settings administration requires a session.
     JSON bodies reject duplicate keys, incorrect case and unknown fields.
     Limits are 1 MiB for JSON, 32 MiB decoded for gzip inventories and 1 GiB for uploads.
-    Enrollment tokens expire after 24 hours. Agent tokens only authorize inventory.
+    Enrollment tokens expire after 24 hours. Agent tokens only authorize inventory and their own host's job endpoints.
     Sign-in is temporarily locked after 5 failures for a name or 30 for an IP within
     a rolling 15-minute inactivity window. Sessions last 7 days or until server restart.
     Times use UTC. The default findings page holds 100 items.
@@ -175,7 +175,7 @@ paths:
               schema:
                 allOf:
                   - {"$ref": "#/components/schemas/Host"}
-                  - {"type": "object", "properties": {"packages": {"type": "array", "items": {"$ref": "#/components/schemas/Package"}}, "repos": {"type": "array", "items": {"$ref": "#/components/schemas/Repo"}}, "findings": {"type": "array", "items": {"$ref": "#/components/schemas/Result"}}}}
+                  - {"type": "object", "properties": {"packages": {"type": "array", "items": {"$ref": "#/components/schemas/Package"}}, "repos": {"type": "array", "items": {"$ref": "#/components/schemas/Repo"}}, "findings": {"type": "array", "items": {"$ref": "#/components/schemas/Result"}}, "holds": {"type": "array", "items": {"$ref": "#/components/schemas/Hold"}}}}
         default: {"$ref": "#/components/responses/Error"}
     patch:
       summary: "Change a visible host's group. Only an administrator session can change ownership"
@@ -456,6 +456,192 @@ paths:
           content:
             application/json: {"schema": {"type": "object", "properties": {"host_id": {"type": "integer"}}}}
         default: {"$ref": "#/components/responses/Error"}
+  /agent/jobs:
+    get:
+      summary: "Signed jobs waiting for this host (agent token), oldest first"
+      description: Only jobs in state sent are listed. The agent verifies the exact bytes of job with its pinned server key before parsing them.
+      security: [{"bearer": []}]
+      responses:
+        '200':
+          description: "Signed jobs waiting for this host"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/SignedJob"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent/jobs/{id}:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}
+    get:
+      summary: "Last check before the agent starts a job"
+      description: A sent job becomes running and can no longer be cancelled. The answer is cancelled when the emergency stop is on or the plan may not send (paused, halted, stopped); the agent then does not start. Jobs of other hosts are 404.
+      security: [{"bearer": []}]
+      responses:
+        '200':
+          description: "Job state"
+          content:
+            application/json: {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "state": {"type": "string", "enum": [sent, running, final, cancelled, expired]}}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent/jobs/{id}/events:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}
+    post:
+      summary: "Report engine events and, when final, the transaction state"
+      description: Idempotent. Events the server already has (same time, step and status) are ignored; a report for a final job changes nothing.
+      security: [{"bearer": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/JobReport"}}}
+      responses:
+        '200':
+          description: "Job state after the report"
+          content:
+            application/json: {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "state": {"type": "string"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /policy:
+    get:
+      summary: "Patch policy (all roles)"
+      responses:
+        '200':
+          description: "Patch policy with defaults"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/PatchPolicy"}}}
+        default: {"$ref": "#/components/responses/Error"}
+    put:
+      summary: "Replace the patch policy (administrator)"
+      description: Strict JSON. An invalid policy, including any command check, is rejected with 400 and nothing changes.
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/PatchPolicy"}}}
+      responses:
+        '200':
+          description: "Saved patch policy"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/PatchPolicy"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /plans:
+    get:
+      summary: "Patch plans; remediators see plans with at least one own host and only their own hosts"
+      parameters:
+        - {"in": "query", "name": "state", "schema": {"type": "string"}}
+        - {"in": "query", "name": "group", "schema": {"type": "string"}}
+      responses:
+        '200':
+          description: "Patch plans, newest first"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Plan"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /plans/{id}:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
+    get:
+      summary: "Plan with rings, host states, job events, holds and audit trail"
+      responses:
+        '200':
+          description: "Plan detail"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Plan"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /plans/{id}/approve:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
+    post:
+      summary: "needs-approval → approved (administrator, or a remediator whose teams own every host of the plan)"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        content:
+          application/json: {"schema": {"type": "object", "properties": {"start_after": {"type": "string", "format": "date-time"}}}}
+      responses:
+        '200':
+          description: "Plan detail"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Plan"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /plans/{id}/reject:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
+    post:
+      summary: "→ rejected with a reason (same permission as approve)"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        required: true
+        content:
+          application/json: {"schema": {"type": "object", "required": [reason], "properties": {"reason": {"type": "string", "minLength": 1}}}}
+      responses:
+        '200':
+          description: "Plan detail"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Plan"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /plans/{id}/pause:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
+    post:
+      summary: "approved or running → paused; unsent jobs are cancelled, running jobs finish"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      responses:
+        '200':
+          description: "Plan detail"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Plan"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /plans/{id}/resume:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
+    post:
+      summary: "paused → running (or approved when nothing started)"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      responses:
+        '200':
+          description: "Plan detail"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Plan"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /plans/{id}/stop:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
+    post:
+      summary: "→ stopped by a person; unsent jobs are cancelled, running jobs finish"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        content:
+          application/json: {"schema": {"type": "object", "properties": {"reason": {"type": "string"}}}}
+      responses:
+        '200':
+          description: "Plan detail"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Plan"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /emergency-stop:
+    get:
+      summary: "Emergency stop status (all roles)"
+      responses:
+        '200':
+          description: "Emergency stop status"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/EmergencyStop"}}}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: "Turn the global emergency stop on or off (administrator)"
+      description: While on, nothing new is sent and unsent jobs are cancelled. Jobs already running are finished by the host engine.
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        required: true
+        content:
+          application/json: {"schema": {"type": "object", "required": ["on"], "properties": {"on": {"type": "boolean"}, "reason": {"type": "string"}}}}
+      responses:
+        '200':
+          description: "Emergency stop status"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/EmergencyStop"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /holds:
+    get:
+      summary: "Holds recorded after a failed rollout (all roles; remediators see their own hosts)"
+      responses:
+        '200':
+          description: "Holds"
+          content:
+            application/json: {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Hold"}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /holds/{id}:
+    parameters:
+      - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
+    delete:
+      summary: "Clear a hold (administrator, audited)"
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      responses:
+        '204': {"description": "Hold cleared"}
+        default: {"$ref": "#/components/responses/Error"}
 components:
   responses:
     Error:
@@ -553,6 +739,119 @@ components:
         id: {"type": "integer"}
         token: {"type": "string"}
         expires_at: {"type": ["string", "null"]}
+        server_key: {"type": "string", "description": "Agent enrollment only: base64 Ed25519 public key that signs jobs; the agent pins it."}
+    SignedJob:
+      type: object
+      properties:
+        id: {type: string}
+        job: {type: string, contentEncoding: base64, description: "The exact signed bytes of the scve.job/v1 document"}
+        sig: {type: string, contentEncoding: base64, description: "Ed25519 signature over those bytes"}
+    JobReport:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            required: [time, step, status]
+            properties:
+              time: {type: string, format: date-time}
+              step: {type: string}
+              status: {type: string}
+              detail_key: {type: string}
+              cause_key: {type: string}
+              params: {type: array, items: {type: string}}
+              detail: {type: string}
+        state: {type: string, enum: [done, rolled-back, rollback-failed, failed-needs-human, refused, unhealthy-before, aborted], description: "Final M3a transaction state; omitted while the job runs"}
+        tx: {type: string}
+    Check:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [unit, port, http, error_rate], description: "command checks come only from the host's own file and are rejected here"}
+        unit: {type: string}
+        addr: {type: string}
+        url: {type: string}
+        insecure: {type: boolean}
+        max_pct: {type: number}
+    PatchWindow:
+      type: object
+      required: [days, start, end, tz]
+      properties:
+        days: {type: array, items: {type: string, enum: [mon, tue, wed, thu, fri, sat, sun]}}
+        start: {type: string, description: "HH:MM"}
+        end: {type: string, description: "HH:MM; before start crosses midnight"}
+        tz: {type: string, description: "IANA time zone"}
+    PatchPolicy:
+      type: object
+      properties:
+        by_priority: {type: object, additionalProperties: {type: string, enum: [auto, approval, "off"]}}
+        canary: {type: integer, minimum: 0, default: 1}
+        soak: {type: string, description: "Go duration such as 15m"}
+        rings: {type: array, items: {type: integer, minimum: 1, maximum: 100}, default: [10, 50, 100]}
+        external: {type: boolean, default: false}
+        checks: {type: array, items: {$ref: '#/components/schemas/Check'}}
+        groups:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              window: {$ref: '#/components/schemas/PatchWindow'}
+              max_parallel: {type: integer, minimum: 0}
+              canary_hosts: {type: array, items: {type: string}}
+              by_priority: {type: object, additionalProperties: {type: string, enum: [auto, approval, "off"]}}
+              checks: {type: array, items: {$ref: '#/components/schemas/Check'}}
+    Plan:
+      type: object
+      properties:
+        id: {type: integer}
+        group: {type: string}
+        ecosystem: {type: string}
+        package: {type: string, description: "Source package, or the binary name when there is no source"}
+        target_version: {type: string}
+        priority: {type: string, enum: [urgent, high, normal]}
+        state: {type: string, enum: [needs-approval, approved, running, done, rejected, paused, halted, stopped, superseded, expired]}
+        reason: {type: string}
+        created_at: {type: string, format: date-time}
+        approved_by: {type: string}
+        approved_at: {type: string, format: date-time}
+        start_after: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        rings: {type: array, items: {type: array, items: {type: integer}}}
+        hosts:
+          type: array
+          items:
+            type: object
+            properties:
+              host_id: {type: integer}
+              hostname: {type: string}
+              ring: {type: integer}
+              state: {type: string, enum: [pending, sent, running, done, rolled-back, failed, refused, lost, skipped]}
+              job_id: {type: string}
+              tx_id: {type: string}
+              updated_at: {type: string, format: date-time}
+        events: {type: array, description: "Detail only: job events of the visible hosts", items: {type: object}}
+        holds: {type: array, description: "Detail only", items: {$ref: '#/components/schemas/Hold'}}
+        audit: {type: array, description: "Detail only", items: {$ref: '#/components/schemas/Audit'}}
+    Hold:
+      type: object
+      properties:
+        id: {type: integer}
+        host_id: {type: integer}
+        hostname: {type: string}
+        package: {type: string}
+        plan_id: {type: [integer, "null"]}
+        reason: {type: string, description: "Host state that caused the hold"}
+        created_at: {type: string, format: date-time}
+    EmergencyStop:
+      type: object
+      properties:
+        "on": {type: boolean}
+        reason: {type: string}
+        by: {type: string}
+        at: {type: string}
     Enrollment:
       type: "object"
       properties: {"token": {"type": "string", "writeOnly": true}, "group": {"type": "string"}}
@@ -607,6 +906,13 @@ components:
         ecosystem: {"type": "string"}
         agent_version: {"type": "string"}
         last_seen: {"type": "string", "format": "date-time"}
+        patch: {"$ref": "#/components/schemas/PatchInfo"}
+    PatchInfo:
+      type: object
+      properties:
+        allow_patch: {type: boolean, description: "Only the host's local agent.json can turn this on"}
+        stateful: {type: boolean}
+        engine: {type: string, enum: [apt, dnf, yum, none]}
     Exception:
       type: "object"
       properties:
@@ -657,6 +963,7 @@ components:
               versions: {"type": "array", "items": {"type": "string"}}
               source: {"type": "string"}
               source_version: {"type": "string"}
+        patch: {"$ref": "#/components/schemas/PatchInfo"}
       required: ["schema", "host", "packages", "repos", "offers"]
     Result:
       allOf:

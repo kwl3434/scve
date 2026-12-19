@@ -55,3 +55,20 @@ func TestSenderContract(t *testing.T) {
 		t.Errorf("Send with a cancelled context = %v", err)
 	}
 }
+
+func TestTitlesForAllEvents(t *testing.T) {
+	kinds := []string{
+		"daily_summary", "new_urgent", "past_due",
+		"plan-needs-approval", "rollout-halted", "host-rolled-back", "emergency-stop",
+	}
+	for _, lang := range []string{"en", "ko", "ja"} {
+		for _, kind := range kinds {
+			if got := notify.Title(lang, kind); got == "" {
+				t.Errorf("Title(%q, %q) is empty", lang, kind)
+			}
+		}
+	}
+	if got := notify.Title("en", "unknown-event"); got != "" {
+		t.Errorf("Title(en, unknown-event) = %q, want empty", got)
+	}
+}

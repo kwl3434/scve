@@ -52,6 +52,19 @@ CREATE INDEX history_host ON history(host_id,changed);`,
 BEGIN
  UPDATE tokens SET created_by=NULL WHERE created_by=OLD.id AND kind='agent';
 END;`,
+	// M3b server rollouts: plans, their hosts, signed jobs, job events and
+	// holds. Hosts gain the patch fields reported in the inventory.
+	`CREATE TABLE plans(id INTEGER PRIMARY KEY AUTOINCREMENT,group_name TEXT NOT NULL DEFAULT '',ecosystem TEXT NOT NULL,package TEXT NOT NULL,target_version TEXT NOT NULL,priority TEXT NOT NULL,state TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,approved_by TEXT,approved_at TEXT,start_after TEXT,updated_at TEXT NOT NULL);
+CREATE INDEX plan_key ON plans(group_name,ecosystem,package,state);
+CREATE TABLE plan_hosts(plan_id INTEGER NOT NULL REFERENCES plans ON DELETE CASCADE,host_id INTEGER NOT NULL REFERENCES hosts ON DELETE CASCADE,ring INTEGER NOT NULL,state TEXT NOT NULL,job_id TEXT,tx_id TEXT,updated_at TEXT NOT NULL,hold_recorded INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(plan_id,host_id));
+CREATE INDEX plan_host_state ON plan_hosts(host_id,state);
+CREATE TABLE jobs(id TEXT PRIMARY KEY,plan_id INTEGER NOT NULL REFERENCES plans ON DELETE CASCADE,host_id INTEGER NOT NULL REFERENCES hosts ON DELETE CASCADE,document BLOB NOT NULL,signature BLOB NOT NULL,state TEXT NOT NULL,issued_at TEXT NOT NULL,not_after TEXT NOT NULL);
+CREATE INDEX job_host ON jobs(host_id,state);
+CREATE TABLE job_events(job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE,time TEXT NOT NULL,step TEXT NOT NULL,status TEXT NOT NULL,detail_key TEXT,params TEXT,detail TEXT,UNIQUE(job_id,time,step,status));
+CREATE TABLE holds(id INTEGER PRIMARY KEY AUTOINCREMENT,host_id INTEGER NOT NULL REFERENCES hosts ON DELETE CASCADE,package TEXT NOT NULL,plan_id INTEGER REFERENCES plans ON DELETE SET NULL,reason TEXT,created_at TEXT NOT NULL);
+ALTER TABLE hosts ADD COLUMN allow_patch INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE hosts ADD COLUMN stateful INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE hosts ADD COLUMN engine TEXT NOT NULL DEFAULT 'none';`,
 }
 
 func Open(dir string) (*sql.DB, error) {

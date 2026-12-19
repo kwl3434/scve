@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -46,6 +47,7 @@ type Server struct {
 	importMu   sync.RWMutex
 	matching   sync.Mutex
 	jobs, send chan struct{}
+	signer     ed25519.PrivateKey
 }
 
 func New(cfg Config) (*Server, error) {
@@ -56,6 +58,7 @@ func New(cfg Config) (*Server, error) {
 	s.wg.Go(s.scheduler)
 	s.wg.Go(s.worker)
 	s.wg.Go(s.deliver)
+	s.wg.Go(s.rolloutLoop)
 	return s, nil
 }
 
@@ -84,10 +87,16 @@ func open(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	key, err := signingKey(cfg.DataDir)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	s := &Server{
 		Config: cfg, db: db, feeds: vulndb.Store{Dir: cfg.VulnDB},
 		sessions: map[string]session{}, attempts: map[string]limit{},
 		jobs: make(chan struct{}, 1), send: make(chan struct{}, 1),
+		signer: key,
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	return s, nil
@@ -394,7 +403,7 @@ func (s *Server) dispatch(r *http.Request, path, upload string) (*request, any, 
 // Check credentials before accepting large bodies, then authorize again in
 // the write transaction in case credentials expired or were revoked meanwhile.
 func (s *Server) readBody(w http.ResponseWriter, r *http.Request, path string) (string, int) {
-	if r.Method != "POST" && r.Method != "PATCH" {
+	if r.Method != "POST" && r.Method != "PATCH" && r.Method != "PUT" {
 		return "", 0
 	}
 	limit := int64(1 << 20)
@@ -447,7 +456,7 @@ func (q *request) route() any {
 		return q.ingest()
 	}
 	if q.scope == "agent" {
-		fail(403)
+		return q.agentJobs()
 	}
 	if q.path == "session" && method == "DELETE" && q.via == "ui" {
 		return q.logout()
@@ -456,6 +465,14 @@ func (q *request) route() any {
 		fail(403)
 	}
 	base, id, has := strings.Cut(q.path, "/")
+	var action string
+	if base == "plans" {
+		var hasAction bool
+		id, action, hasAction = strings.Cut(id, "/")
+		if hasAction && action == "" {
+			fail(404)
+		}
+	}
 	// Respect the exact exception deadline even between periodic ticks.
 	if method == "GET" || base == "exceptions" {
 		next := q.one("SELECT value FROM settings WHERE key='next_expiry'")["value"]
@@ -486,6 +503,18 @@ func (q *request) route() any {
 		}
 	case "hosts":
 		return q.hosts()
+	case "policy":
+		if !has {
+			return q.policyAPI()
+		}
+	case "plans":
+		return q.plans(action)
+	case "holds":
+		return q.holds()
+	case "emergency-stop":
+		if !has {
+			return q.emergency()
+		}
 	case "exceptions":
 		return q.exceptions()
 	case "cves":

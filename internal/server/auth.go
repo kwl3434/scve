@@ -92,7 +92,9 @@ func (q *request) authenticate() {
 			q.via = "ai"
 		}
 		if t["kind"] == "agent" {
-			if q.path != "agent/inventory" || q.Method != "POST" {
+			// Agent credentials send inventory and read or report their own
+			// host's jobs, nothing else.
+			if (q.path != "agent/inventory" || q.Method != "POST") && q.path != "agent/jobs" && !strings.HasPrefix(q.path, "agent/jobs/") {
 				fail(403)
 			}
 			return
@@ -114,7 +116,7 @@ func (q *request) authenticate() {
 			fail(403)
 		}
 	}
-	if q.path == "agent/inventory" {
+	if strings.HasPrefix(q.path, "agent/") {
 		fail(403)
 	}
 	u := q.one("SELECT name,role FROM users WHERE id=? AND disabled=0", q.uid)
@@ -152,5 +154,8 @@ func (q *request) enroll() any {
 		b.Group = t["group_name"]
 	}
 	q.exec("DELETE FROM tokens WHERE id=?", t["id"])
-	return q.issue("agent", "agent", b.Group, nil)
+	issued := q.issue("agent", "agent", b.Group, nil).(object)
+	// The agent pins this key and accepts only jobs signed with it.
+	issued["server_key"] = q.PublicKey()
+	return issued
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"time"
 
@@ -29,7 +30,7 @@ func manager(cmd string, args []string) int {
 	var o options
 	fs.StringVar(&o.lang, "lang", "", "")
 	var listen, cert, key, public, base, token, group, pin string
-	var once bool
+	var once, allowPatch bool
 	var interval time.Duration
 	if strings.HasPrefix(cmd, "serve") {
 		fs.StringVar(&o.data, "data", os.Getenv("SCVE_DATA"), "")
@@ -45,17 +46,28 @@ func manager(cmd string, args []string) int {
 		fs.StringVar(&token, "token", "", "")
 		fs.StringVar(&pin, "fingerprint", "", "")
 		fs.StringVar(&group, "group", "", "")
+		fs.BoolVar(&allowPatch, "allow-patch", false, "")
 	case "agent run":
 		fs.DurationVar(&interval, "interval", 6*time.Hour, "")
 		fs.BoolVar(&once, "once", false, "")
-	case "serve init-admin", "agent status":
+	case "serve init-admin", "agent status", "agent allow-patch":
 	default:
 		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(""), "usage"))
 		return 2
 	}
 	err := fs.Parse(args)
 	o.lang = i18n.Lang(o.lang)
-	if err != nil || fs.NArg() != 0 || cmd == "agent enroll" && (base == "" || token == "") || cmd == "agent run" && interval <= 0 {
+	var switchOn bool
+	if cmd == "agent allow-patch" {
+		// scve agent allow-patch on|off
+		if fs.NArg() != 1 || fs.Arg(0) != "on" && fs.Arg(0) != "off" {
+			err = os.ErrInvalid
+		}
+		switchOn = fs.Arg(0) == "on"
+	} else if fs.NArg() != 0 {
+		err = os.ErrInvalid
+	}
+	if err != nil || cmd == "agent enroll" && (base == "" || token == "") || cmd == "agent run" && interval <= 0 {
 		fmt.Fprintln(os.Stderr, o.t("usage"))
 		return 2
 	}
@@ -72,14 +84,38 @@ func manager(cmd string, args []string) int {
 		fmt.Println(o.t("registered", c.Server))
 		return 0
 	case "agent enroll":
+		if allowPatch && runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			return failed("patch.notRoot")
+		}
 		c, e := agent.Enroll(ctx, agent.HTTPClient(pin), base, token, group)
 		if e != nil {
 			return failed("enrollFailed")
 		}
+		c.AllowPatch = allowPatch
 		if agent.Save(path, c) != nil {
 			return failed("saveFailed")
 		}
 		fmt.Println(o.t("registered", c.Server))
+		if allowPatch {
+			fmt.Println(o.t("agent.allowPatchOn"))
+		}
+		return 0
+	case "agent allow-patch":
+		// Only root may enable host changes (the local file is the only switch).
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			return failed("patch.notRoot")
+		}
+		if _, e := agent.Load(path); e != nil {
+			return failed("agentMissing")
+		}
+		if agent.SetAllowPatch(path, switchOn) != nil {
+			return failed("saveFailed")
+		}
+		if switchOn {
+			fmt.Println(o.t("agent.allowPatchOn"))
+		} else {
+			fmt.Println(o.t("agent.allowPatchOff"))
+		}
 		return 0
 	case "agent run":
 		if agent.Run(ctx, path, once, interval) != nil && ctx.Err() == nil {

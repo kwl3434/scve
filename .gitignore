@@ -10,3 +10,6 @@ coverage.*
 
 # Internal documents (private repository kwl3434/scve-internal)
 .internal/
+
+# Local test harnesses
+_lab/

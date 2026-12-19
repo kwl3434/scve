@@ -70,7 +70,20 @@ type Payload struct {
 	Packages []Package   `json:"packages"`
 	Repos    []repo.Repo `json:"repos"`
 	Offers   []Offer     `json:"offers"`
+	Patch    *PatchInfo  `json:"patch,omitempty"`
 }
+
+// PatchInfo is the M3b "patch" part of the inventory. AllowPatch comes only
+// from the local agent.json, Stateful from the local checks file and Engine
+// is the detected package manager ("apt", "dnf", "yum" or "none").
+type PatchInfo struct {
+	AllowPatch bool   `json:"allow_patch"`
+	Stateful   bool   `json:"stateful"`
+	Engine     string `json:"engine"`
+}
+
+// Engines lists the values PatchInfo.Engine may take.
+var Engines = []string{"apt", "dnf", "yum", "none"}
 
 func Inventory(c Collector) (Payload, error) {
 	p := Payload{Schema: "scve.inventory/v1", Packages: []Package{}, Repos: []repo.Repo{}, Offers: []Offer{}}

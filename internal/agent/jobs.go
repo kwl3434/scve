@@ -1,0 +1,517 @@
+package agent
+
+// The M3b job loop (review-input/m3-patch.md, "M3b — Agent"). The agent asks
+// the server for signed jobs after each inventory, accepts a job only when
+// every rule of jobsig.Check holds and its local allow_patch is on, and runs
+// it only through the M3a engine (Engine.Apply). Command checks and hooks
+// still come only from the host's own checks file.
+
+import (
+	"cmp"
+	"context"
+	"crypto/ed25519"
+	cryptorand "crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kwl3434/scve/internal/auth"
+	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/jobsig"
+	"github.com/kwl3434/scve/internal/patch"
+	"github.com/kwl3434/scve/internal/repo"
+)
+
+// Reason keys the agent adds to the jobsig ones.
+const (
+	ReasonNoEngine   = "job.reason.no-engine"
+	ReasonReplayList = "job.reason.replay-list"
+)
+
+// JobPoll is the poll interval while a job is open.
+const JobPoll = 60 * time.Second
+
+// Engine is the part of the M3a engine the job loop uses: Apply is the only
+// call that changes the host. Production passes *patch.Engine; tests a fake.
+type Engine interface {
+	Apply(ctx context.Context, r patch.Request) (patch.Tx, error)
+	List() ([]patch.Tx, error)
+}
+
+var _ Engine = (*patch.Engine)(nil)
+
+// SeenPath is the agent's replay list of job ids.
+func SeenPath() string { return filepath.Join(patch.DefaultStateDir, "jobs-seen.json") }
+
+// Jobs runs the jobs of one host, one at a time.
+type Jobs struct {
+	Client     *http.Client
+	Config     Config            // server, token, pinned server key, allow_patch
+	MachineID  string            // this host's machine id
+	Engine     Engine            // nil: no package manager, every job is refused
+	EngineName string            // "apt", "dnf" or "yum" for the inventory
+	Local      patch.LocalConfig // local checks and stateful flag
+	// Sources resolves a job's internal_only/allow_external to the host's own
+	// repositories. nil uses all enabled repositories (tests).
+	Sources  func(ctx context.Context, job jobsig.Job) (patch.Sources, error)
+	SeenFile string
+	Now      func() time.Time
+	Sleep    func(ctx context.Context, d time.Duration) error
+	Logf     func(format string, args ...any)
+	Attempts int // report attempts before a report waits for the next poll; 0 = 5
+
+	pending []pendingReport
+}
+
+// Report is the body of POST /agent/jobs/{id}/events.
+type Report struct {
+	Events []patch.Event `json:"events"`
+	State  string        `json:"state,omitempty"` // final M3a state
+	Tx     string        `json:"tx,omitempty"`
+}
+
+type pendingReport struct {
+	id string
+	r  Report
+}
+
+type envelope struct {
+	ID  string `json:"id"`
+	Job []byte `json:"job"`
+	Sig []byte `json:"sig"`
+}
+
+type seenEntry struct {
+	NotAfter time.Time `json:"not_after"`
+	Reported bool      `json:"reported"`
+}
+
+type seenList struct {
+	Jobs map[string]seenEntry `json:"jobs"`
+}
+
+func (j *Jobs) now() time.Time {
+	if j.Now != nil {
+		return j.Now()
+	}
+	return time.Now()
+}
+
+func (j *Jobs) sleep(ctx context.Context, d time.Duration) error {
+	if j.Sleep != nil {
+		return j.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (j *Jobs) logf(format string, args ...any) {
+	if j.Logf != nil {
+		j.Logf(format, args...)
+		return
+	}
+	log.Printf("scve agent: "+format, args...)
+}
+
+// Status is the "patch" part of the inventory.
+func (j *Jobs) Status() *PatchInfo {
+	engine := "none"
+	if j.Engine != nil && slices.Contains(Engines, j.EngineName) {
+		engine = j.EngineName
+	}
+	return &PatchInfo{AllowPatch: j.Config.AllowPatch, Stateful: j.Local.Stateful, Engine: engine}
+}
+
+// Poll fetches this host's jobs and runs the acceptable ones, oldest first and
+// one at a time. open reports whether the server listed any job, so the
+// caller polls again after JobPoll.
+func (j *Jobs) Poll(ctx context.Context) (open bool, err error) {
+	j.flush(ctx)
+	pub, ok := j.Config.PublicKey()
+	if !ok {
+		return false, nil // enrolled before M3b: never accepts jobs
+	}
+	list, err := j.list(ctx)
+	if err != nil || len(list) == 0 {
+		return false, err
+	}
+	seen, err := j.loadSeen()
+	if err != nil {
+		j.logf("the replay list %s is unreadable, no job runs: %v", j.SeenFile, err)
+		return true, err
+	}
+	ids := map[string]bool{}
+	for id := range seen {
+		ids[id] = true
+	}
+	now := j.now()
+	listed := map[string]bool{}
+	var accepted []jobsig.Job
+	for _, e := range list {
+		if e.ID != "" && listed[e.ID] {
+			continue // the same job twice in one list runs once
+		}
+		job, err := j.accept(pub, e, now, ids)
+		if err != nil {
+			refuseID := cmp.Or(job.ID, e.ID)
+			if e.ID != "" {
+				listed[e.ID] = true
+			}
+			j.refuse(ctx, refuseID, err)
+			continue
+		}
+		if listed[job.ID] {
+			continue
+		}
+		listed[job.ID] = true
+		accepted = append(accepted, job)
+	}
+	slices.SortStableFunc(accepted, func(a, b jobsig.Job) int {
+		return cmp.Or(a.IssuedAt.Compare(b.IssuedAt), cmp.Compare(a.ID, b.ID))
+	})
+	for _, job := range accepted {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		if err := j.run(ctx, job); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+func (j *Jobs) list(ctx context.Context) ([]envelope, error) {
+	res, err := call(ctx, j.Client, j.Config, "GET", "jobs", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET jobs: server answered %d", res.StatusCode)
+	}
+	var list []envelope
+	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// accept verifies the exact received bytes with the pinned key before parsing
+// them, then applies every acceptance rule.
+func (j *Jobs) accept(pub ed25519.PublicKey, e envelope, now time.Time, seen map[string]bool) (jobsig.Job, error) {
+	if err := jobsig.Verify(pub, e.Job, e.Sig); err != nil {
+		return jobsig.Job{}, err
+	}
+	job, err := jobsig.Parse(e.Job)
+	if err != nil {
+		return job, err
+	}
+	if err := jobsig.Check(job, j.MachineID, now, seen); err != nil {
+		return job, err
+	}
+	if e.ID != "" && job.ID != e.ID {
+		return job, &jobsig.Error{Key: jobsig.ReasonMalformed, Detail: "the listed id differs from the signed id"}
+	}
+	if !j.Config.AllowPatch {
+		return job, &jobsig.Error{Key: jobsig.ReasonAllowPatch}
+	}
+	if j.Engine == nil {
+		return job, &jobsig.Error{Key: ReasonNoEngine}
+	}
+	return job, nil
+}
+
+func refusal(key string, now time.Time) Report {
+	return Report{Events: []patch.Event{{Time: now, Step: "job", Status: "failed", DetailKey: key}}, State: patch.StateRefused}
+}
+
+// refuse reports a refused job, except when the signature or the machine id
+// fails: then nothing about the job content is sent, only a local log line.
+func (j *Jobs) refuse(ctx context.Context, id string, err error) {
+	if jobsig.Silent(err) || !jobsig.ValidID(id) {
+		j.logf("ignored a job (%s)", jobsig.Reason(err))
+		return
+	}
+	j.logf("refused job %s: %v", id, err)
+	j.send(ctx, id, refusal(jobsig.Reason(err), j.now()))
+}
+
+func (j *Jobs) claim(ctx context.Context, id string) (string, error) {
+	res, err := call(ctx, j.Client, j.Config, "GET", "jobs/"+id, nil)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GET job: server answered %d", res.StatusCode)
+	}
+	var reply struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&reply); err != nil || reply.ID != id {
+		return "", errRequest
+	}
+	return reply.State, nil
+}
+
+// run asks the server once more and starts the engine only when the server
+// confirms the job (a cancelled job never starts).
+func (j *Jobs) run(ctx context.Context, job jobsig.Job) error {
+	if !j.now().Before(job.NotAfter) {
+		j.refuse(ctx, job.ID, &jobsig.Error{Key: jobsig.ReasonExpired})
+		return nil
+	}
+	state, err := j.claim(ctx, job.ID)
+	if err != nil {
+		return err
+	}
+	if state != "running" {
+		j.logf("job %s not started: the server answers %s", job.ID, state)
+		return nil
+	}
+	seen, err := j.loadSeen()
+	if err == nil {
+		seen[job.ID] = seenEntry{NotAfter: job.NotAfter}
+		err = j.saveSeen(seen)
+	}
+	if err != nil {
+		j.logf("job %s not started: cannot record it in the replay list: %v", job.ID, err)
+		j.send(ctx, job.ID, refusal(ReasonReplayList, j.now()))
+		return nil
+	}
+	src := patch.Sources{InternalOnly: job.Sources.InternalOnly}
+	if j.Sources != nil {
+		if src, err = j.Sources(ctx, job); err != nil {
+			j.logf("job %s not started: repositories: %v", job.ID, err)
+			j.send(ctx, job.ID, refusal(jobsig.ReasonSources, j.now()))
+			return nil
+		}
+	}
+	soak, _ := jobsig.SoakDuration(job.Soak)
+	checks := make([]patch.Check, 0, len(job.Checks)+len(j.Local.Checks))
+	for _, c := range job.Checks {
+		c.Local = false
+		checks = append(checks, c)
+	}
+	checks = append(checks, j.Local.Checks...)
+	tx, err := j.Engine.Apply(ctx, patch.Request{
+		Targets: job.Pkgs(), Sources: src, Checks: checks, Soak: soak,
+		Stateful: j.Local.Stateful, Origin: "job:" + job.ID,
+	})
+	if err != nil {
+		j.logf("job %s: %v", job.ID, err)
+	}
+	j.reportTx(ctx, job.ID, tx)
+	return nil
+}
+
+// reportTx sends the events of a transaction and, when it is final, its state.
+func (j *Jobs) reportTx(ctx context.Context, id string, tx patch.Tx) error {
+	r := Report{Events: tx.Events, Tx: tx.ID}
+	if r.Events == nil {
+		r.Events = []patch.Event{}
+	}
+	if patch.Terminal(tx.State) {
+		r.State = tx.State
+	}
+	return j.send(ctx, id, r)
+}
+
+func (j *Jobs) attempts() int {
+	if j.Attempts > 0 {
+		return j.Attempts
+	}
+	return 5
+}
+
+var errPermanent = errors.New("the server rejected the report")
+
+// send posts a report with retries and backoff. The server ignores events it
+// already has, so a report may be sent again safely. A report that still
+// fails waits for the next poll.
+func (j *Jobs) send(ctx context.Context, id string, r Report) error {
+	body, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	delay := time.Second
+	for attempt := 0; attempt < j.attempts(); attempt++ {
+		if attempt > 0 {
+			if err = j.sleep(ctx, delay); err != nil {
+				break
+			}
+			delay = min(delay*2, time.Minute)
+		}
+		var res *http.Response
+		res, err = call(ctx, j.Client, j.Config, "POST", "jobs/"+id+"/events", body)
+		if err != nil {
+			continue
+		}
+		res.Body.Close()
+		if res.StatusCode/100 == 2 {
+			if r.State != "" {
+				j.markReported(id)
+			}
+			return nil
+		}
+		if res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests {
+			j.logf("job %s: the server rejected the report (%d)", id, res.StatusCode)
+			return errPermanent
+		}
+		err = fmt.Errorf("server answered %d", res.StatusCode)
+	}
+	j.pending = append(j.pending, pendingReport{id, r})
+	return err
+}
+
+// flush resends reports that failed before.
+func (j *Jobs) flush(ctx context.Context) {
+	reports := j.pending
+	j.pending = nil
+	for _, p := range reports {
+		j.send(ctx, p.id, p.r)
+	}
+}
+
+// Recovered reports the final state of job transactions after a restart:
+// those Recover just finished and those whose final report never reached the
+// server before the agent stopped.
+func (j *Jobs) Recovered(ctx context.Context, recovered []patch.Tx) {
+	seen, err := j.loadSeen()
+	if err != nil {
+		seen = map[string]seenEntry{}
+	}
+	candidates := slices.Clone(recovered)
+	if j.Engine != nil {
+		if list, err := j.Engine.List(); err == nil {
+			candidates = append(candidates, list...)
+		}
+	}
+	done := map[string]bool{}
+	for i, tx := range candidates {
+		id, ok := strings.CutPrefix(tx.Request.Origin, "job:")
+		if !ok || !jobsig.ValidID(id) || done[id] || !patch.Terminal(tx.State) {
+			continue
+		}
+		if e, known := seen[id]; i >= len(recovered) && (!known || e.Reported) {
+			continue
+		}
+		done[id] = true
+		j.reportTx(ctx, id, tx)
+	}
+}
+
+func (j *Jobs) loadSeen() (map[string]seenEntry, error) {
+	b, err := os.ReadFile(j.SeenFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]seenEntry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var l seenList
+	if err := json.Unmarshal(b, &l); err != nil {
+		return nil, err
+	}
+	if l.Jobs == nil {
+		l.Jobs = map[string]seenEntry{}
+	}
+	return l.Jobs, nil
+}
+
+// saveSeen writes the replay list atomically and drops ids 7 days after
+// their not_after.
+func (j *Jobs) saveSeen(m map[string]seenEntry) error {
+	now := j.now()
+	for id, e := range m {
+		if now.After(e.NotAfter.Add(jobsig.SeenKeep)) {
+			delete(m, id)
+		}
+	}
+	b, err := json.Marshal(seenList{Jobs: m})
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(j.SeenFile)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := auth.CreatePrivate(filepath.Join(dir, ".jobs-seen-"+cryptorand.Text()))
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if ce := f.Close(); err == nil {
+		err = ce
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), j.SeenFile)
+}
+
+func (j *Jobs) markReported(id string) {
+	seen, err := j.loadSeen()
+	if err != nil {
+		return
+	}
+	if e, ok := seen[id]; ok && !e.Reported {
+		e.Reported = true
+		seen[id] = e
+		if err := j.saveSeen(seen); err != nil {
+			j.logf("cannot update the replay list: %v", err)
+		}
+	}
+}
+
+// HostSources resolves a job's source choice to this host's own enabled
+// repositories (M3a: the server can never name a repository).
+func HostSources(pm patch.PackageManager) func(context.Context, jobsig.Job) (patch.Sources, error) {
+	return func(ctx context.Context, job jobsig.Job) (patch.Sources, error) {
+		repos, err := hostRepos("/")
+		if err != nil {
+			return patch.Sources{}, err
+		}
+		_, src, err := patch.SourcesForFix(ctx, pm, repos, nil, job.Sources.InternalOnly, job.Sources.AllowExternal)
+		return src, err
+	}
+}
+
+func hostRepos(root string) ([]repo.Repo, error) {
+	o, pkgs, err := inventory.CollectHost(root, nil)
+	if err != nil {
+		return nil, err
+	}
+	if o.ID == "debian" || o.ID == "ubuntu" {
+		return repo.ParseApt(root)
+	}
+	major, _, _ := strings.Cut(o.VersionID, ".")
+	vars := map[string]string{"releasever": major}
+	for _, p := range pkgs {
+		if p.Arch != "" && p.Arch != "noarch" && p.Arch != "src" {
+			vars["basearch"] = p.Arch
+			break
+		}
+	}
+	return repo.ParseYum(root, vars)
+}

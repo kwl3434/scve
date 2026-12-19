@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ func hostView(h row) object {
 	for _, k := range []string{"machine_id", "hostname", "os", "ecosystem", "last_seen", "agent_version"} {
 		o[k] = h[k]
 	}
+	o["patch"] = object{"allow_patch": h["allow_patch"] == "1", "stateful": h["stateful"] == "1", "engine": cmp.Or(h["engine"], "none")}
 	return o
 }
 
@@ -38,7 +40,7 @@ func (q *request) hosts() any {
 			fail(405)
 		}
 		out := []object{}
-		for _, h := range q.rows("SELECT h.id,machine_id,hostname,os,ecosystem,group_name,owner_team_id,agent_version,last_seen FROM hosts h WHERE "+visible+" ORDER BY h.id", q.role, q.uid) {
+		for _, h := range q.rows("SELECT h.id,machine_id,hostname,os,ecosystem,group_name,owner_team_id,agent_version,last_seen,allow_patch,stateful,engine FROM hosts h WHERE "+visible+" ORDER BY h.id", q.role, q.uid) {
 			out = append(out, hostView(h))
 		}
 		return out
@@ -56,6 +58,7 @@ func (q *request) hosts() any {
 			fs = append(fs, readFinding(r))
 		}
 		o["findings"] = fs
+		o["holds"] = objects(q.rows("SELECT id,host_id,package,plan_id,reason,created_at FROM holds WHERE host_id=? ORDER BY id", q.id), "id", "host_id", "plan_id")
 		return o
 	case "PATCH":
 		var b struct {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,8 +70,17 @@ func (q *request) ingest() any {
 	} else if q.one("SELECT machine_id FROM hosts WHERE id=?", id)["machine_id"] != h.MachineID {
 		fail(403)
 	}
-	q.exec("UPDATE hosts SET hostname=?,os=?,ecosystem=?,agent_version=?,last_seen=?,last_inventory=? WHERE id=?", h.Hostname, h.Pretty, eco, h.AgentVersion, stamp(q.now), jsonText(p), id)
+	// Agents before M3b send no patch part: they never accept jobs.
+	pi := agent.PatchInfo{Engine: "none"}
+	if p.Patch != nil {
+		pi = *p.Patch
+		if !slices.Contains(agent.Engines, pi.Engine) {
+			fail(400)
+		}
+	}
+	q.exec("UPDATE hosts SET hostname=?,os=?,ecosystem=?,agent_version=?,last_seen=?,last_inventory=?,allow_patch=?,stateful=?,engine=? WHERE id=?", h.Hostname, h.Pretty, eco, h.AgentVersion, stamp(q.now), jsonText(p), pi.AllowPatch, pi.Stateful, pi.Engine, id)
 	q.match(id, p)
+	q.rollout()
 	return object{"host_id": id}
 }
 
@@ -275,5 +285,6 @@ func (s *Server) RematchAll(ctx context.Context) error {
 		q.set("matched_version", version)
 		q.set("rematch_error", "")
 		q.daily()
+		q.rollout()
 	})
 }

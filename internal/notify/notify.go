@@ -73,6 +73,18 @@ func (t Target) Valid() bool {
 	return (t.Kind == "webhook" || t.Kind == "slack") && err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
 }
 
+var labels = map[string]map[string]string{
+	"ko": {"daily_summary": "일일 요약", "new_urgent": "새 긴급 취약점", "past_due": "조치 기한 지남",
+		"plan-needs-approval": "패치 계획 승인 필요", "rollout-halted": "패치 배포 중단", "host-rolled-back": "호스트 자동 되돌림", "emergency-stop": "긴급 정지"},
+	"ja": {"daily_summary": "日次概要", "new_urgent": "新しい緊急脆弱性", "past_due": "対応期限超過",
+		"plan-needs-approval": "パッチ計画の承認が必要", "rollout-halted": "パッチ展開の停止", "host-rolled-back": "ホストの自動ロールバック", "emergency-stop": "緊急停止"},
+	"en": {"daily_summary": "Daily summary", "new_urgent": "New urgent finding", "past_due": "Past due",
+		"plan-needs-approval": "Patch plan needs approval", "rollout-halted": "Rollout halted", "host-rolled-back": "Host rolled back", "emergency-stop": "Emergency stop"},
+}
+
+// Title is the translated subject of an event kind ("" for an unknown kind).
+func Title(lang, kind string) string { return labels[lang][kind] }
+
 func (Delivery) Send(ctx context.Context, t Target, e Event) error {
 	if !t.Valid() {
 		return failed
@@ -83,12 +95,7 @@ func (Delivery) Send(ctx context.Context, t Target, e Event) error {
 	if err != nil {
 		return failed
 	}
-	labels := map[string]map[string]string{
-		"ko": {"daily_summary": "일일 요약", "new_urgent": "새 긴급 취약점", "past_due": "조치 기한 지남"},
-		"ja": {"daily_summary": "日次概要", "new_urgent": "新しい緊急脆弱性", "past_due": "対応期限超過"},
-		"en": {"daily_summary": "Daily summary", "new_urgent": "New urgent finding", "past_due": "Past due"},
-	}
-	title := labels[t.Lang][e.Kind]
+	title := Title(t.Lang, e.Kind)
 	msg := title + "\n" + string(b)
 	if t.Kind == "email" {
 		return mail(ctx, t, title, msg)
