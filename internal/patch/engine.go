@@ -189,6 +189,11 @@ func (e *Engine) retryWrite(ctx context.Context, op func(context.Context) error)
 		retry = false
 		writer := context.WithValue(context.WithoutCancel(ctx), lockBudget{}, left)
 		err := op(writer)
+		var journal *installJournalError
+		if errors.As(err, &journal) {
+			stop = err
+			return nil
+		}
 		var probe *probeFailure
 		if errors.As(err, &probe) {
 			retry = w.before != nil
@@ -203,10 +208,29 @@ func (e *Engine) retryWrite(ctx context.Context, op func(context.Context) error)
 			stop = err
 			return nil
 		}
+		var ce *cmdError
+		aptLocked := errors.As(err, &ce) && ce.name == "apt-get"
+		// APT explicitly reports failure to acquire. Re-arm recovery
+		// before even reading the inventory, which may itself block.
+		if aptLocked && w.setPreparing != nil {
+			if stop = w.setPreparing(true); stop != nil {
+				return nil
+			}
+		}
 		list, readErr := e.PM.Installed(writer)
 		if readErr != nil || len(diffOf(w.before, list)) != 0 || databaseHealth(writer, e.PM) != nil {
 			stop = err
+			if aptLocked {
+				stop = errLockDrift
+			}
 			return nil
+		}
+		// DNF exit 200 only proves a pre-transaction failure with an
+		// unchanged, healthy database. Persist that fact before sleeping.
+		if !aptLocked && w.setPreparing != nil {
+			if stop = w.setPreparing(true); stop != nil {
+				return nil
+			}
 		}
 		retry = true
 		return err
@@ -639,6 +663,9 @@ func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
 		if !validSnapshot(tx.Snapshot) {
 			return e.stop(&tx, StateAborted, ReasonPackageManager, detailError("patch.badDatabase", e.PM.Name()))
 		}
+		if missing := missingTargets(r.Targets, tx.Snapshot); len(missing) != 0 {
+			return e.stop(&tx, StateAborted, ReasonNotOffered, pkgsText(missing))
+		}
 		tx.State = StateDone
 		e.message(&tx, StateDone, "passed", "patch.nothing")
 		return e.finish(&tx)
@@ -736,7 +763,14 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 	}
 	e.message(tx, StateFetching, "passed", "patch.event.files", strconv.Itoa(len(tx.OldFiles)))
 
-	// Step 4: install.
+	// Step 4: install. The built-in backends signal the boundary between
+	// preparation and a possible writer. A crash during repository checks
+	// must not turn someone else's changes into our rollback scope.
+	tx.InstallBackend = e.PM.Name()
+	switch e.PM.(type) {
+	case *apt, *dnf:
+		tx.PreparingInstall = true
+	}
 	if err := e.step(tx, StateInstalling); err != nil {
 		return e.stop(tx, StateAborted, ReasonJournal, err)
 	}
@@ -750,6 +784,10 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 	var probe *probeFailure
 	var launch *launchFailure
 	var pending *writerPending
+	var journal *installJournalError
+	if errors.As(installErr, &journal) {
+		return e.stop(tx, StateAborted, ReasonJournal, installErr)
+	}
 	if errors.As(installErr, &pending) {
 		e.errorEvent(tx, tx.State, ReasonPackageManager, installErr)
 		return *tx, errors.Join(installErr, e.save(tx))
@@ -1093,6 +1131,7 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 	snap := stateOf(tx.Snapshot)
 	list, readErr := e.installed(ctx)
 	if readErr != nil {
+		tx.RestoreReadFailed = tx.BeforeRestore != nil
 		tx.State, tx.Reason = StateRollbackFailed, ReasonRollbackFailed
 		e.errorEvent(tx, StateRollingBack, "patch.event.verify", readErr)
 		return errors.Join(writeErr, e.save(tx))
@@ -1107,15 +1146,30 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 			tx.ScopeUnknown = false
 			e.fetchUnplanned(ctx, tx, nil)
 		}
-		writeErr = errors.Join(writeErr, e.save(tx))
-		if writeErr != nil && tx.ManualRollback {
-			return e.rollbackWriteFailed(tx, writeErr)
+		if err := e.save(tx); err != nil {
+			writeErr = errors.Join(writeErr, err)
+			if tx.ManualRollback {
+				return e.rollbackWriteFailed(tx, writeErr)
+			}
+			// The install may already have changed packages. Even if both
+			// records fail, attempt emergency restore with the in-memory
+			// baseline. Keep the error so verification cannot report success.
+			// Recover always checks the rollback unit, even for older states.
+			writeErr = errors.Join(writeErr, e.saveEmergency(tx))
 		}
 	}
 	var files []string
 	var remove []Pkg
 	var missing []Change
+	noRemove := false
 	for _, c := range tx.Diff {
+		// A new APT package outside the plan could belong to a concurrent
+		// job. Keep it in the actual diff and report the mismatch, but
+		// require an explicit manual decision before removing it.
+		if !tx.ManualRollback && tx.InstallBackend == "apt" && c.From == "" && !inPlan(c, tx.Plan) && cur.has(c.Name, c.Arch, c.To) {
+			noRemove = true
+			continue
+		}
 		if restored(c, snap, cur) {
 			continue
 		}
@@ -1141,8 +1195,22 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 		e.message(tx, StateRollingBack, "failed", ReasonNoRollback, changesText(missing))
 	}
 
+	if noRemove {
+		// A planned dependency removal can also remove the unknown app.
+		remove = nil
+		ctx = context.WithValue(ctx, forbidRemoval{}, true)
+	}
 	if len(files)+len(remove) > 0 {
 		err := e.retryWrite(e.writerContext(ctx, tx, list), func(ctx context.Context) error {
+			// A lock retry can be minutes later. Never reuse an old
+			// pathname as evidence that its contents are unchanged.
+			for _, f := range files {
+				if want := tx.Digests[f]; want != "" {
+					if got, err := digest(f); err != nil || got != want {
+						return detailError("patch.archiveChanged", filepath.Base(f))
+					}
+				}
+			}
 			return e.PM.Restore(tx.policyContext(ctx), files, remove)
 		})
 		if err != nil {
@@ -1157,6 +1225,7 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 	// Verify: the installed list decides, not the exit status.
 	var mism []Change
 	list, verifyErr := e.installed(ctx)
+	tx.RestoreReadFailed = verifyErr != nil
 	if verifyErr != nil {
 		mism = slices.Clone(tx.Diff)
 	} else if tx.ScopeUnknown {
@@ -1394,6 +1463,15 @@ func (e *Engine) Rollback(ctx context.Context, id string) (Tx, error) {
 	default:
 		return refuse(ReasonNotRollbackable, tx.ID+" ("+tx.State+")")
 	}
+	// An operator can retry from a clean environment. Do not replace the
+	// finished journal with a rollback that cannot pass repository checks.
+	if _, ok := e.PM.(*dnf); ok {
+		if err := checkDNFVariables(); err != nil {
+			tx.State, tx.Reason = StateRefused, ReasonPackageManager
+			e.errorEvent(&tx, StateRollingBack, tx.Reason, err)
+			return tx, err
+		}
+	}
 	list, err := e.PM.Installed(ctx)
 	if err != nil {
 		return tx, err
@@ -1437,7 +1515,20 @@ func (e *Engine) Rollback(ctx context.Context, id string) (Tx, error) {
 	// A new attempt has its own baseline. Recover bypasses this entry point
 	// and keeps the durable list from the interrupted attempt.
 	if tx.State == StateRollbackFailed {
-		tx.BeforeRestore, tx.Mismatches, tx.Reason = nil, nil, ""
+		// A fresh baseline may include later changes, but cannot erase
+		// unresolved damage caused by the last restore. Compare complete
+		// version sets for affected keys, even for multi-version packages.
+		if tx.BeforeRestore != nil {
+			prior := stateOf(tx.BeforeRestore)
+			for _, c := range diffOf(tx.BeforeRestore, list) {
+				sameKey := func(x Change) bool { return x.Name == c.Name && x.Arch == c.Arch }
+				if !slices.ContainsFunc(tx.Diff, sameKey) && (tx.RestoreReadFailed || slices.ContainsFunc(tx.Mismatches, sameKey)) {
+					return refuse(ReasonChangedSince, fmt.Sprintf("%s:%s %s -> %s", c.Name, c.Arch,
+						describeVersion(prior.describe(c.Name, c.Arch)), describeVersion(cur.describe(c.Name, c.Arch))))
+				}
+			}
+		}
+		tx.BeforeRestore, tx.Mismatches, tx.Reason, tx.RestoreReadFailed = nil, nil, "", false
 	}
 	tx.ManualRollback = true
 	if err := e.rollback(context.WithoutCancel(ctx), &tx, "patch.event.manual"); err != nil {
@@ -1486,13 +1577,22 @@ func (e *Engine) Recover(ctx context.Context) ([]Tx, error) {
 				return append(out, tx), err
 			}
 		case StateInstalling, StateRestarting, StateChecking, StateRollingBack:
-			if err := e.waitWriter(ctx, &tx); err != nil {
+			if err := e.waitRecoveryWriters(ctx, &tx); errors.Is(err, errMissingBaseline) {
+				tx.State, tx.Reason, tx.ScopeUnknown = StateRollbackFailed, ReasonJournal, true
+				e.errorEvent(&tx, StateRollingBack, ReasonJournal, err)
+				break
+			} else if err != nil {
 				return out, err
+			}
+			if tx.State == StateInstalling && tx.PreparingInstall {
+				tx.State, tx.Reason = StateAborted, ReasonCrash
+				e.message(&tx, StateAborted, "passed", ReasonCrash)
+				break
 			}
 			if err := e.reloadChecks(&tx); err != nil {
 				return out, err
 			}
-			if !tx.ManualRollback && tx.BeforeRestore == nil && (tx.State != StateRollingBack || tx.ScopeUnknown || len(tx.Diff) == 0) {
+			if !tx.ManualRollback && tx.BeforeRestore == nil && (tx.State == StateInstalling || tx.ScopeUnknown || len(tx.Diff) == 0) {
 				if now, err := e.installed(bg); err == nil {
 					tx.Diff = mergeDiff(tx.Diff, diffOf(tx.Snapshot, now))
 					tx.ScopeUnknown = false
@@ -1510,6 +1610,15 @@ func (e *Engine) Recover(ctx context.Context) ([]Tx, error) {
 				tx.State = StateFailedNeedsHuman
 				e.message(&tx, StateFailedNeedsHuman, "failed", "patch.state.failed-needs-human")
 				break
+			}
+			// A different shell may be resuming an interrupted operation.
+			// Keep the journal resumable if repository validation would
+			// reject the environment before any restore command could run.
+			src := tx.Request.Sources
+			if _, ok := e.PM.(*dnf); ok && (src.InternalOnly || len(src.Repos) != 0) {
+				if err := checkDNFVariables(); err != nil {
+					return out, err
+				}
 			}
 			e.fetchUnplanned(bg, &tx, nil)
 			if err := e.rollback(bg, &tx, "patch.event.recovery"); err != nil {

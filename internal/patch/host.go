@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/kwl3434/scve/internal/repo"
@@ -73,6 +74,26 @@ func RecoveryCode(txs []Tx, err error) int {
 		}
 	}
 	return 0
+}
+
+// SourcesForFix resolves the CLI's default and explicit policy from the
+// same effective host view that is used for local cache classification.
+func SourcesForFix(ctx context.Context, pm PackageManager, repos []repo.Repo, suffixes []string, internalOnly, allowExternal bool) ([]repo.Repo, Sources, error) {
+	effective, err := EffectiveRepositories(ctx, pm, repos)
+	if err != nil {
+		return nil, Sources{}, err
+	}
+	effective = slices.Clone(effective)
+	for i := range effective {
+		effective[i].Location = repo.Classify(effective[i].URL, suffixes)
+	}
+	src := HostSources(effective, internalOnly, allowExternal)
+	// An empty unrestricted Sources means "all" to the backend. Never
+	// turn an entirely excluded DNF configuration back into "all".
+	if _, ok := pm.(*dnf); ok && !src.InternalOnly && len(src.Repos) == 0 && len(effective) > 0 {
+		return nil, Sources{}, detailError("patch.noRepo", pm.Name())
+	}
+	return effective, src, nil
 }
 
 func HostSources(repos []repo.Repo, internalOnly, allowExternal bool) Sources {

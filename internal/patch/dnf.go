@@ -270,9 +270,18 @@ func urlMatches(raw, expanded string) bool {
 
 // repoIDs maps the allowed sources to yum repository ids; nil means no limit.
 func (d *dnf) repoIDs(s Sources) ([]string, error) {
-	return d.configuredIDs(s, d.suffixes)
+	return d.configuredIDs(s, d.suffixes, false)
 }
-func (d *dnf) configuredIDs(s Sources, suffixes []string) ([]string, error) {
+
+func sectionCounts(secs []yumSection) map[string]int {
+	counts := make(map[string]int)
+	for _, sec := range secs {
+		counts[sec.id]++
+	}
+	return counts
+}
+
+func (d *dnf) configuredIDs(s Sources, suffixes []string, overrides bool) ([]string, error) {
 	if len(s.Repos) == 0 && !s.InternalOnly {
 		return nil, nil
 	}
@@ -285,20 +294,17 @@ func (d *dnf) configuredIDs(s Sources, suffixes []string) ([]string, error) {
 		return nil, err
 	}
 	var ids []string
-	seen := map[string]int{}
-	for _, sec := range secs {
-		seen[sec.id]++
-	}
+	seen := sectionCounts(secs)
 	for _, sec := range secs {
 		if s.InternalOnly && !safeEndpoints(sec, suffixes) {
 			continue
 		}
-		if !sec.enabled || len(sec.urls) == 0 || seen[sec.id] != 1 || sec.id == "main" {
+		if (!sec.enabled && !overrides) || len(sec.urls) == 0 || seen[sec.id] != 1 || sec.id == "main" {
 			continue
 		}
 		ok := true
 		for _, u := range sec.urls {
-			if strings.Contains(u, ",") || !slices.ContainsFunc(host, func(r repo.Repo) bool { return r.Enabled && r.File == sec.file && r.URL == u }) ||
+			if strings.Contains(u, ",") || !slices.ContainsFunc(host, func(r repo.Repo) bool { return (r.Enabled || overrides) && r.File == sec.file && r.URL == u }) ||
 				s.InternalOnly && repo.Classify(u, suffixes) != "internal" {
 				ok = false
 				break
@@ -327,7 +333,17 @@ func (d *dnf) configuredIDs(s Sources, suffixes []string) ([]string, error) {
 
 func (d *dnf) repoOpts(ctx context.Context, s Sources) ([]string, error) {
 	suffixes := policySuffixes(ctx, d.suffixes)
-	ids, err := d.configuredIDs(s, suffixes)
+	if len(s.Repos) == 0 && !s.InternalOnly {
+		return nil, nil
+	}
+	if err := checkDNFVariables(); err != nil {
+		return nil, err
+	}
+	five, err := d.detectDnf5(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := d.configuredIDs(s, suffixes, five)
 	if err != nil || ids == nil {
 		return nil, err
 	}
@@ -336,7 +352,7 @@ func (d *dnf) repoOpts(ctx context.Context, s Sources) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if d.isDnf5(ctx) {
+		if five {
 			return []string{"--repo=" + strings.Join(ids, ",")}, nil
 		}
 	}
@@ -362,14 +378,33 @@ func (d *dnf) checkWriteLock(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, line := range lines(out) {
-		k, dir, ok := strings.Cut(line, "=")
-		if ok && strings.TrimSpace(k) == "persistdir" && strings.TrimSpace(dir) != "" {
-			return checkRepoLock(filepath.Join(d.root, strings.TrimSpace(dir), "system-repo.lock"))
+	// 5.4.2.0 moved the lock to the state directory, 5.4.2.1 moved
+	// it back. Probe both so vendor backports need no version heuristic.
+	// https://github.com/rpm-software-management/dnf5/blob/main/CHANGELOG.md
+	// https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html
+	for _, path := range repoLockPaths(d.root, out) {
+		if err := checkRepoLock(path); err != nil {
+			return err
 		}
 	}
-	// https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html (persistdir)
-	return checkRepoLock(filepath.Join(d.root, "var/lib/dnf/system-repo.lock"))
+	return nil
+}
+
+func repoLockPaths(root string, config []byte) []string {
+	dirs := []string{"/var/lib/dnf", "/usr/lib/sysimage/libdnf5"}
+	for _, line := range lines(config) {
+		k, dir, ok := strings.Cut(line, "=")
+		switch strings.TrimSpace(k) {
+		case "persistdir", "system_state_dir":
+			if ok && strings.TrimSpace(dir) != "" {
+				dirs = appendNew(dirs, strings.TrimSpace(dir))
+			}
+		}
+	}
+	for i, dir := range dirs {
+		dirs[i] = filepath.Join(root, dir, "system-repo.lock")
+	}
+	return dirs
 }
 
 // A probe failure precedes the writer and must never expand rollback scope.
@@ -379,17 +414,25 @@ func (p *probeFailure) Unwrap() error { return p.error }
 
 // Probe after repository validation and reading local RPM headers, as
 // close as possible to the actual systemd-run invocation.
-func (d *dnf) write(ctx context.Context, args []string) error {
-	if left, ok := ctx.Value(lockBudget{}).(time.Duration); ok && d.isDnf5(ctx) {
+func (d *dnf) probeWriter(ctx context.Context) error {
+	if left, ok := ctx.Value(lockBudget{}).(time.Duration); ok {
 		probe, cancel := context.WithTimeout(ctx, left)
-		err := d.checkWriteLock(probe)
+		defer cancel()
+		five, err := d.detectDnf5(probe)
+		if err == nil && five {
+			err = d.checkWriteLock(probe)
+		}
 		if probe.Err() != nil {
-			err = ErrDBLocked
+			return ErrDBLocked
 		}
-		cancel()
-		if err != nil {
-			return &probeFailure{err}
-		}
+		return err
+	}
+	return nil
+}
+
+func (d *dnf) write(ctx context.Context, args []string) error {
+	if err := prepareWriter(ctx, d, d.probeWriter); err != nil {
+		return err
 	}
 	_, err := run(writeContext(ctx), d.run, rpmEnv, "", d.Name(), args...)
 	return err
@@ -606,36 +649,43 @@ func (d *dnf) cached(p Pkg) string {
 func (d *dnf) Install(ctx context.Context, s Sources, targets []Pkg) error {
 	specs, err := nevras(targets)
 	if err != nil {
-		return err
+		return &probeFailure{err}
 	}
 	opts, err := d.repoOpts(ctx, s)
 	if err != nil {
-		return err
+		return &probeFailure{err}
 	}
 	return d.write(ctx, append(d.installArgs("install", append(opts, d.lockOpts(ctx)...)), specs...))
 }
 
 func (d *dnf) isDnf5(ctx context.Context) bool {
+	five, _ := d.detectDnf5(ctx)
+	return five
+}
+
+// A failed version probe is not proof that DNF4 policy or query options
+// are safe. Do not cache failures.
+func (d *dnf) detectDnf5(ctx context.Context) (bool, error) {
 	d.versionMu.Lock()
 	defer d.versionMu.Unlock()
 	if d.five != nil {
-		return *d.five
+		return *d.five, nil
 	}
 	five := false
 	if !d.yum {
-		out, _, code, err := d.run.Run(ctx, "dnf", []string{"--version"}, rpmEnv, "")
-		if err != nil || code != 0 || ctx.Err() != nil {
-			return false // never cache a failed or cancelled detection
+		out, err := run(ctx, d.run, rpmEnv, "", "dnf", "--version")
+		if err != nil || ctx.Err() != nil {
+			return false, errors.Join(err, ctx.Err())
 		}
 		five = strings.Contains(strings.ToLower(string(out)), "dnf5")
 	}
 	d.five = &five
-	return five
+	return five, nil
 }
 
 // Restore downgrades or reinstalls the previous package files and removes
 // the new packages in one transaction.
-func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) error {
+func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) (result error) {
 	if len(files)+len(remove) == 0 {
 		return nil
 	}
@@ -748,11 +798,15 @@ func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) error {
 		script.WriteString("remove " + strings.Join(rm, " ") + "\n")
 	}
 	script.WriteString("run\n")
-	f, err := os.CreateTemp("", "scve-restore-*.txt")
+	parent, err := writerInputDir(ctx)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	f, err := os.CreateTemp(parent, "scve-restore-*.txt")
+	if err != nil {
+		return err
+	}
+	defer cleanupWriterInput(&result, func() { _ = os.Remove(f.Name()) })
 	_, werr := f.WriteString(script.String())
 	if err := errors.Join(werr, f.Close()); err != nil {
 		return err

@@ -54,6 +54,17 @@ func (e *Engine) save(tx *Tx) error {
 	return writeAtomic(e.journal(tx.ID), append(b, '\n'), syncDir)
 }
 
+// If replacing tx.json fails during emergency rollback, record the
+// intent, scope and complete baseline independently before launching.
+// A corrupt primary journal still blocks recovery.
+func (e *Engine) saveEmergency(tx *Tx) error {
+	b, err := json.Marshal(tx)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(filepath.Join(e.txDir(tx.ID), "emergency.json"), b, syncDir)
+}
+
 // Persist every newly created directory entry, including tx/<id> in tx.
 func durableDir(dir string) error { return makeDurable(dir, syncDir) }
 func makeDurable(dir string, flush func(string) error) error {
@@ -120,11 +131,42 @@ func (e *Engine) load(id string) (Tx, error) {
 	if tx.Schema != 1 || !validJournal(&tx) {
 		return Tx{}, detailError("patch.invalidJournal", e.journal(id))
 	}
+	// A later primary write with the baseline supersedes the fallback.
+	if !tx.ManualRollback && tx.BeforeRestore == nil && (tx.State == StateInstalling || tx.State == StateRestarting || tx.State == StateChecking || tx.State == StateRollingBack) {
+		path := filepath.Join(e.txDir(id), "emergency.json")
+		b, err := readFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return tx, nil
+		}
+		if err != nil {
+			return Tx{}, err
+		}
+		var emergency Tx
+		if json.Unmarshal(b, &emergency) != nil || emergency.ID != id || emergency.Schema != 1 ||
+			emergency.State != StateRollingBack || emergency.ManualRollback || emergency.BeforeRestore == nil ||
+			!validJournal(&emergency) || !slices.Equal(emergency.Snapshot, tx.Snapshot) ||
+			!slices.Equal(emergency.Request.Targets, tx.Request.Targets) {
+			return Tx{}, detailError("patch.invalidJournal", path)
+		}
+		return emergency, nil
+	}
 	return tx, nil
 }
 
 // A missing snapshot must never be interpreted as an empty machine.
 func validJournal(tx *Tx) bool {
+	switch tx.State {
+	case StateRestartAfter, StateCheckAfter, StateHookAfter:
+		// Require evidence from the latest attempt, not a prior rollback.
+		i := len(tx.Events) - 1
+		for i >= 0 && tx.Events[i].Step != StateRollingBack {
+			i--
+		}
+		if tx.BeforeRestore == nil || tx.ScopeUnknown || tx.RestoreReadFailed || len(tx.Mismatches) != 0 ||
+			i < 0 || tx.Events[i].Status != "passed" || tx.Events[i].DetailKey != "patch.event.undone" {
+			return false
+		}
+	}
 	switch tx.State {
 	case StateCheckingBefore, StateSnapshot, StateRefused, StateUnhealthyBefore, StateAborted:
 		return true

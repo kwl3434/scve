@@ -89,11 +89,14 @@ type Event struct {
 }
 
 type Tx struct {
-	Schema           int      `json:"schema"`
-	InternalSuffixes []string `json:"internal_suffixes,omitempty"`
-	BeforeRestore    []Pkg    `json:"before_restore"`
-	RestartFailures  []string `json:"restart_failures,omitempty"`
-	RebootOnly       []string `json:"reboot_only,omitempty"`
+	Schema            int      `json:"schema"`
+	InternalSuffixes  []string `json:"internal_suffixes,omitempty"`
+	InstallBackend    string   `json:"install_backend,omitempty"`
+	PreparingInstall  bool     `json:"preparing_install,omitempty"`
+	RestoreReadFailed bool     `json:"restore_read_failed,omitempty"`
+	BeforeRestore     []Pkg    `json:"before_restore"`
+	RestartFailures   []string `json:"restart_failures,omitempty"`
+	RebootOnly        []string `json:"reboot_only,omitempty"`
 
 	Digests         map[string]string `json:"digests,omitempty"`
 	ManualRollback  bool              `json:"manual_rollback,omitempty"`

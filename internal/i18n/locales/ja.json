@@ -13,6 +13,8 @@
   "patch.commandsSkipped": "プレビューではローカルコマンド検査 %s 件を実行しません。",
   "patch.badDatabase": "パッケージのインストールが未完了か、記録が破損しています（%s）。",
   "patch.noRepo": "ポリシーに合う有効なリポジトリがありません（%s）。",
+  "patch.dnfVariables": "リポジトリの確認とパッケージの変更で同じ設定を使うため、環境変数 DNF_VAR_* と DNF0～DNF9 を解除してから再試行してください。",
+  "patch.missingRestoreBaseline": "緊急ロールバック直前のパッケージ一覧がないため、結果を検証できません。インストール済みのパッケージを手動で確認してください。",
   "patch.invalidPkg": "パッケージ名またはバージョンが無効です（%s）。",
   "patch.invalidUnit": "サービス名が無効です（%s）。",
   "patch.invalidDir": "作業記録のフォルダーが存在しないか無効です（%s）。",

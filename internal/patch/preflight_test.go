@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kwl3434/scve/internal/repo"
 )
 
 func TestDnf4RefreshWithoutMetadata(t *testing.T) {
@@ -21,14 +23,16 @@ func TestDnf4RefreshWithoutMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		plugin      bool
-		status, url string
-		allow       bool
+		plugin              bool
+		status, url         string
+		internalOnly, allow bool
 	}{
-		{true, "", "", true},
-		{false, "enabled", "http://mirror.corp/repo", true},
-		{false, "disabled", "http://mirror.corp/repo", false},
-		{false, "enabled", "https://outside.example/repo", false},
+		{true, "", "", true, true},
+		// The fallback cannot prove the effective GPG key policy.
+		{false, "enabled", "http://mirror.corp/repo", true, false},
+		{false, "enabled", "http://mirror.corp/repo", false, true},
+		{false, "disabled", "http://mirror.corp/repo", false, false},
+		{false, "enabled", "https://outside.example/repo", false, false},
 	} {
 		refreshed := false
 		run := testRun(func(ctx context.Context, name string, args []string) ([]byte, []byte, int, error) {
@@ -65,7 +69,8 @@ func TestDnf4RefreshWithoutMetadata(t *testing.T) {
 			return nil, nil, 0, nil
 		})
 		pm := &dnf{root: root, run: run}
-		err := pm.Refresh(t.Context(), Sources{InternalOnly: true})
+		src := Sources{InternalOnly: tc.internalOnly, Repos: []repo.Repo{{Kind: "yum", URL: "http://mirror.corp/repo"}}}
+		err := pm.Refresh(t.Context(), src)
 		if (err == nil) != tc.allow || refreshed != tc.allow {
 			t.Fatal(tc, refreshed, err)
 		}

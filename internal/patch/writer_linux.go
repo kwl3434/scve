@@ -13,6 +13,12 @@ func isolateWriter(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
+// replaceProcess keeps the service PID, log and exit status.
+// https://man7.org/linux/man-pages/man2/execve.2.html
+func replaceProcess(path string, args, env []string) error {
+	return syscall.Exec(path, args, env)
+}
+
 // https://man7.org/linux/man-pages/man2/F_GETLK.2const.html
 func checkRepoLock(path string) error {
 	f, err := os.Open(path)

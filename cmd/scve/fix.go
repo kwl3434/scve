@@ -236,8 +236,10 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 	if err != nil {
 		return fail("repoHint")
 	}
-	for i := range repos {
-		repos[i].Location = repo.Classify(repos[i].URL, o.suffixes)
+	repos, src, err := patch.SourcesForFix(ctx, pm, repos, o.suffixes, f.internalOnly, f.allowExternal)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, o.t("patch.error", patch.ErrorText(o.lang, err)))
+		return patch.ExitCode(patch.Tx{}, err)
 	}
 	indexes, _, err := repo.LocalIndexes(o.root, repos)
 	if err != nil {
@@ -248,8 +250,6 @@ func (o options) fixCommand(ctx context.Context, eng *patch.Engine, pm patch.Pac
 		return fail("matchError")
 	}
 
-	// --internal-only is the default when the host has an internal repository.
-	src := patch.HostSources(repos, f.internalOnly, f.allowExternal)
 	internalOnly := src.InternalOnly
 	var selected []match.Finding
 	var skipped []patch.Skipped

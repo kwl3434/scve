@@ -514,49 +514,70 @@ func TestReview2_54_AfterRollbackStepsAreJournaled(t *testing.T) {
 	}
 }
 
+// The journals here are the ones the engine itself leaves when scve dies in
+// each after-rollback step (third review, finding 61: an after-rollback
+// journal without the restore baseline and the proof of a verified restore may
+// be treated as corrupt, so hand-written journals no longer fit).
 func TestReview2_54_RecoverResumesAfterRollbackSteps(t *testing.T) {
 	steps := []string{"restarting-after-rollback", "checking-after-rollback", "hook-after-rollback"}
 	for i, state := range steps {
 		t.Run(state, func(t *testing.T) {
-			e := newEnv(t) // the packages are back at the snapshot
+			e := newEnv(t)
+			e.failHTTPAfterInstall()
 			marker := filepath.Join(t.TempDir(), "post_rollback.ran")
 			e.eng.Hooks.PostRollback = hookArgv(marker, "ok")
-			tx := patch.Tx{
-				ID: crashID, State: state, Request: debianRequest(), Plan: debianPlan(),
-				Snapshot: debianInitial(), Diff: debianPlan(), Restarted: []string{"nginx.service"},
-				OldFiles: []string{
-					e.seedOldFile(crashID, pkg("libssl3", "amd64", verOld)),
-					e.seedOldFile(crashID, pkg("openssl", "amd64", verOld)),
-				},
-				Reason: patch.ReasonCheckFailed,
-				Events: []patch.Event{
-					{Time: t0.Add(-30 * time.Minute), Step: "checking-before", Status: "started"},
-					{Time: t0.Add(-20 * time.Minute), Step: "rolling-back", Status: "started"},
-					{Time: t0.Add(-19 * time.Minute), Step: "rolling-back", Status: "passed"},
-					{Time: t0.Add(-18 * time.Minute), Step: state, Status: "started"},
-				},
+			var once sync.Once
+			crash := func() { once.Do(func() { panic(simulatedCrash{}) }) }
+			switch i {
+			case 0:
+				e.svc.onRestart = func(unit, phase string) {
+					if phase == "rollback" {
+						crash()
+					}
+				}
+			case 1:
+				e.probe.onProbe = func(kind, target, phase string, n int) {
+					if phase == "rollback" {
+						crash()
+					}
+				}
+			case 2:
+				e.probe.onHook = func([]string) { crash() }
 			}
-			writeJournal(t, e.dir, tx)
+			crashOnce(func() { _, _ = e.eng.Apply(context.Background(), debianRequest()) })
+			e.svc.mu.Lock()
+			e.svc.onRestart = nil
+			e.svc.mu.Unlock()
+			e.probe.mu.Lock()
+			e.probe.onProbe, e.probe.onHook = nil, nil
+			e.probe.mu.Unlock()
+			j := liveJournal(t, e.dir)
+			if j.State != state {
+				t.Fatalf("journal state after scve died in the %s step: %q", state, j.State)
+			}
+			expectInstalled(t, e.pm, debianInitial()) // the packages are back at the snapshot
+			installs, restores := e.pm.count("Install"), e.pm.count("Restore")
+			restarts := len(e.svc.restartedIn("rollback"))
+			probes := len(e.probe.callsOf("http", healthURL, "rollback"))
+
 			txs, err := e.recover()
 			if err != nil {
 				t.Fatalf("Recover of a journal in %s: %v", state, err)
 			}
-			got, ok := findTx(txs, crashID)
+			got, ok := findTx(txs, j.ID)
 			if !ok || got.State != "rolled-back" {
 				t.Errorf("Recover returned state %q (found %v), want rolled-back\n%s", got.State, ok, eventsText(got))
 			}
-			if j := readJournal(t, e.dir, crashID); j.State != "rolled-back" {
-				t.Errorf("journal state %q, want rolled-back", j.State)
+			if jj := readJournal(t, e.dir, j.ID); jj.State != "rolled-back" {
+				t.Errorf("journal state %q, want rolled-back", jj.State)
 			}
-			for _, m := range []string{"Install", "Restore"} {
-				if n := e.pm.count(m); n != 0 {
-					t.Errorf("%s called %d times; the packages are already back", m, n)
-				}
+			if e.pm.count("Install") != installs || e.pm.count("Restore") != restores {
+				t.Errorf("Recover called Install or Restore; the packages are already back")
 			}
-			if i == 0 && !slices.ContainsFunc(e.svc.callsOf("Restart"), func(c svcCall) bool { return c.Unit == "nginx.service" }) {
+			if i == 0 && !slices.Contains(e.svc.restartedIn("rollback")[restarts:], "nginx.service") {
 				t.Errorf("the interrupted after-rollback restart of nginx.service did not run")
 			}
-			if i <= 1 && len(e.probe.callsOf("http", healthURL, "")) == 0 {
+			if i <= 1 && len(e.probe.callsOf("http", healthURL, "rollback")) == probes {
 				t.Errorf("the after-rollback checks did not run")
 			}
 			if !fileExists(marker) {

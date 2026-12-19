@@ -147,9 +147,11 @@ func (s *systemd) Active(ctx context.Context, unit string) (bool, error) {
 	}
 	if strings.HasPrefix(unit, "scve-tx-") {
 		// Transitional states are not proof the old writer has exited.
-		switch strings.TrimSpace(string(out)) {
+		// --collect can leave a missing unit with inactive and LSB 4.
+		// https://github.com/systemd/systemd/blob/v255/src/systemctl/systemctl-is-active.c
+		switch state := strings.TrimSpace(string(out)); state {
 		case "inactive", "failed":
-			if code == 3 {
+			if code == 3 || (code == 4 && state == "inactive") {
 				return false, nil
 			}
 		case "unknown":

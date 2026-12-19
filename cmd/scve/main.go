@@ -16,6 +16,7 @@ import (
 
 	"github.com/kwl3434/scve/internal/i18n"
 	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/patch"
 	"github.com/kwl3434/scve/internal/vulndb"
 )
 
@@ -49,6 +50,13 @@ func run(args []string) int {
 		return usage()
 	}
 	command, args := args[0], args[1:]
+	if command == patch.DNFWriterCommand {
+		// Success replaces this process, preserving the service exit code.
+		err := patch.ExecDNFWriter(args)
+		lang := i18n.Lang("")
+		fmt.Fprintln(os.Stderr, i18n.T(lang, "patch.error", patch.ErrorText(lang, err)))
+		return exitError
+	}
 	if command == "serve" || command == "agent" {
 		return manager(command, args)
 	}

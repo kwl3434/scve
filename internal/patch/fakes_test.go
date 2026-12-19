@@ -168,6 +168,9 @@ type fakePM struct {
 	reuseExisting bool
 
 	onFetch, onInstall, onRestore func(ctx context.Context)
+	// onInstalled runs at the start of every Installed call (before the list
+	// is read), so a test can see when the engine reads the installed list.
+	onInstalled func()
 	// beforeRestore sees the arguments of Restore before anything is applied;
 	// changes it makes to the installed set happen inside the same transaction.
 	beforeRestore func(files []string, remove []patch.Pkg)
@@ -381,6 +384,12 @@ func (p *fakePM) Name() string {
 func (p *fakePM) Installed(ctx context.Context) ([]patch.Pkg, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	p.mu.Lock()
+	hook := p.onInstalled
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

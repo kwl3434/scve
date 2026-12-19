@@ -175,6 +175,10 @@ var aptSourceName = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(list|sou
 // (one-line entries) and SourceParts directory (deb822 entries) and returns
 // the apt options that use them. Without a limit it returns no options.
 func (a *apt) sourceOpts(s Sources) ([]string, func(), error) {
+	return a.sourceOptsIn(s, "")
+}
+
+func (a *apt) sourceOptsIn(s Sources, parent string) ([]string, func(), error) {
 	noop := func() {}
 	if len(s.Repos) == 0 && !s.InternalOnly {
 		return nil, noop, nil
@@ -204,7 +208,7 @@ func (a *apt) sourceOpts(s Sources) ([]string, func(), error) {
 	if len(list)+len(deb822) == 0 {
 		return nil, noop, detailError("patch.noRepo", "apt")
 	}
-	dir, err := os.MkdirTemp("", "scve-apt-sources-")
+	dir, err := os.MkdirTemp(parent, "scve-apt-sources-")
 	if err != nil {
 		return nil, noop, err
 	}
@@ -572,31 +576,42 @@ func copyInto(dir, src string) (string, error) {
 // Bound only lock acquisition, never dpkg itself.
 func aptWriteOptions(ctx context.Context) []string {
 	opts := slices.Clone(aptConfOpts)
+	// With a snapshot we must observe each wait and recheck inventory.
+	// Timeout=0 makes apt try once, leaving the bounded retry to scve.
+	// https://github.com/Debian/apt/blob/main/apt-pkg/deb/debsystem.cc
+	if w, ok := ctx.Value(writerKey{}).(writerInfo); ok && w.before != nil {
+		return opts
+	}
 	if left, ok := ctx.Value(lockBudget{}).(time.Duration); ok {
 		opts[1] = "DPkg::Lock::Timeout=" + strconv.Itoa(int(left/time.Second))
 	}
 	return opts
 }
 
-func (a *apt) Install(ctx context.Context, s Sources, targets []Pkg) error {
+func (a *apt) Install(ctx context.Context, s Sources, targets []Pkg) (result error) {
 	specs, err := aptSpecs(targets)
 	if err != nil {
-		return err
+		return &probeFailure{err}
 	}
-	opts, cleanup, err := a.sourceOpts(s)
+	opts, cleanup, err := a.policyOptions(ctx, s)
 	if err != nil {
-		return err
+		return &probeFailure{err}
 	}
-	defer cleanup()
+	defer cleanupWriterInput(&result, cleanup)
 	args := append([]string{"install", "-y", "-q", "--no-install-recommends", "--allow-downgrades"}, aptWriteOptions(ctx)...)
 	args = append(args, opts...)
+	if err := prepareWriter(ctx, a, nil); err != nil {
+		return err
+	}
 	_, err = run(writeContext(ctx), a.run, aptEnv, "", "apt-get", append(args, specs...)...)
 	return err
 }
 
+type forbidRemoval struct{}
+
 // Restore installs the previous package files and removes the new packages
 // in one apt-get call.
-func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
+func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) (result error) {
 	if len(files)+len(remove) == 0 {
 		return nil
 	}
@@ -605,7 +620,12 @@ func (a *apt) Restore(ctx context.Context, files []string, remove []Pkg) error {
 	if err != nil {
 		return err
 	}
-	defer cleanup()
+	defer cleanupWriterInput(&result, cleanup)
+	// Reject even implicit removals by the dependency solver.
+	// https://manpages.debian.org/bookworm/apt/apt-get.8.en.html#OPTIONS
+	if ctx.Value(forbidRemoval{}) == true {
+		args = append(args, "--no-remove")
+	}
 	args = append(args, opts...)
 	for _, f := range files {
 		abs, err := filepath.Abs(f)
@@ -734,5 +754,9 @@ func sourceRecords(offers []Offer, b []byte) []Offer {
 
 func (a apt) policyOptions(ctx context.Context, s Sources) ([]string, func(), error) {
 	a.suffixes = policySuffixes(ctx, a.suffixes)
-	return a.sourceOpts(s)
+	parent, err := writerInputDir(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.sourceOptsIn(s, parent)
 }

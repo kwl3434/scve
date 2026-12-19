@@ -8,8 +8,39 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
+
+func dnfCommand(name string) bool {
+	switch name {
+	case "dnf", "dnf5", "yum", "repoquery", "yumdownloader":
+		return true
+	}
+	return false
+}
+
+// https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html#repo-variables
+func dnfVariable(entry string) bool {
+	key, _, _ := strings.Cut(entry, "=")
+	return strings.HasPrefix(key, "DNF_VAR_") ||
+		len(key) == 4 && strings.HasPrefix(key, "DNF") && key[3] >= '0' && key[3] <= '9'
+}
+
+// Do not silently ignore repository overrides supplied by an operator.
+// Do not include their values in diagnostics, service arguments or journals.
+func checkDNFVariables() error {
+	if slices.ContainsFunc(os.Environ(), dnfVariable) {
+		return &diagnostic{key: "patch.dnfVariables", cause: ErrRefused}
+	}
+	return nil
+}
+
+// Apply the same filter in the caller and in the transient service.
+// Preserve proxies, certificate paths and other non-DNF settings.
+func dnfEnvironment(env []string) []string {
+	return slices.DeleteFunc(env, dnfVariable)
+}
 
 // ExecRunner runs commands with os/exec: an argument list, never a shell.
 // env is added to the current environment.
@@ -32,6 +63,9 @@ func (ExecRunner) Run(ctx context.Context, name string, args, env []string, dir 
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), env...)
+	if dnfCommand(name) {
+		cmd.Env = dnfEnvironment(cmd.Env)
+	}
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
