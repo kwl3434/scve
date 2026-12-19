@@ -151,6 +151,7 @@ type fakePM struct {
 	planOverride   func(targets []patch.Pkg) []patch.Change // replaces the dry run result
 	extra          []patch.Change                          // changes the "real" tool makes beyond the targets
 	missing        map[string]bool                         // "name=version" whose package file cannot be fetched
+	fetchErr       map[string]error                        // "name=version" -> error returned after earlier pkgs in the same Fetch are saved
 	files          map[string]patch.Pkg                    // base name of a known package file -> package it installs
 	lockedUntil    time.Time                               // package database locked while clock < lockedUntil
 	errs           map[string]error                        // injected error per method
@@ -180,7 +181,7 @@ func newFakePM(t *testing.T, clk *fakeClock, name, ext string) *fakePM {
 	return &fakePM{
 		t: t, clk: clk, name: name, ext: ext,
 		installed: map[string]patch.Pkg{}, offers: map[string]map[string]bool{},
-		missing: map[string]bool{}, files: map[string]patch.Pkg{}, errs: map[string]error{},
+		missing: map[string]bool{}, fetchErr: map[string]error{}, files: map[string]patch.Pkg{}, errs: map[string]error{},
 		restoreSkip: map[string]bool{}, installApplies: -1, multi: map[string]bool{},
 	}
 }
@@ -488,6 +489,9 @@ func (p *fakePM) Fetch(ctx context.Context, dir string, pkgs []patch.Pkg) ([]str
 	var files []string
 	var missing []patch.Pkg
 	for _, x := range pkgs {
+		if err := p.fetchErr[x.Name+"="+x.Version]; err != nil {
+			return files, missing, err
+		}
 		if p.missing[x.Name+"="+x.Version] {
 			missing = append(missing, x)
 			continue

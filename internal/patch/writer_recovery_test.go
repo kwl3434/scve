@@ -137,13 +137,15 @@ func TestReview3_59_CrashDuringLockWait(t *testing.T) {
 					check(true)
 					return nil, nil, 200, nil
 				case "-qa":
+					check(writes == 0)
 					return []byte("foo\t0:1-1\tx86_64\n"), nil, 0, nil
 				case "--verifydb":
+					check(writes == 0)
 					return nil, nil, 0, nil
 				case "-W":
-					if writes > 0 {
-						check(true)
-					}
+					// After a lock error, PreparingInstall must stay false until
+					// inventory and database health are proven unchanged (finding 69).
+					check(writes == 0)
 					return []byte("foo\t0:1-1\tii \tx86_64\n"), nil, 0, nil
 				case "install":
 					check(false)
@@ -206,7 +208,7 @@ func TestReview3_64_CLIUsesEffectiveInternalDefault(t *testing.T) {
 		switch args[0] {
 		case "--version":
 			return []byte("dnf5 version 5.4.2.0"), nil, 0, nil
-		case "--dump-repo-config=corp,public":
+		case "--dump-repo-config=*": // every repository the tool sees (fourth review, finding 74)
 			return []byte(strings.Replace(raw, "enabled=0", "enabled=1", 1)), nil, 0, nil
 		}
 		t.Fatal(args)

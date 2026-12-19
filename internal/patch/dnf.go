@@ -44,7 +44,6 @@ import (
 	"time"
 
 	"github.com/kwl3434/scve/internal/match"
-	"github.com/kwl3434/scve/internal/repo"
 )
 
 const rpmFormat = `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`
@@ -236,6 +235,7 @@ func parseRepoFile(b []byte, file string) []yumSection {
 			cur.hasEnabled = true
 			switch strings.ToLower(value) {
 			case "1", "yes", "true", "on":
+				cur.enabled = true
 			default:
 				cur.enabled = false
 			}
@@ -268,11 +268,6 @@ func urlMatches(raw, expanded string) bool {
 	return err == nil && re.MatchString(expanded)
 }
 
-// repoIDs maps the allowed sources to yum repository ids; nil means no limit.
-func (d *dnf) repoIDs(s Sources) ([]string, error) {
-	return d.configuredIDs(s, d.suffixes, false)
-}
-
 func sectionCounts(secs []yumSection) map[string]int {
 	counts := make(map[string]int)
 	for _, sec := range secs {
@@ -281,82 +276,38 @@ func sectionCounts(secs []yumSection) map[string]int {
 	return counts
 }
 
-func (d *dnf) configuredIDs(s Sources, suffixes []string, overrides bool) ([]string, error) {
-	if len(s.Repos) == 0 && !s.InternalOnly {
-		return nil, nil
-	}
-	secs, err := yumSections(d.root)
-	if err != nil {
-		return nil, err
-	}
-	host, err := repo.ParseYum(d.root, nil)
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	seen := sectionCounts(secs)
-	for _, sec := range secs {
-		if s.InternalOnly && !safeEndpoints(sec, suffixes) {
-			continue
-		}
-		if (!sec.enabled && !overrides) || len(sec.urls) == 0 || seen[sec.id] != 1 || sec.id == "main" {
-			continue
-		}
-		ok := true
-		for _, u := range sec.urls {
-			if strings.Contains(u, ",") || !slices.ContainsFunc(host, func(r repo.Repo) bool { return (r.Enabled || overrides) && r.File == sec.file && r.URL == u }) ||
-				s.InternalOnly && repo.Classify(u, suffixes) != "internal" {
-				ok = false
-				break
-			}
-			if len(s.Repos) > 0 && !slices.ContainsFunc(s.Repos, func(r repo.Repo) bool {
-				return (r.Kind == "" || r.Kind == "yum") && r.Suite == "" && len(r.Components) == 0 && urlMatches(u, r.URL)
-			}) {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			ids = append(ids, sec.id)
-		}
-	}
-	if len(ids) == 0 {
-		return nil, detailError("patch.noRepo", "yum")
-	}
-	for _, id := range ids {
-		if !ValidName(id) {
-			return nil, detailError("patch.invalidRepo", id)
-		}
-	}
-	return ids, nil
+func (d *dnf) repoOpts(ctx context.Context, s Sources) ([]string, error) {
+	opts, _, err := d.repoOptsView(ctx, s)
+	return opts, err
 }
 
-func (d *dnf) repoOpts(ctx context.Context, s Sources) ([]string, error) {
+func (d *dnf) repoOptsView(ctx context.Context, s Sources) ([]string, []yumSection, error) {
 	suffixes := policySuffixes(ctx, d.suffixes)
 	if len(s.Repos) == 0 && !s.InternalOnly {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err := checkDNFVariables(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	five, err := d.detectDnf5(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ids, err := d.configuredIDs(s, suffixes, five)
-	if err != nil || ids == nil {
-		return nil, err
+	// Every tool, yum included, is checked against its own effective view
+	// (reposdir and repositories in yum.conf/dnf.conf, overrides, enabled,
+	// gpgkey). That view alone decides enabled status and effective URLs;
+	// --enablerepo never activates a repository the tool reports as disabled.
+	// https://man7.org/linux/man-pages/man5/yum.conf.5.html (reposdir)
+	// https://dnf.readthedocs.io/en/latest/conf_ref.html#reposdir-label
+	// https://dnf5.readthedocs.io/en/latest/dnf5.8.html (--dump-repo-config)
+	ids, effective, err := d.effectiveIDs(ctx, s, suffixes)
+	if err != nil {
+		return nil, nil, err
 	}
-	if !d.yum {
-		ids, err = d.effectiveIDs(ctx, s, ids, suffixes)
-		if err != nil {
-			return nil, err
-		}
-		if five {
-			return []string{"--repo=" + strings.Join(ids, ",")}, nil
-		}
+	if five {
+		return []string{"--repo=" + strings.Join(ids, ",")}, effective, nil
 	}
-	return []string{"--disablerepo=*", "--enablerepo=" + strings.Join(ids, ",")}, nil
+	return []string{"--disablerepo=*", "--enablerepo=" + strings.Join(ids, ",")}, effective, nil
 }
 
 func (d *dnf) lockOpts(ctx context.Context) []string {
@@ -826,7 +777,7 @@ func (d *dnf) Available(ctx context.Context, s Sources, names []string) ([]Offer
 	if len(names) == 0 {
 		return nil, nil
 	}
-	opts, err := d.repoOpts(ctx, s)
+	opts, effective, err := d.repoOptsView(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -853,7 +804,10 @@ func (d *dnf) Available(ctx context.Context, s Sources, names []string) ([]Offer
 	if err != nil {
 		return nil, err
 	}
-	secs, _ := yumSections(d.root)
+	secs := effective
+	if len(secs) == 0 {
+		secs, _ = yumSections(d.root)
+	}
 	return parseRepoquery(out, secs), nil
 }
 

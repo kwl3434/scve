@@ -173,6 +173,10 @@ func (e *Engine) retryLocked(ctx context.Context, deadline time.Time, op func(co
 // retries, never the package writer. Inspect the real diff once it returns.
 func (e *Engine) retryWrite(ctx context.Context, op func(context.Context) error) error {
 	w, _ := ctx.Value(writerKey{}).(writerInfo)
+	// StateRollingBack repairs a package database that a failed install may
+	// have left half-configured or unpacked (e.g. dpkg iF/iU). Do not abort
+	// lock retries because of a pre-existing databaseHealth error.
+	checkHealth := !w.rollingBack || databaseHealth(ctx, e.PM) == nil
 	retry := false
 	var stop error
 	err := e.retryLockAttempts(ctx, e.now().Add(e.lockWait()), func(left time.Duration) error {
@@ -181,7 +185,7 @@ func (e *Engine) retryWrite(ctx context.Context, op func(context.Context) error)
 		}
 		if retry {
 			list, err := e.PM.Installed(ctx)
-			if err != nil || len(diffOf(w.before, list)) != 0 || databaseHealth(ctx, e.PM) != nil {
+			if err != nil || len(diffOf(w.before, list)) != 0 || (checkHealth && databaseHealth(ctx, e.PM) != nil) {
 				stop = errLockDrift
 				return nil
 			}
@@ -202,32 +206,23 @@ func (e *Engine) retryWrite(ctx context.Context, op func(context.Context) error)
 		if !isLockError(err) {
 			return err
 		}
-		// Exit 200 can mean failure to *release* a lock. Establish that
-		// nothing changed both now and after the wait, before replaying.
+		// Exit 200 (DNF/YUM) can mean failure to release a lock, and APT's
+		// merged stdout/stderr log can include "Could not get lock" from a
+		// maintainer script or DPkg::Post-Invoke hook after changes already
+		// happened. Establish that nothing changed before persisting
+		// PreparingInstall=true or replaying.
 		if w.before == nil || !acquisitionFailure(err) {
 			stop = err
 			return nil
 		}
-		var ce *cmdError
-		aptLocked := errors.As(err, &ce) && ce.name == "apt-get"
-		// APT explicitly reports failure to acquire. Re-arm recovery
-		// before even reading the inventory, which may itself block.
-		if aptLocked && w.setPreparing != nil {
-			if stop = w.setPreparing(true); stop != nil {
-				return nil
-			}
-		}
 		list, readErr := e.PM.Installed(writer)
-		if readErr != nil || len(diffOf(w.before, list)) != 0 || databaseHealth(writer, e.PM) != nil {
+		if readErr != nil || len(diffOf(w.before, list)) != 0 || (checkHealth && databaseHealth(writer, e.PM) != nil) {
 			stop = err
-			if aptLocked {
-				stop = errLockDrift
-			}
 			return nil
 		}
-		// DNF exit 200 only proves a pre-transaction failure with an
-		// unchanged, healthy database. Persist that fact before sleeping.
-		if !aptLocked && w.setPreparing != nil {
+		// Persist PreparingInstall=true only after proving an unchanged,
+		// healthy database before sleeping.
+		if w.setPreparing != nil {
 			if stop = w.setPreparing(true); stop != nil {
 				return nil
 			}
@@ -948,26 +943,35 @@ func withPolicy(ctx context.Context, s Sources) context.Context {
 }
 func policy(ctx context.Context) Sources { s, _ := ctx.Value(policyKey{}).(Sources); return s }
 func (e *Engine) fetch(ctx context.Context, tx *Tx, need []Pkg) (files []string, missing []Pkg, err error) {
+	var saved []string
+	var digestErr error
 	err = e.retryLocked(ctx, e.now().Add(e.lockWait()), func(ctx context.Context) error {
 		var ferr error
 		files, missing, ferr = e.PM.Fetch(tx.policyContext(ctx), e.oldDir(tx.ID), need)
+		if len(files) > 0 {
+			if tx.Digests == nil {
+				tx.Digests = map[string]string{}
+			}
+			for _, f := range files {
+				sum, derr := digest(f)
+				if derr != nil {
+					digestErr = derr
+					return derr
+				}
+				if old, ok := tx.Digests[f]; ok && old != sum {
+					digestErr = detailError("patch.archiveChanged", filepath.Base(f))
+					return digestErr
+				}
+				tx.Digests[f] = sum
+				saved = appendNew(saved, f)
+			}
+		}
 		return ferr
 	})
-	if err == nil {
-		if tx.Digests == nil {
-			tx.Digests = map[string]string{}
-		}
-		for _, f := range files {
-			sum, digestErr := digest(f)
-			if digestErr != nil {
-				return nil, need, digestErr
-			}
-			if old, ok := tx.Digests[f]; ok && old != sum {
-				return nil, need, detailError("patch.archiveChanged", filepath.Base(f))
-			}
-			tx.Digests[f] = sum
-		}
+	if digestErr != nil {
+		return nil, need, digestErr
 	}
+	files = saved
 	return
 }
 func missingTargets(targets, after []Pkg) []Pkg {
@@ -997,7 +1001,7 @@ func (e *Engine) fetchUnplanned(ctx context.Context, tx *Tx, knownMissing []Pkg)
 		}
 		// Never let Fetch re-adopt an archive which failed its pinned
 		// digest or metadata check, even if its filename still matches.
-		if f := oldFileFor(tx.OldFiles, c.Name, c.Arch, c.From); f != "" && tx.Digests[f] != "" && fileExists(f) {
+		if f := oldFileFor(tx.OldFiles, c.Name, c.Arch, c.From); f != "" && (tx.Digests[f] != "" || len(tx.Digests) > 0) && fileExists(f) {
 			out = append(out, c)
 			continue
 		}
@@ -1017,7 +1021,7 @@ func (e *Engine) fetchUnplanned(ctx context.Context, tx *Tx, knownMissing []Pkg)
 		return out
 	}
 	files, _, err := e.fetch(ctx, tx, need)
-	tx.OldFiles = append(tx.OldFiles, files...)
+	tx.OldFiles = appendNew(tx.OldFiles, files...)
 	if err != nil {
 		e.reasonEvent(tx, tx.State, ReasonPackageManager, err)
 	}
@@ -1201,14 +1205,26 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, why string) error {
 		ctx = context.WithValue(ctx, forbidRemoval{}, true)
 	}
 	if len(files)+len(remove) > 0 {
+		pinned := make(map[string]string, len(files))
+		for _, f := range files {
+			if want := tx.Digests[f]; want != "" {
+				pinned[f] = want
+			} else if len(tx.Digests) == 0 {
+				if sum, err := digest(f); err == nil {
+					pinned[f] = sum
+				}
+			}
+		}
 		err := e.retryWrite(e.writerContext(ctx, tx, list), func(ctx context.Context) error {
 			// A lock retry can be minutes later. Never reuse an old
 			// pathname as evidence that its contents are unchanged.
 			for _, f := range files {
-				if want := tx.Digests[f]; want != "" {
-					if got, err := digest(f); err != nil || got != want {
-						return detailError("patch.archiveChanged", filepath.Base(f))
-					}
+				want := pinned[f]
+				if want == "" {
+					return detailError("patch.archiveChanged", filepath.Base(f))
+				}
+				if got, err := digest(f); err != nil || got != want {
+					return detailError("patch.archiveChanged", filepath.Base(f))
 				}
 			}
 			return e.PM.Restore(tx.policyContext(ctx), files, remove)

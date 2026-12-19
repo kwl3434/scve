@@ -13,7 +13,7 @@
   "patch.commandsSkipped": "미리보기에서는 로컬 명령 검사 %s개를 실행하지 않습니다.",
   "patch.badDatabase": "패키지 설치가 끝나지 않았거나 기록이 손상됐습니다 (%s).",
   "patch.noRepo": "정책에 맞는 활성 저장소가 없습니다 (%s).",
-  "patch.dnfVariables": "저장소 검사와 패키지 변경에 같은 설정을 쓰려면 DNF_VAR_* 및 DNF0~DNF9 환경변수를 해제한 뒤 다시 시도하세요.",
+  "patch.dnfVariables": "저장소 검사와 패키지 변경에 같은 설정을 쓰려면 DNF_VAR_*, DNF0~DNF9, YUM0~YUM9 환경변수를 해제한 뒤 다시 시도하세요.",
   "patch.missingRestoreBaseline": "긴급 복구 직전의 설치 목록이 없어 결과를 검증할 수 없습니다. 설치된 패키지를 직접 확인하세요.",
   "patch.invalidPkg": "패키지 이름이나 버전이 잘못됐습니다 (%s).",
   "patch.invalidUnit": "서비스 이름이 잘못됐습니다 (%s).",

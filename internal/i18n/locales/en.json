@@ -13,7 +13,7 @@
   "patch.commandsSkipped": "Skipped %s local command checks in the preview.",
   "patch.badDatabase": "The package database is incomplete or damaged (%s).",
   "patch.noRepo": "No enabled repository meets the policy (%s).",
-  "patch.dnfVariables": "Unset DNF_VAR_* and DNF0–DNF9 so repository checks and package changes use the same settings.",
+  "patch.dnfVariables": "Unset DNF_VAR_*, DNF0–DNF9 and YUM0–YUM9 so repository checks and package changes use the same settings.",
   "patch.missingRestoreBaseline": "The package list from before emergency rollback is missing. The result cannot be verified. Check the installed packages manually.",
   "patch.invalidPkg": "Invalid package name or version (%s).",
   "patch.invalidUnit": "Invalid service name (%s).",

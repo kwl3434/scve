@@ -254,7 +254,9 @@ func TestPolicyOnFetchAndRestore(t *testing.T) {
 	for _, name := range []string{"apt", "dnf", "yum"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			r := &stubRunner{out: map[string][]byte{"dnf config-manager": []byte("[corp]\nenabled = 1\nbaseurl = http://mirror.corp/repo\n")}}
+			// yum validates the effective view as well (fourth review, finding 73).
+			effective := []byte("[corp]\nenabled = 1\nbaseurl = http://mirror.corp/repo\n")
+			r := &stubRunner{out: map[string][]byte{"dnf config-manager": effective, "yum config-manager": effective}}
 			var pm PackageManager
 			spec := "--enablerepo=corp"
 			p := Pkg{"foo", "x86_64", "0:1-1"}

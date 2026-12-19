@@ -20,11 +20,17 @@ func dnfCommand(name string) bool {
 	return false
 }
 
+// DNF reads DNF_VAR_* and DNF0-DNF9; yum (and DNF4 for compatibility)
+// also substitutes YUM0-YUM9 into baseurl, mirrorlist and gpgkey.
 // https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html#repo-variables
+// https://dnf.readthedocs.io/en/latest/conf_ref.html#repo-variables
+// https://man7.org/linux/man-pages/man5/yum.conf.5.html (Variables: $YUM0-$YUM9)
 func dnfVariable(entry string) bool {
 	key, _, _ := strings.Cut(entry, "=")
-	return strings.HasPrefix(key, "DNF_VAR_") ||
-		len(key) == 4 && strings.HasPrefix(key, "DNF") && key[3] >= '0' && key[3] <= '9'
+	if strings.HasPrefix(key, "DNF_VAR_") {
+		return true
+	}
+	return len(key) == 4 && (strings.HasPrefix(key, "DNF") || strings.HasPrefix(key, "YUM")) && key[3] >= '0' && key[3] <= '9'
 }
 
 // Do not silently ignore repository overrides supplied by an operator.
@@ -39,7 +45,7 @@ func checkDNFVariables() error {
 // Apply the same filter in the caller and in the transient service.
 // Preserve proxies, certificate paths and other non-DNF settings.
 func dnfEnvironment(env []string) []string {
-	return slices.DeleteFunc(env, dnfVariable)
+	return slices.DeleteFunc(slices.Clone(env), dnfVariable)
 }
 
 // ExecRunner runs commands with os/exec: an argument list, never a shell.

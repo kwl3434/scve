@@ -101,6 +101,8 @@ func (e *Engine) oldFile(ctx context.Context, tx *Tx, c Change) string {
 		if got, err := digest(f); err != nil || got != want {
 			return ""
 		}
+	} else if len(tx.Digests) > 0 {
+		return ""
 	}
 	if r, ok := e.PM.(archiveReader); ok && !matchesArchive(ctx, r, f, Pkg{c.Name, c.Arch, c.From}) {
 		return ""

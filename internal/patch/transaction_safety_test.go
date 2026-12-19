@@ -151,7 +151,13 @@ func TestRepositoryDisabledWithComment(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "corp.repo"), []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := (&dnf{root: root}).repoIDs(Sources{InternalOnly: true})
+	secs, err := yumSections(root)
+	if err != nil || len(secs) != 2 || secs[0].id != "on" || !secs[0].enabled || secs[1].id != "off" || secs[1].enabled {
+		t.Fatal(secs, err)
+	}
+	dump := "[on]\nenabled = 1\nbaseurl = http://mirror.corp/pkgs\n[off]\nenabled = 0 # disabled\nbaseurl = http://mirror.corp/pkgs\n"
+	run := &stubRunner{out: map[string][]byte{"dnf config-manager": []byte(dump)}}
+	got, _, err := (&dnf{run: run, root: root}).effectiveIDs(t.Context(), Sources{InternalOnly: true}, nil)
 	if err != nil || !slices.Equal(got, []string{"on"}) {
 		t.Fatal(got, err)
 	}

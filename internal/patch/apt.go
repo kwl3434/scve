@@ -253,7 +253,7 @@ func appendNew(dst []string, items ...string) []string {
 // Only the locally configured classifier can label a URL internal. File,
 // Location and source text supplied by a remote request are never copied.
 func (a *apt) allowed(s Sources, uri, suite, component string) bool {
-	if s.InternalOnly && repo.Classify(uri, a.suffixes) != "internal" {
+	if s.InternalOnly && (aptMirrorMethod(uri) || repo.Classify(uri, a.suffixes) != "internal") {
 		return false
 	}
 	if len(s.Repos) == 0 {
@@ -265,6 +265,21 @@ func (a *apt) allowed(s Sources, uri, suite, component string) bool {
 		}
 	}
 	return false
+}
+
+// The mirror method downloads a mirror list and then connects to every host
+// named in it, so an internal list host proves nothing about where packages
+// come from. "mirror", "mirror+http", "mirror+https", "mirror+file" and
+// "mirror+ftp" are all built in. AllowRedirect does not cover the list.
+// https://manpages.debian.org/bookworm/apt/sources.list.5.en.html
+// https://manpages.debian.org/bookworm/apt/apt-transport-mirror.1.en.html
+func aptMirrorMethod(uri string) bool {
+	scheme, _, ok := strings.Cut(strings.TrimSpace(uri), ":")
+	if !ok {
+		return false
+	}
+	scheme = strings.ToLower(scheme)
+	return scheme == "mirror" || strings.HasPrefix(scheme, "mirror+")
 }
 
 func (a *apt) entries(r repo.Repo, components []string, s Sources) (list, deb822 []string) {

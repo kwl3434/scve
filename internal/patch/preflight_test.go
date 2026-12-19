@@ -40,7 +40,7 @@ func TestDnf4RefreshWithoutMetadata(t *testing.T) {
 			case "--version":
 				return []byte("4.14.0"), nil, 0, nil
 			case "config-manager":
-				if !slices.Equal(args, []string{"config-manager", "--dump", "--cacheonly", "--setopt=exit_on_lock=True", "corp"}) {
+				if !slices.Equal(args, []string{"config-manager", "--dump", "--cacheonly", "--setopt=exit_on_lock=True", "*"}) {
 					t.Fatal(args)
 				}
 				if !tc.plugin {

@@ -216,7 +216,7 @@ func TestEffectiveRepositoryConfiguration(t *testing.T) {
 		{"4.14", "[corp]\nenabled = 1\nbaseurl = " + base + "\ngpgkey = https://outside.example/key", false},
 		{"4.14", "", false},
 	} {
-		run := &stubRunner{out: map[string][]byte{"dnf --version": []byte(tc.version), "dnf config-manager": []byte(tc.output), "dnf --dump-repo-config=corp": []byte(tc.output)}}
+		run := &stubRunner{out: map[string][]byte{"dnf --version": []byte(tc.version), "dnf config-manager": []byte(tc.output), "dnf --dump-repo-config=*": []byte(tc.output)}}
 		pm := &dnf{run: run, root: root}
 		opts, err := pm.repoOpts(t.Context(), Sources{InternalOnly: true})
 		if (err == nil) != tc.ok || tc.ok && !slices.Contains(opts, "--repo=corp") {

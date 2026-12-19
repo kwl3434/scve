@@ -319,7 +319,7 @@ func TestDnfArgs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "etc", "yum.repos.d", "corp.repo"), []byte(repoFile), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run := &stubRunner{out: map[string][]byte{"dnf config-manager": []byte("[corp-baseos]\nenabled = 1\nbaseurl = http://mirror.corp/rocky/9/BaseOS/x86_64/os/\n"), "dnf install": fixture(t, "dnf-install-assumeno.txt"), "rpm": fixture(t, "rpm-qa.txt")}, code: map[string]int{"dnf install": 1}}
+	run := &stubRunner{out: map[string][]byte{"dnf config-manager": []byte("[corp-baseos]\nenabled = 1\nbaseurl = http://mirror.corp/rocky/9/BaseOS/x86_64/os/\n\n[baseos]\nenabled = 1\nmirrorlist = https://mirrors.rockylinux.org/mirrorlist?arch=x86_64&repo=BaseOS-9\n"), "dnf install": fixture(t, "dnf-install-assumeno.txt"), "rpm": fixture(t, "rpm-qa.txt")}, code: map[string]int{"dnf install": 1}}
 	d := &dnf{run: run, root: root}
 	src := Sources{InternalOnly: true, Repos: []repo.Repo{{Kind: "yum", URL: "http://mirror.corp/rocky/9/BaseOS/x86_64/os/", Location: "internal", File: "etc/yum.repos.d/corp.repo", Enabled: true}}}
 	plan, err := d.Plan(context.Background(), src, []Pkg{{Name: "curl", Arch: "x86_64", Version: "0:7.76.1-29.el9"}})
@@ -329,7 +329,7 @@ func TestDnfArgs(t *testing.T) {
 	if len(plan) == 0 {
 		t.Fatal("empty plan")
 	}
-	if len(run.calls) != 4 || !slices.Equal(run.calls[0].args, []string{"--version"}) || !slices.Equal(run.calls[1].args, []string{"config-manager", "--dump", "--cacheonly", "--setopt=exit_on_lock=True", "corp-baseos"}) || run.calls[2].name != "rpm" || run.calls[3].name != "dnf" {
+	if len(run.calls) != 4 || !slices.Equal(run.calls[0].args, []string{"--version"}) || !slices.Equal(run.calls[1].args, []string{"config-manager", "--dump", "--cacheonly", "--setopt=exit_on_lock=True", "*"}) || run.calls[2].name != "rpm" || run.calls[3].name != "dnf" {
 		t.Fatalf("unexpected commands: %+v", run.calls)
 	}
 	c := run.calls[3]
@@ -339,7 +339,7 @@ func TestDnfArgs(t *testing.T) {
 	}
 
 	// Internal only without a list: only repositories whose URLs are internal.
-	ids, err := d.repoIDs(Sources{InternalOnly: true})
+	ids, _, err := d.effectiveIDs(context.Background(), Sources{InternalOnly: true}, nil)
 	if err != nil || !slices.Equal(ids, []string{"corp-baseos"}) {
 		t.Errorf("internal repo ids %q, err %v", ids, err)
 	}

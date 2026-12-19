@@ -18,6 +18,7 @@ type writerInfo struct {
 	executable   string
 	proxyFile    string
 	before       []Pkg
+	rollingBack  bool
 	wait         func() error
 	setPreparing func(bool) error
 }
@@ -27,6 +28,7 @@ func writerUnit(tx *Tx) string { return "scve-tx-" + tx.ID + "-" + tx.State + ".
 func (e *Engine) writerContext(ctx context.Context, tx *Tx, before []Pkg) context.Context {
 	w := writerInfo{
 		unit: writerUnit(tx), dir: e.txDir(tx.ID), before: before,
+		rollingBack: tx.State == StateRollingBack,
 		wait: func() error {
 			_, err := e.waitWriter(context.WithoutCancel(ctx), tx)
 			return err
