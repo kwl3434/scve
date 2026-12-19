@@ -65,6 +65,13 @@ CREATE TABLE holds(id INTEGER PRIMARY KEY AUTOINCREMENT,host_id INTEGER NOT NULL
 ALTER TABLE hosts ADD COLUMN allow_patch INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE hosts ADD COLUMN stateful INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE hosts ADD COLUMN engine TEXT NOT NULL DEFAULT 'none';`,
+	// M3b review 1: track the approving user id for remediator re-approval checks,
+	// and store per-host skip reasons (e.g. patch.reason.notEnabled).
+	`ALTER TABLE plans ADD COLUMN approved_by_uid INTEGER REFERENCES users ON DELETE SET NULL;
+ALTER TABLE plan_hosts ADD COLUMN reason TEXT NOT NULL DEFAULT '';`,
+	// Preserve the approving user's role so deleting a remediator still forces
+	// re-approval when another host joins, while admin approvals remain unaffected.
+	`ALTER TABLE plans ADD COLUMN approved_by_role TEXT NOT NULL DEFAULT '';`,
 }
 
 func Open(dir string) (*sql.DB, error) {

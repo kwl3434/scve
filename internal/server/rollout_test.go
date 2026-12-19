@@ -458,6 +458,12 @@ func TestAgentTokenSeesOnlyItsOwnJobs(t *testing.T) {
 
 func TestPlanApprovalPermissions(t *testing.T) {
 	f := newFleet(t)
+	// newFleet sends pre-M3b inventories (no patch object), which are skipped
+	// under the M3b review rule; enable patching on the Debian hosts so the
+	// plans contain patchable hosts and start_after holds H3 in pending.
+	for _, m := range []string{mH1, mH3, mH4} {
+		f.e.patchInventory(f.cfg[m], f.fix[m], m, f.name[m], true, false)
+	}
 	// H3 (team B) alone in its own group gets its own plan; it leaves the
 	// shared plan with H1 (team A) and H4 (no team).
 	f.admin.want("PATCH", "/hosts/"+f.h3, map[string]any{"group": "b-only"}, http.StatusOK)
@@ -765,4 +771,250 @@ func TestPolicyApprovedPlanDemotesOnHostChange(t *testing.T) {
 	if len(ps) != 1 || str(ps[0], "state") != "needs-approval" {
 		t.Fatalf("pay plan after stateful=true = %v, want needs-approval", ps)
 	}
+}
+
+func TestUnpatchableOnlyPlansDoNotRepeat(t *testing.T) {
+	countAudit := func(admin *apiClient, action string) int {
+		n := 0
+		for _, ev := range admin.getItems("/audit") {
+			if str(ev, "action") == action {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("auto policy with allow_patch true and engine none does not loop", func(t *testing.T) {
+		e := newEnv(t)
+		admin := e.admin()
+		admin.want("PUT", "/policy", map[string]any{
+			"by_priority": map[string]any{"urgent": "auto", "high": "off"},
+			"soak":        "1m",
+		}, http.StatusOK)
+
+		m1 := fmt.Sprintf("%032x", 0xe101)
+		cfg1 := e.enroll(admin, "web")
+		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noengine.example.test", true, false, "none")
+
+		plans := admin.getItems("/plans?group=web")
+		if len(plans) != 1 || str(plans[0], "state") != "expired" {
+			t.Fatalf("initial plans = %v, want 1 expired plan", plans)
+		}
+		if created, expired := countAudit(admin, "plan-created"), countAudit(admin, "plan-expired"); created != 1 || expired != 1 {
+			t.Fatalf("initial audit counts plan-created=%d plan-expired=%d, want 1, 1", created, expired)
+		}
+
+		// Repeated ticks and inventories must not create new plans or audit rows.
+		for i := 1; i <= 3; i++ {
+			e.clock.Set(T0.Add(time.Duration(i) * 30 * time.Second))
+			if err := e.srv.RolloutTick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.clock.Set(T0.Add(5 * time.Minute))
+		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noengine.example.test", true, false, "none")
+
+		if got := admin.getItems("/plans?group=web"); len(got) != 1 {
+			t.Fatalf("plans after ticks and inventory = %d, want still 1 (%v)", len(got), got)
+		}
+		if created, expired := countAudit(admin, "plan-created"), countAudit(admin, "plan-expired"); created != 1 || expired != 1 {
+			t.Fatalf("audit counts grew: plan-created=%d plan-expired=%d, want 1, 1", created, expired)
+		}
+
+		// Once the host becomes patchable, a new plan is created and runs cleanly.
+		e.clock.Set(T0.Add(10 * time.Minute))
+		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noengine.example.test", true, false, "apt")
+		plans = admin.getItems("/plans?group=web")
+		if len(plans) != 2 || str(plans[0], "state") != "running" {
+			t.Fatalf("plans after engine enabled = %v, want 2 with newest running", plans)
+		}
+		fh1 := e.fakeHost(t, cfg1, m1, "web-noengine.example.test")
+		fh1.id = admin.hostIDByMachine(m1)
+		fh1.poll(t)
+		if st := str(admin.getMap("/plans/"+str(plans[0], "id")), "state"); st != "done" {
+			t.Fatalf("new plan state = %s, want done", st)
+		}
+	})
+
+	t.Run("approval policy with only unpatchable host does not repeat after approve", func(t *testing.T) {
+		e := newEnv(t)
+		admin := e.admin()
+		setTargets(t, admin, map[string]any{"kind": "webhook", "url": "https://hooks.example.test/services/" + secret(t), "lang": "en"})
+		admin.want("PUT", "/policy", map[string]any{
+			"by_priority": map[string]any{"urgent": "approval", "high": "off"},
+			"soak":        "1m",
+		}, http.StatusOK)
+
+		m1 := fmt.Sprintf("%032x", 0xe102)
+		cfg1 := e.enroll(admin, "web")
+		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noallow.example.test", false, false, "apt")
+
+		plans := admin.getItems("/plans?group=web")
+		if len(plans) != 1 || str(plans[0], "state") != "needs-approval" {
+			t.Fatalf("initial plans = %v, want 1 needs-approval plan", plans)
+		}
+		pid := str(plans[0], "id")
+		eventually(t, "initial plan-needs-approval", func() bool {
+			return len(e.rec.ofKind("plan-needs-approval")) == 1
+		})
+
+		admin.want("POST", "/plans/"+pid+"/approve", nil, http.StatusOK)
+		if st := str(admin.getMap("/plans/"+pid), "state"); st != "expired" {
+			t.Fatalf("state after approving unpatchable-only plan = %s, want expired", st)
+		}
+
+		for i := 1; i <= 3; i++ {
+			e.clock.Set(T0.Add(time.Duration(i) * 30 * time.Second))
+			if err := e.srv.RolloutTick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.clock.Set(T0.Add(5 * time.Minute))
+		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noallow.example.test", false, false, "apt")
+
+		if got := admin.getItems("/plans?group=web"); len(got) != 1 {
+			t.Fatalf("plans after approve + ticks = %d, want still 1 (%v)", len(got), got)
+		}
+		if n := len(e.rec.ofKind("plan-needs-approval")); n != 1 {
+			t.Fatalf("plan-needs-approval notifications = %d, want 1", n)
+		}
+	})
+
+	t.Run("mixed group finished done does not recreate plan for remaining unpatchable host", func(t *testing.T) {
+		e := newEnv(t)
+		admin := e.admin()
+		admin.want("PUT", "/policy", map[string]any{
+			"by_priority": map[string]any{"urgent": "approval", "high": "off"},
+			"soak":        "1m",
+		}, http.StatusOK)
+
+		mOK, mOff := fmt.Sprintf("%032x", 0xe103), fmt.Sprintf("%032x", 0xe104)
+		cfgOK := e.enroll(admin, "web")
+		cfgOff := e.enroll(admin, "web")
+		e.patchInventoryWithEngine(cfgOK, debian12, mOK, "web-ok.example.test", true, false, "apt")
+		e.patchInventoryWithEngine(cfgOff, debian12, mOff, "web-off.example.test", false, false, "apt")
+
+		pid := str(findPlanByPackage(t, admin.getItems("/plans"), "web", "glibc"), "id")
+		admin.want("POST", "/plans/"+pid+"/approve", nil, http.StatusOK)
+		fhOK := e.fakeHost(t, cfgOK, mOK, "web-ok.example.test")
+		fhOK.id = admin.hostIDByMachine(mOK)
+		fhOK.poll(t)
+		if st := str(admin.getMap("/plans/"+pid), "state"); st != "done" {
+			t.Fatalf("plan state = %s, want done", st)
+		}
+
+		e.clock.Set(T0.Add(30 * time.Second))
+		if err := e.srv.RolloutTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		e.clock.Set(T0.Add(5 * time.Minute))
+		e.patchInventoryWithEngine(cfgOK, upgradedDebian12(t), mOK, "web-ok.example.test", true, false, "apt")
+		e.patchInventoryWithEngine(cfgOff, debian12, mOff, "web-off.example.test", false, false, "apt")
+		if err := e.srv.RolloutTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := admin.getItems("/plans?group=web"); len(got) != 1 {
+			t.Fatalf("plans after done + ticks/inventories = %d, want still 1 (%v)", len(got), got)
+		}
+	})
+}
+
+func TestDeletedRemediatorApprovedPlanDemotesWhenHostJoins(t *testing.T) {
+	t.Run("deleted remediator approval demotes when other team host joins", func(t *testing.T) {
+		e := newEnv(t)
+		admin := e.admin()
+		admin.want("PUT", "/policy", map[string]any{
+			"by_priority": map[string]any{"urgent": "approval", "high": "off"},
+			"soak":        "1m",
+		}, http.StatusOK)
+
+		teamA := admin.createTeam("team-a")
+		teamB := admin.createTeam("team-b")
+		alicePW := secret(t)
+		res := admin.want("POST", "/users", map[string]any{
+			"name": "alice", "password": alicePW, "role": "remediator", "team_ids": []any{jsonID(teamA)},
+		}, http.StatusCreated)
+		aliceID := str(asMap(t, res.body), "id")
+		alice := e.login("alice", alicePW)
+
+		m1, m2 := fmt.Sprintf("%032x", 0xe201), fmt.Sprintf("%032x", 0xe202)
+		cfg1 := e.enroll(admin, "web")
+		cfg2 := e.enroll(admin, "web")
+		e.patchInventory(cfg1, debian12, m1, "web-a1.example.test", true, false)
+		e.patchInventory(cfg2, upgradedDebian12(t), m2, "web-b1.example.test", true, false)
+		h1 := admin.hostIDByMachine(m1)
+		h2 := admin.hostIDByMachine(m2)
+		admin.want("PATCH", "/hosts/"+h1, map[string]any{"owner_team_id": jsonID(teamA)}, http.StatusOK)
+		admin.want("PATCH", "/hosts/"+h2, map[string]any{"owner_team_id": jsonID(teamB)}, http.StatusOK)
+
+		pid := str(findPlanByPackage(t, admin.getItems("/plans"), "web", "glibc"), "id")
+		alice.want("POST", "/plans/"+pid+"/approve", map[string]any{
+			"start_after": T0.Add(time.Hour).Format(time.RFC3339),
+		}, http.StatusOK)
+		if st := str(admin.getMap("/plans/"+pid), "state"); st != "approved" {
+			t.Fatalf("state after alice approve = %s, want approved", st)
+		}
+
+		// Delete alice (approved_by_uid becomes NULL), then recreate a different admin with the same name.
+		admin.want("DELETE", "/users/"+aliceID, nil, http.StatusNoContent)
+		admin.want("POST", "/users", map[string]any{
+			"name": "alice", "password": secret(t), "role": "admin", "team_ids": []any{},
+		}, http.StatusCreated)
+
+		// H2 (team B) joins: plan must still demote to needs-approval.
+		e.clock.Set(T0.Add(10 * time.Minute))
+		e.patchInventory(cfg2, debian12, m2, "web-b1.example.test", true, false)
+		if st := str(admin.getMap("/plans/"+pid), "state"); st != "needs-approval" {
+			t.Fatalf("state after other-team host joined deleted remediator's plan = %s, want needs-approval", st)
+		}
+
+		e.clock.Set(T0.Add(2 * time.Hour))
+		if err := e.srv.RolloutTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.withToken(cfg2.Token).getItems("/agent/jobs"); len(got) != 0 {
+			t.Fatalf("H2 received jobs without re-approval: %v", got)
+		}
+	})
+
+	t.Run("deleted admin approval stays approved when other team host joins", func(t *testing.T) {
+		e := newEnv(t)
+		admin := e.admin()
+		admin.want("PUT", "/policy", map[string]any{
+			"by_priority": map[string]any{"urgent": "approval", "high": "off"},
+			"soak":        "1m",
+		}, http.StatusOK)
+
+		teamA := admin.createTeam("team-a")
+		teamB := admin.createTeam("team-b")
+		admin2PW := secret(t)
+		res := admin.want("POST", "/users", map[string]any{
+			"name": "admin2", "password": admin2PW, "role": "admin", "team_ids": []any{},
+		}, http.StatusCreated)
+		admin2ID := str(asMap(t, res.body), "id")
+		admin2 := e.login("admin2", admin2PW)
+
+		m1, m2 := fmt.Sprintf("%032x", 0xe211), fmt.Sprintf("%032x", 0xe212)
+		cfg1 := e.enroll(admin, "web")
+		cfg2 := e.enroll(admin, "web")
+		e.patchInventory(cfg1, debian12, m1, "web-a1.example.test", true, false)
+		e.patchInventory(cfg2, upgradedDebian12(t), m2, "web-b1.example.test", true, false)
+		h1 := admin.hostIDByMachine(m1)
+		h2 := admin.hostIDByMachine(m2)
+		admin.want("PATCH", "/hosts/"+h1, map[string]any{"owner_team_id": jsonID(teamA)}, http.StatusOK)
+		admin.want("PATCH", "/hosts/"+h2, map[string]any{"owner_team_id": jsonID(teamB)}, http.StatusOK)
+
+		pid := str(findPlanByPackage(t, admin.getItems("/plans"), "web", "glibc"), "id")
+		admin2.want("POST", "/plans/"+pid+"/approve", map[string]any{
+			"start_after": T0.Add(time.Hour).Format(time.RFC3339),
+		}, http.StatusOK)
+		admin.want("DELETE", "/users/"+admin2ID, nil, http.StatusNoContent)
+
+		e.clock.Set(T0.Add(10 * time.Minute))
+		e.patchInventory(cfg2, debian12, m2, "web-b1.example.test", true, false)
+		if st := str(admin.getMap("/plans/"+pid), "state"); st != "approved" {
+			t.Fatalf("state after other-team host joined deleted admin's plan = %s, want approved", st)
+		}
+	})
 }

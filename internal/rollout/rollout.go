@@ -369,6 +369,7 @@ type Host struct {
 	NotAfter       time.Time // not_after of the open job; zero = none
 	NoLongerNeeded bool      // re-match: the host no longer needs the upgrade
 	HoldRecorded   bool      // a hold was already recorded for this failure
+	NotEnabled     bool      // skipped because the host cannot take jobs (patch.reason.notEnabled)
 }
 
 // Plan is the part of a plan Next needs.
@@ -553,6 +554,8 @@ func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGro
 	if !slices.ContainsFunc(hosts, func(h Host) bool { return !finished(h) }) {
 		if plan.State == PlanRunning || slices.ContainsFunc(hosts, func(h Host) bool { return h.State == HostDone }) {
 			d.NextState = PlanDone
+		} else if plan.State == PlanNeedsApproval && slices.ContainsFunc(hosts, func(h Host) bool { return h.NotEnabled && !h.NoLongerNeeded }) {
+			// Unpatchable hosts still need the upgrade; keep the plan waiting for approval.
 		} else {
 			d.NextState = PlanExpired
 		}
@@ -563,6 +566,7 @@ func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGro
 		return d
 	}
 	if plan.State == PlanNeedsApproval {
+		cancelSent()
 		return d
 	}
 

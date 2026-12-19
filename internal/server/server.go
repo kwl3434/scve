@@ -131,6 +131,7 @@ type request struct {
 	rematch, queued                         bool
 	afterCommit                             func()
 	importEcosystems                        []string
+	auditDetail                             object
 }
 
 type failure int
@@ -269,13 +270,16 @@ func (q *request) record(actor, via, action, target, detail string) {
 }
 
 func (q *request) auditWrite(result any) {
-	// Never copy arbitrary request/response values into the audit log. Record
-	// allocated resource IDs so a creation can be traced after its deletion.
-	fields := object{}
-	if o, ok := result.(object); ok {
-		for _, key := range []string{"id", "host_id", "owner_team_id"} {
-			if n, ok := o[key].(int64); ok {
-				fields[key] = n
+	fields := q.auditDetail
+	if fields == nil {
+		// Never copy arbitrary request/response values into the audit log. Record
+		// allocated resource IDs so a creation can be traced after its deletion.
+		fields = object{}
+		if o, ok := result.(object); ok {
+			for _, key := range []string{"id", "host_id", "owner_team_id"} {
+				if n, ok := o[key].(int64); ok {
+					fields[key] = n
+				}
 			}
 		}
 	}

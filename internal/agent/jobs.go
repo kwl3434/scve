@@ -33,12 +33,18 @@ import (
 
 // Reason keys the agent adds to the jobsig ones.
 const (
-	ReasonNoEngine   = "job.reason.no-engine"
-	ReasonReplayList = "job.reason.replay-list"
+	ReasonNoEngine      = "job.reason.no-engine"
+	ReasonReplayList    = "job.reason.replay-list"
+	ReasonInvalidConfig = "patch.invalidConfig"
 )
 
-// JobPoll is the poll interval while a job is open.
-const JobPoll = 60 * time.Second
+// JobPoll is the poll interval while a job is open. IdleJobPoll is the
+// background poll interval between inventories (jittered by ±IdleJobPollJitter).
+const (
+	JobPoll           = 60 * time.Second
+	IdleJobPoll       = 5 * time.Minute
+	IdleJobPollJitter = 30 * time.Second
+)
 
 // Engine is the part of the M3a engine the job loop uses: Apply is the only
 // call that changes the host. Production passes *patch.Engine; tests a fake.
@@ -58,8 +64,9 @@ type Jobs struct {
 	Config     Config            // server, token, pinned server key, allow_patch
 	MachineID  string            // this host's machine id
 	Engine     Engine            // nil: no package manager, every job is refused
-	EngineName string            // "apt", "dnf" or "yum" for the inventory
-	Local      patch.LocalConfig // local checks and stateful flag
+	EngineName    string            // "apt", "dnf" or "yum" for the inventory
+	Local         patch.LocalConfig // local checks and stateful flag
+	ConfigInvalid bool              // true when the local checks file is broken
 	// Sources resolves a job's internal_only/allow_external to the host's own
 	// repositories. nil uses all enabled repositories (tests).
 	Sources  func(ctx context.Context, job jobsig.Job) (patch.Sources, error)
@@ -80,8 +87,9 @@ type Report struct {
 }
 
 type pendingReport struct {
-	id string
-	r  Report
+	id       string
+	r        Report
+	stripped bool
 }
 
 type envelope struct {
@@ -131,7 +139,7 @@ func (j *Jobs) logf(format string, args ...any) {
 // Status is the "patch" part of the inventory.
 func (j *Jobs) Status() *PatchInfo {
 	engine := "none"
-	if j.Engine != nil && slices.Contains(Engines, j.EngineName) {
+	if _, ok := j.Config.PublicKey(); ok && j.Engine != nil && slices.Contains(Engines, j.EngineName) {
 		engine = j.EngineName
 	}
 	return &PatchInfo{AllowPatch: j.Config.AllowPatch, Stateful: j.Local.Stateful, Engine: engine}
@@ -148,7 +156,7 @@ func (j *Jobs) Poll(ctx context.Context) (open bool, err error) {
 	}
 	list, err := j.list(ctx)
 	if err != nil || len(list) == 0 {
-		return false, err
+		return len(j.pending) > 0, err
 	}
 	seen, err := j.loadSeen()
 	if err != nil {
@@ -217,6 +225,11 @@ func (j *Jobs) accept(pub ed25519.PublicKey, e envelope, now time.Time, seen map
 	if err := jobsig.Verify(pub, e.Job, e.Sig); err != nil {
 		return jobsig.Job{}, err
 	}
+	// The signature first, then the machine id: a document for another
+	// machine is never reported, whatever else is wrong with it.
+	if err := jobsig.CheckMachine(e.Job, j.MachineID); err != nil {
+		return jobsig.Job{}, err
+	}
 	job, err := jobsig.Parse(e.Job)
 	if err != nil {
 		return job, err
@@ -229,6 +242,9 @@ func (j *Jobs) accept(pub ed25519.PublicKey, e envelope, now time.Time, seen map
 	}
 	if !j.Config.AllowPatch {
 		return job, &jobsig.Error{Key: jobsig.ReasonAllowPatch}
+	}
+	if j.ConfigInvalid {
+		return job, &jobsig.Error{Key: ReasonInvalidConfig}
 	}
 	if j.Engine == nil {
 		return job, &jobsig.Error{Key: ReasonNoEngine}
@@ -343,9 +359,14 @@ func (j *Jobs) attempts() int {
 var errPermanent = errors.New("the server rejected the report")
 
 // send posts a report with retries and backoff. The server ignores events it
-// already has, so a report may be sent again safely. A report that still
-// fails waits for the next poll.
+// already has, so a report may be sent again safely. A report that gets a 5xx
+// or network error waits for the next poll; on 4xx it is retried once with all
+// details dropped (state and tx id only).
 func (j *Jobs) send(ctx context.Context, id string, r Report) error {
+	return j.sendReport(ctx, id, r, false)
+}
+
+func (j *Jobs) sendReport(ctx context.Context, id string, r Report, stripped bool) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -372,11 +393,14 @@ func (j *Jobs) send(ctx context.Context, id string, r Report) error {
 		}
 		if res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests {
 			j.logf("job %s: the server rejected the report (%d)", id, res.StatusCode)
+			if !stripped && (r.State != "" || r.Tx != "") {
+				return j.sendReport(ctx, id, Report{Events: []patch.Event{}, State: r.State, Tx: r.Tx}, true)
+			}
 			return errPermanent
 		}
 		err = fmt.Errorf("server answered %d", res.StatusCode)
 	}
-	j.pending = append(j.pending, pendingReport{id, r})
+	j.pending = append(j.pending, pendingReport{id: id, r: r, stripped: stripped})
 	return err
 }
 
@@ -385,7 +409,7 @@ func (j *Jobs) flush(ctx context.Context) {
 	reports := j.pending
 	j.pending = nil
 	for _, p := range reports {
-		j.send(ctx, p.id, p.r)
+		j.sendReport(ctx, p.id, p.r, p.stripped)
 	}
 }
 

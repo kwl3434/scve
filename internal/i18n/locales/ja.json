@@ -148,6 +148,7 @@
   "outputError": "レポートを書き込めません。出力先と書き込み権限を確認してください。",
   "patch.reason.unfinished": "未完了の処理があります。先に復旧してください。",
   "patch.reason.space-unknown": "ダウンロード容量またはディスクの空き容量を確認できません。",
+  "patch.reason.notEnabled": "このホストではパッチ適用が有効になっていません。",
   "patch.status.started": "開始",
   "patch.status.passed": "成功",
   "patch.status.failed": "失敗",

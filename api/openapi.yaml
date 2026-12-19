@@ -472,7 +472,7 @@ paths:
       - {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}
     get:
       summary: "Last check before the agent starts a job"
-      description: A sent job becomes running and can no longer be cancelled. The answer is cancelled when the emergency stop is on or the plan may not send (paused, halted, stopped); the agent then does not start. Jobs of other hosts are 404.
+      description: A sent job becomes running and can no longer be cancelled. The answer is cancelled (and the host returns to pending) when the emergency stop is on, the plan is not running, the group window is closed, or start_after is in the future; the agent then does not start. Jobs of other hosts are 404.
       security: [{"bearer": []}]
       responses:
         '200':
@@ -829,6 +829,7 @@ components:
               hostname: {type: string}
               ring: {type: integer}
               state: {type: string, enum: [pending, sent, running, done, rolled-back, failed, refused, lost, skipped]}
+              reason: {type: string}
               job_id: {type: string}
               tx_id: {type: string}
               updated_at: {type: string, format: date-time}

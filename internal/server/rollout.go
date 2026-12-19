@@ -35,6 +35,10 @@ const (
 // default of 5 minutes, written out because a job always names its soak.
 const defaultSoak = "5m"
 
+// reasonNotEnabled marks hosts that cannot take jobs (allow_patch false,
+// engine none, or agent older than M3b).
+const reasonNotEnabled = "patch.reason.notEnabled"
+
 // Plans the tick still drives. Stopped plans are only visited while they have
 // unsent jobs to cancel.
 const activePlans = `('needs-approval','approved','running','paused','halted')`
@@ -175,6 +179,64 @@ func (q *request) needsHuman(host int64, pkg string) bool {
 		q.one("SELECT id FROM holds WHERE host_id=? AND package=?", host, pkg) != nil
 }
 
+// canTakeJobs reports whether a host can receive and run signed jobs.
+// Hosts with allow_patch false, engine none, or agents older than M3b cannot.
+func (q *request) canTakeJobs(host int64) bool {
+	h := q.one("SELECT allow_patch,engine FROM hosts WHERE id=?", host)
+	return h != nil && h["allow_patch"] == "1" && h["engine"] != "" && h["engine"] != "none"
+}
+
+// remediatorNeedsReapproval reports whether a plan approved by a remediator
+// must return to needs-approval because a joining host does not belong to that
+// remediator's teams. Approvals by an admin or by policy are unaffected.
+// If the approving remediator account was deleted (approved_by_uid is NULL),
+// team ownership can no longer be verified so re-approval is required.
+func (q *request) remediatorNeedsReapproval(p row, host int64) bool {
+	switch p["state"] {
+	case rollout.PlanApproved, rollout.PlanRunning, rollout.PlanPaused:
+	default:
+		return false
+	}
+	if p["approved_by"] == "" || p["approved_by"] == "policy" {
+		return false
+	}
+	if role := p["approved_by_role"]; role != "" {
+		if role != "remediator" {
+			return false
+		}
+		if p["approved_by_uid"] == "" {
+			return true
+		}
+		own := q.one(`SELECT 1 AS x FROM hosts h WHERE h.id=? AND h.owner_team_id IN (SELECT team_id FROM team_members WHERE user_id=?)`, host, p["approved_by_uid"])
+		return own == nil
+	}
+	var u row
+	if p["approved_by_uid"] != "" {
+		u = q.one("SELECT id,role FROM users WHERE id=?", p["approved_by_uid"])
+	} else {
+		u = q.one("SELECT id,role FROM users WHERE name=?", p["approved_by"])
+	}
+	if u == nil {
+		return true
+	}
+	if u["role"] != "remediator" {
+		return false
+	}
+	own := q.one(`SELECT 1 AS x FROM hosts h WHERE h.id=? AND h.owner_team_id IN (SELECT team_id FROM team_members WHERE user_id=?)`, host, u["id"])
+	return own == nil
+}
+
+// alreadySkippedNotEnabled reports whether a finished plan for the exact same
+// group, ecosystem, package and target version already recorded this host as
+// skipped because it cannot take jobs.
+func (q *request) alreadySkippedNotEnabled(host int64, group, eco, pkg, target string) bool {
+	return q.one(`SELECT 1 AS x FROM plan_hosts ph JOIN plans p ON p.id=ph.plan_id
+		WHERE ph.host_id=? AND ph.state='skipped' AND ph.reason=?
+		AND p.group_name=? AND p.ecosystem=? AND p.package=? AND p.target_version=?
+		AND p.state IN ('done','expired')`,
+		host, reasonNotEnabled, group, eco, pkg, target) != nil
+}
+
 // recentlyDone: the host finished this exact upgrade after its last
 // inventory, so its findings are not yet updated.
 func (q *request) recentlyDone(host int64, eco, pkg, target string, lastSeen time.Time) bool {
@@ -250,15 +312,19 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 		}
 		var hosts []rollout.Host
 		human := false
+		actionable := false
 		for _, id := range sortedHosts(n.hosts) {
 			h := q.one("SELECT hostname,last_seen FROM hosts WHERE id=?", id)
 			if h == nil || q.recentlyDone(id, k.eco, k.pkg, n.target, when(h["last_seen"])) {
 				continue
 			}
+			if q.canTakeJobs(id) || !q.alreadySkippedNotEnabled(id, k.group, k.eco, k.pkg, n.target) {
+				actionable = true
+			}
 			human = human || q.needsHuman(id, k.pkg)
 			hosts = append(hosts, rollout.Host{ID: rollout.HostID(id), Name: h["hostname"], Group: k.group, Urgent: urgent[id]})
 		}
-		if len(hosts) == 0 {
+		if len(hosts) == 0 || !actionable {
 			continue
 		}
 		state := pol.InitialState(k.group, n.priority, human)
@@ -267,14 +333,19 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 		}
 		now := stamp(q.now)
 		var by, at any
+		approvedRole := ""
 		if state == rollout.PlanApproved {
-			by, at = "policy", now
+			by, at, approvedRole = "policy", now, "policy"
 		}
-		id := q.exec(`INSERT INTO plans(group_name,ecosystem,package,target_version,priority,state,created_at,approved_by,approved_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?)`, k.group, k.eco, k.pkg, n.target, n.priority, state, now, by, at, now)
+		id := q.exec(`INSERT INTO plans(group_name,ecosystem,package,target_version,priority,state,created_at,approved_by,approved_by_role,approved_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, k.group, k.eco, k.pkg, n.target, n.priority, state, now, by, approvedRole, at, now)
 		for ring, ids := range rollout.Split(hosts, pol) {
 			for _, h := range ids {
-				q.exec("INSERT INTO plan_hosts(plan_id,host_id,ring,state,updated_at) VALUES(?,?,?,'pending',?)", id, int64(h), ring, now)
+				st, reason := rollout.HostPending, ""
+				if !q.canTakeJobs(int64(h)) {
+					st, reason = rollout.HostSkipped, reasonNotEnabled
+				}
+				q.exec("INSERT INTO plan_hosts(plan_id,host_id,ring,state,reason,updated_at) VALUES(?,?,?,?,?,?)", id, int64(h), ring, st, reason, now)
 			}
 		}
 		q.record("system", "api", "plan-created", fmt.Sprintf("plans/%d", id), jsonText(object{"state": state, "hosts": len(hosts)}))
@@ -284,9 +355,12 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 	}
 }
 
-// join adds hosts that newly need the plan's upgrade. Hosts that need a person
-// (stateful, allow_patch off, hold) join only plans nobody has started; an
-// approved plan goes back to needs-approval for them.
+// join adds hosts that newly need the plan's upgrade. Hosts that cannot take
+// jobs are added as skipped (patch.reason.notEnabled). Patchable hosts that
+// need a person (stateful or hold) join only plans nobody has started; an
+// approved plan goes back to needs-approval for them. If a plan was approved
+// by a remediator and a joining host does not belong to their teams, the plan
+// goes back to needs-approval (already running jobs continue).
 func (q *request) join(p row, n *need) {
 	pid := p["id"]
 	var hosts []rollout.Host
@@ -304,17 +378,25 @@ func (q *request) join(p row, n *need) {
 		if h == nil || q.recentlyDone(id, p["ecosystem"], p["package"], p["target_version"], when(h["last_seen"])) {
 			continue
 		}
+		canPatch := q.canTakeJobs(id)
 		human := q.needsHuman(id, p["package"])
-		if human && p["state"] != rollout.PlanNeedsApproval && p["state"] != rollout.PlanApproved {
+		if canPatch && human && p["state"] != rollout.PlanNeedsApproval && p["state"] != rollout.PlanApproved {
 			continue
 		}
 		ring := rollout.JoinRing(hosts)
-		q.exec("INSERT INTO plan_hosts(plan_id,host_id,ring,state,updated_at) VALUES(?,?,?,'pending',?)", pid, id, ring, stamp(q.now))
-		hosts = append(hosts, rollout.Host{ID: rollout.HostID(id), Ring: ring, State: rollout.HostPending})
+		st, reason := rollout.HostPending, ""
+		if !canPatch {
+			st, reason = rollout.HostSkipped, reasonNotEnabled
+		}
+		q.exec("INSERT INTO plan_hosts(plan_id,host_id,ring,state,reason,updated_at) VALUES(?,?,?,?,?,?)", pid, id, ring, st, reason, stamp(q.now))
+		hosts = append(hosts, rollout.Host{ID: rollout.HostID(id), Ring: ring, State: st})
 		joined = append(joined, id)
-		if human && p["state"] == rollout.PlanApproved {
-			q.exec("UPDATE plans SET state='needs-approval',approved_by=NULL,approved_at=NULL,updated_at=? WHERE id=?", stamp(q.now), pid)
+		if (canPatch && human && p["state"] == rollout.PlanApproved) || q.remediatorNeedsReapproval(p, id) {
+			q.exec("UPDATE plans SET state='needs-approval',approved_by=NULL,approved_by_uid=NULL,approved_by_role='',approved_at=NULL,updated_at=? WHERE id=?", stamp(q.now), pid)
 			p["state"] = rollout.PlanNeedsApproval
+			p["approved_by"] = ""
+			p["approved_by_uid"] = ""
+			p["approved_by_role"] = ""
 			q.record("system", "api", "plan-needs-approval", "plans/"+pid, jsonText(object{"host_id": id}))
 			q.notifyAll("plan-needs-approval", q.planSummary(pid))
 		}
@@ -335,11 +417,20 @@ func (q *request) evaluate(p row, pol rollout.Policy, want map[planKey]*need, em
 		}
 	}
 	var hosts []rollout.Host
-	for _, r := range q.rows(`SELECT ph.host_id,ph.ring,ph.state,ph.hold_recorded,h.hostname,j.not_after FROM plan_hosts ph
+	for _, r := range q.rows(`SELECT ph.host_id,ph.ring,ph.state,ph.reason,ph.hold_recorded,h.hostname,j.not_after FROM plan_hosts ph
 		JOIN hosts h ON h.id=ph.host_id LEFT JOIN jobs j ON j.id=ph.job_id WHERE ph.plan_id=? ORDER BY ph.ring,ph.host_id`, pid) {
 		id := number(r["host_id"])
+		st, reason := r["state"], r["reason"]
+		if st == rollout.HostPending && !q.canTakeJobs(id) {
+			st, reason = rollout.HostSkipped, reasonNotEnabled
+			q.exec("UPDATE plan_hosts SET state='skipped',reason=?,updated_at=? WHERE plan_id=? AND host_id=? AND state='pending'", reason, stamp(q.now), pid, id)
+		} else if st == rollout.HostSkipped && reason == reasonNotEnabled && p["state"] == rollout.PlanNeedsApproval && q.canTakeJobs(id) && n != nil && n.hosts[id] != nil {
+			st, reason = rollout.HostPending, ""
+			q.exec("UPDATE plan_hosts SET state='pending',reason='',updated_at=? WHERE plan_id=? AND host_id=? AND state='skipped'", stamp(q.now), pid, id)
+		}
 		h := rollout.Host{ID: rollout.HostID(id), Name: r["hostname"], Group: k.group, Ring: int(number(r["ring"])),
-			State: r["state"], HoldRecorded: r["hold_recorded"] == "1", NoLongerNeeded: n == nil || n.hosts[id] == nil}
+			State: st, HoldRecorded: r["hold_recorded"] == "1", NoLongerNeeded: n == nil || n.hosts[id] == nil,
+			NotEnabled: reason == reasonNotEnabled}
 		if h.State == rollout.HostSent || h.State == rollout.HostRunning {
 			h.NotAfter = when(r["not_after"])
 		}
@@ -348,9 +439,11 @@ func (q *request) evaluate(p row, pol rollout.Policy, want map[planKey]*need, em
 	if p["state"] == rollout.PlanApproved && p["approved_by"] == "policy" {
 		for _, h := range hosts {
 			if h.State == rollout.HostPending && !h.NoLongerNeeded && q.needsHuman(int64(h.ID), p["package"]) {
-				q.exec("UPDATE plans SET state='needs-approval',approved_by=NULL,approved_at=NULL,updated_at=? WHERE id=?", stamp(q.now), pid)
+				q.exec("UPDATE plans SET state='needs-approval',approved_by=NULL,approved_by_uid=NULL,approved_by_role='',approved_at=NULL,updated_at=? WHERE id=?", stamp(q.now), pid)
 				p["state"] = rollout.PlanNeedsApproval
 				p["approved_by"] = ""
+				p["approved_by_uid"] = ""
+				p["approved_by_role"] = ""
 				q.record("system", "api", "plan-needs-approval", "plans/"+pid, jsonText(object{"host_id": int64(h.ID)}))
 				q.notifyAll("plan-needs-approval", q.planSummary(pid))
 				break
@@ -452,6 +545,10 @@ func jobTargets(inventory string, names map[string]bool, version string) []jobsi
 // anything changes, which halts the plan for a person to look at.
 func (q *request) sendJob(p row, host int64, n *need, pol rollout.Policy) (sent, refused bool) {
 	if n == nil || n.hosts[host] == nil {
+		return false, false
+	}
+	if !q.canTakeJobs(host) {
+		q.exec("UPDATE plan_hosts SET state='skipped',reason=?,updated_at=? WHERE plan_id=? AND host_id=? AND state='pending'", reasonNotEnabled, stamp(q.now), p["id"], host)
 		return false, false
 	}
 	if q.one("SELECT id FROM jobs WHERE host_id=? AND state IN ('sent','running')", host) != nil {

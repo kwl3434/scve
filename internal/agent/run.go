@@ -5,6 +5,7 @@ import (
 	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
+	"log"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -61,7 +62,25 @@ func Load(path string) (Config, error) {
 	return c, nil
 }
 
+// RunOptions configures dependencies for RunWith (used by Run with zero values
+// in production, and with fakes in tests).
+type RunOptions struct {
+	Collector  *Collector                                       // nil = Collector{Root: "/"}
+	LoadLocal  func() (patch.LocalConfig, error)                // nil = patch.LoadLocalConfig(patch.LocalConfigPath)
+	Engine     Engine                                           // non-nil enables the job loop even off Linux
+	EngineName string                                           // "apt", "dnf" or "yum" when Engine != nil
+	Recover    func(context.Context) ([]patch.Tx, error)        // nil = eng.Recover when Engine is *patch.Engine (or production Linux), else no-op
+	SeenFile   string                                           // "" = SeenPath()
+	Now        func() time.Time                                 // nil = time.Now
+	Sleep      func(ctx context.Context, d time.Duration) error // nil = real timer
+	Logf       func(format string, args ...any)                 // nil = log.Printf
+}
+
 func Run(ctx context.Context, path string, once bool, interval time.Duration) error {
+	return RunWith(ctx, path, once, interval, RunOptions{})
+}
+
+func RunWith(ctx context.Context, path string, once bool, interval time.Duration, opt RunOptions) error {
 	if interval <= 0 || interval > 365*24*time.Hour {
 		return os.ErrInvalid
 	}
@@ -76,22 +95,83 @@ func Run(ctx context.Context, path string, once bool, interval time.Duration) er
 	}
 	client := HTTPClient(c.Fingerprint)
 	defer func() { client.CloseIdleConnections() }()
+
+	collector := Collector{Root: "/"}
+	if opt.Collector != nil {
+		collector = *opt.Collector
+	}
+	loadLocal := opt.LoadLocal
+	if loadLocal == nil {
+		loadLocal = func() (patch.LocalConfig, error) { return patch.LoadLocalConfig(patch.LocalConfigPath) }
+	}
+	now := opt.Now
+	if now == nil {
+		now = time.Now
+	}
+	sleep := opt.Sleep
+	if sleep == nil {
+		sleep = func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		}
+	}
+	logf := opt.Logf
+	if logf == nil {
+		logf = func(format string, args ...any) { log.Printf("scve agent: "+format, args...) }
+	}
+	seenFile := opt.SeenFile
+	if seenFile == "" {
+		seenFile = SeenPath()
+	}
+
 	var jobs *Jobs
 	var eng *patch.Engine
-	if runtime.GOOS == "linux" {
-		// An inventory-only host may have neither patch journals nor a backend.
-		cfg, err := patch.LoadLocalConfig(patch.LocalConfigPath)
-		if err != nil {
-			return err
+	if opt.Engine != nil || runtime.GOOS == "linux" {
+		// A broken local checks file must not stop inventory: log it, keep an
+		// empty/previous config and refuse jobs with patch.invalidConfig.
+		var cfg patch.LocalConfig
+		configInvalid := false
+		if loaded, lerr := loadLocal(); lerr != nil {
+			logf("local checks configuration invalid: %v", lerr)
+			configInvalid = true
+		} else {
+			cfg = loaded
 		}
-		eng = patch.HostEngine(patch.DefaultStateDir, cfg, nil)
-		txs, err := eng.Recover(ctx)
-		if err != nil {
-			return err
+		if opt.Engine != nil {
+			jobs = &Jobs{
+				Client: client, Config: c, Engine: opt.Engine, EngineName: opt.EngineName,
+				Local: cfg, ConfigInvalid: configInvalid, SeenFile: seenFile,
+				Now: now, Sleep: sleep, Logf: logf,
+			}
+			if pe, ok := opt.Engine.(*patch.Engine); ok {
+				eng = pe
+			}
+		} else {
+			eng = patch.HostEngine(patch.DefaultStateDir, cfg, nil)
+			jobs = &Jobs{
+				Client: client, Config: c, Local: cfg, ConfigInvalid: configInvalid,
+				SeenFile: seenFile, Now: now, Sleep: sleep, Logf: logf,
+			}
+			if eng.PM != nil {
+				jobs.Engine, jobs.EngineName, jobs.Sources = eng, eng.PM.Name(), HostSources(eng.PM)
+			}
 		}
-		jobs = &Jobs{Client: client, Config: c, Local: cfg, SeenFile: SeenPath()}
-		if eng.PM != nil {
-			jobs.Engine, jobs.EngineName, jobs.Sources = eng, eng.PM.Name(), HostSources(eng.PM)
+		recoverFn := opt.Recover
+		if recoverFn == nil && eng != nil {
+			recoverFn = eng.Recover
+		}
+		var txs []patch.Tx
+		if recoverFn != nil {
+			txs, err = recoverFn(ctx)
+			if err != nil {
+				return err
+			}
 		}
 		// A recovered job transaction reports its final state for that job.
 		if _, ok := c.PublicKey(); ok {
@@ -100,8 +180,26 @@ func Run(ctx context.Context, path string, once bool, interval time.Duration) er
 		if patch.RecoveryCode(txs, nil) != 0 {
 			return errors.New("patch recovery needs intervention")
 		}
+	} else if opt.Recover != nil {
+		txs, err := opt.Recover(ctx)
+		if err != nil {
+			return err
+		}
+		if patch.RecoveryCode(txs, nil) != 0 {
+			return errors.New("patch recovery needs intervention")
+		}
 	}
+
+	invDelay := func() time.Duration {
+		return interval - interval/10 + time.Duration(rand.Int64N(int64(interval/5)+1))
+	}
+	idlePollDelay := func() time.Duration {
+		return IdleJobPoll - IdleJobPollJitter + time.Duration(rand.Int64N(int64(2*IdleJobPollJitter)+1))
+	}
+
 	first := true
+	nextInv := now()
+	var nextPoll time.Time
 	for {
 		if !first {
 			reloaded, err := Load(path)
@@ -114,44 +212,65 @@ func Run(ctx context.Context, path string, once bool, interval time.Duration) er
 			}
 			c = reloaded
 			if jobs != nil {
-				cfg, err := patch.LoadLocalConfig(patch.LocalConfigPath)
-				if err != nil {
-					return err
+				if cfg, lerr := loadLocal(); lerr != nil {
+					logf("local checks configuration invalid: %v", lerr)
+					jobs.ConfigInvalid = true
+				} else {
+					jobs.ConfigInvalid = false
+					jobs.Local = cfg
+					if eng != nil {
+						eng.Hooks = cfg.EngineHooks()
+					}
 				}
-				eng.Hooks = cfg.EngineHooks()
-				jobs.Client, jobs.Config, jobs.Local = client, c, cfg
+				jobs.Client, jobs.Config = client, c
 			}
 		}
+		cur := now()
+		sentInv := false
+		if first || !cur.Before(nextInv) {
+			p, err := Inventory(collector)
+			if err != nil {
+				return err
+			}
+			if jobs != nil {
+				p.Patch = jobs.Status()
+				jobs.MachineID = p.Host.MachineID
+			}
+			if err = Send(ctx, client, c, p); err != nil {
+				return err
+			}
+			sentInv = true
+			nextInv = now().Add(invDelay())
+		}
 		first = false
-		p, err := Inventory(Collector{Root: "/"})
-		if err != nil {
-			return err
-		}
-		if jobs != nil {
-			p.Patch = jobs.Status()
-			jobs.MachineID = p.Host.MachineID
-		}
-		if err = Send(ctx, client, c, p); err != nil {
-			return err
-		}
-		open := false
-		if jobs != nil {
-			open, err = jobs.Poll(ctx)
-			if err != nil && ctx.Err() == nil {
-				jobs.logf("job poll: %v", err)
+		if jobs != nil && (sentInv || nextPoll.IsZero() || !cur.Before(nextPoll)) {
+			if _, ok := c.PublicKey(); ok {
+				open, err := jobs.Poll(ctx)
+				if err != nil && ctx.Err() == nil {
+					jobs.logf("job poll: %v", err)
+				}
+				if open {
+					nextPoll = now().Add(JobPoll)
+				} else {
+					nextPoll = now().Add(idlePollDelay())
+				}
+			} else {
+				nextPoll = time.Time{}
 			}
 		}
 		if once {
 			return nil
 		}
-		delay := interval - interval/10 + time.Duration(rand.Int64N(int64(interval/5)+1))
-		if open {
-			delay = JobPoll
+		next := nextInv
+		if !nextPoll.IsZero() && nextPoll.Before(next) {
+			next = nextPoll
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
+		delay := next.Sub(now())
+		if delay < 0 {
+			delay = 0
+		}
+		if err := sleep(ctx, delay); err != nil {
+			return err
 		}
 	}
 }
@@ -165,15 +284,4 @@ func SetAllowPatch(path string, on bool) error {
 	}
 	c.AllowPatch = on
 	return Save(path, c)
-}
-
-func recoverBeforeInventory(ctx context.Context, eng *patch.Engine) error {
-	txs, err := eng.Recover(ctx)
-	if err != nil {
-		return err
-	}
-	if patch.RecoveryCode(txs, nil) != 0 {
-		return errors.New("patch recovery needs intervention")
-	}
-	return nil
 }

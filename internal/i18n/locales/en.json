@@ -148,6 +148,7 @@
   "outputError": "Cannot write the report. Check the output path and write permissions.",
   "patch.reason.unfinished": "An unfinished transaction requires recovery.",
   "patch.reason.space-unknown": "Cannot determine the required or available disk space.",
+  "patch.reason.notEnabled": "Patching is not enabled on this host.",
   "patch.status.started": "started",
   "patch.status.passed": "passed",
   "patch.status.failed": "failed",

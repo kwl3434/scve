@@ -217,14 +217,39 @@ func Parse(doc []byte) (Job, error) {
 	return j, nil
 }
 
+// CheckMachine reads only the machine_id of a verified document, leniently
+// (unknown fields, other schemas), and returns a silent ReasonMachine error
+// unless it names machineID. The agent calls it before Parse and Check so a
+// document for another machine is never reported, even when it is malformed
+// or of an unknown schema.
+func CheckMachine(doc []byte, machineID string) error {
+	if machineID == "" {
+		return &Error{Key: ReasonMachine, Detail: "machine id does not match"}
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(doc, &obj) != nil {
+		return &Error{Key: ReasonMachine, Detail: "machine id does not match"}
+	}
+	raw, ok := obj["machine_id"]
+	var mid string
+	if !ok || json.Unmarshal(raw, &mid) != nil || mid != machineID {
+		return &Error{Key: ReasonMachine, Detail: "machine id does not match"}
+	}
+	return nil
+}
+
 // Check applies the acceptance rules of M3b to a parsed (and already
 // verified) job. seen is the agent's replay list; nil means empty.
+//
+// The machine id is checked first: a job for another machine is never
+// reported, whatever else is wrong with it (rule added after the first M3b
+// review).
 func Check(job Job, machineID string, now time.Time, seen map[string]bool) error {
-	if job.Schema != Schema {
-		return fail(ReasonSchema, "unknown schema %q", job.Schema)
-	}
 	if machineID == "" || job.MachineID != machineID {
 		return &Error{Key: ReasonMachine, Detail: "machine id does not match"}
+	}
+	if job.Schema != Schema {
+		return fail(ReasonSchema, "unknown schema %q", job.Schema)
 	}
 	if !ValidID(job.ID) {
 		return fail(ReasonID, "job id must be 32 lowercase hex characters")
