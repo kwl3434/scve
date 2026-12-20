@@ -16,7 +16,7 @@ vendor: kwl3434
 homepage: https://github.com/kwl3434/scve
 license: PolyForm-Internal-Use-1.0.0
 contents:
-  - src: ${BINARY}
+  - src: packaging/.build/scve
     dst: /usr/bin/scve
     file_info:
       mode: 0755

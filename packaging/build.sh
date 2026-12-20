@@ -12,7 +12,8 @@ for arch in amd64 arm64; do
   cp LICENSE README.md README.ko.md README.ja.md "$work/$name/"
   tar -C "$work" -czf "$out/$name.tar.gz" "$name"
   for fmt in deb rpm; do
-    VERSION=$version ARCH=$arch BINARY="$work/$name/scve" nfpm package --config packaging/nfpm.yaml --packager $fmt --target "$out/"
+    mkdir -p packaging/.build && cp "$work/$name/scve" packaging/.build/scve
+    VERSION=$version ARCH=$arch nfpm package --config packaging/nfpm.yaml --packager $fmt --target "$out/"
   done
 done
 name="scve_${version}_windows_amd64"
@@ -20,5 +21,6 @@ mkdir -p "$work/$name"
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$work/$name/scve.exe" ./cmd/scve
 cp LICENSE README.md README.ko.md README.ja.md "$work/$name/"
 (cd "$work" && zip -qr "$out/$name.zip" "$name")
+rm -rf packaging/.build
 (cd "$out" && sha256sum * > SHA256SUMS)
 ls -la "$out"

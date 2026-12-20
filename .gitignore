@@ -13,3 +13,4 @@ coverage.*
 
 # Local test harnesses
 _lab/
+packaging/.build/
