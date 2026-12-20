@@ -1,0 +1,114 @@
+name: Linux distributions
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Compile scve and internal tests
+        id: compile
+        run: bash test/distros/build.sh "$RUNNER_TEMP/bin" 2>&1 | tee "$RUNNER_TEMP/build.log"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: scve-linux-amd64
+          path: ${{ runner.temp }}/bin
+          if-no-files-found: error
+          retention-days: 2
+      - if: always()
+        run: |
+          {
+            echo '| Step | Result |'
+            echo '|---|---|'
+            echo '| Compile | ${{ steps.compile.outcome }} |'
+            echo '| Upload binaries | ${{ steps.upload.outcome }} |'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: distro-build-log
+          path: ${{ runner.temp }}/build.log
+
+  distro:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: debian-12, image: 'debian:12', expect: supported}
+          - {name: debian-13, image: 'debian:13', expect: supported}
+          - {name: ubuntu-22.04, image: 'ubuntu:22.04', expect: supported}
+          - {name: ubuntu-24.04, image: 'ubuntu:24.04', expect: supported}
+          - {name: ubuntu-26.04, image: 'ubuntu:26.04', expect: supported}
+          - {name: alma-8, image: 'almalinux:8', expect: supported}
+          - {name: alma-9, image: 'almalinux:9', expect: supported}
+          - {name: alma-10, image: 'almalinux:10', expect: supported}
+          - {name: rocky-8, image: 'rockylinux/rockylinux:8', expect: supported}
+          - {name: rocky-9, image: 'rockylinux/rockylinux:9', expect: supported}
+          - {name: rocky-10, image: 'rockylinux/rockylinux:10', expect: supported}
+          - {name: ubi-9, image: redhat/ubi9, expect: supported}
+          - {name: fedora-44, image: 'fedora:44', expect: unsupported}
+          - {name: oracle-9, image: 'oraclelinux:9', expect: unsupported}
+    name: ${{ matrix.name }} (${{ matrix.expect }})
+    env:
+      IMAGE: ${{ matrix.image }}
+      EXPECT: ${{ matrix.expect }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: scve-linux-amd64
+          path: ${{ runner.temp }}/bin
+      - name: Start systemd
+        id: boot
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/results"
+          bash test/distros/boot.sh 2>&1 | tee "$RUNNER_TEMP/results/boot.log"
+      - name: Run internal tests
+        id: tests
+        run: docker exec -u 0 scve-test bash /src/test/distros/tests.sh
+      - name: Test scve on the running system
+        id: e2e
+        run: docker exec -u 0 scve-test bash /src/test/distros/e2e.sh "$EXPECT"
+      - name: Summarize and stop container
+        if: always()
+        run: |
+          logs="$RUNNER_TEMP/results"
+          mkdir -p "$logs"
+          docker logs scve-test > "$logs/systemd.log" 2>&1 || true
+          docker rm -f scve-test || true
+          {
+            echo "### $IMAGE ($EXPECT)"
+            echo '| Step | Result |'
+            echo '|---|---|'
+            echo '| Boot systemd | ${{ steps.boot.outcome }} |'
+            echo '| Internal tests | ${{ steps.tests.outcome }} |'
+            echo '| End to end | ${{ steps.e2e.outcome }} |'
+            if [[ -f "$logs/steps.md" ]]; then cat "$logs/steps.md"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: scve-logs-${{ matrix.name }}
+          path: ${{ runner.temp }}/results
+          retention-days: 7
