@@ -2,12 +2,14 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
-import { useRole, useToast } from '../context';
+import { useManager, useRole, useToast } from '../context';
 import { canAdminister, canWrite } from '../permissions';
 import { navigate, pathFor } from '../router';
 import { errorText, formatUtc, parseTime, rank, relativeTime } from '../format';
 import { countsByHost, emptyCounts, isStale, teamLabel, useTeams } from '../lookups';
 import type { Finding, Host, HostDetail } from '../types';
+import { AutoUpdates, PlanLink } from '../components/Patch';
+import { reasonText } from '../patch';
 import { Icon } from '../components/Icon';
 import {
   DueBadge,
@@ -24,7 +26,6 @@ import {
   ErrorState,
   FormError,
   Loading,
-  M3Action,
   PageHeader,
   SidePanel,
   SortHeader,
@@ -36,7 +37,7 @@ type Sort = { key: SortKey; dir: 'ascending' | 'descending' };
 
 export function AssetsScreen({ hostId }: { hostId: string }) {
   const { t } = useI18n();
-  const hosts = useApi<Host[]>('/hosts');
+  const { hosts } = useManager();
   const open = useApi<Finding[]>('/findings.json?status=open');
   const teams = useTeams();
   const [search, setSearch] = useState('');
@@ -261,7 +262,6 @@ function HostPanel({
   const detail = useApi<HostDetail>(`/hosts/${hostId}`);
   const groupId = useId();
   const teamId = useId();
-  const autoId = useId();
   const [group, setGroup] = useState('');
   const [owner, setOwner] = useState('');
   const [busy, setBusy] = useState(false);
@@ -379,25 +379,39 @@ function HostPanel({
               </div>
             </section>
 
-            <section className="toggle-row" aria-labelledby={`${autoId}-label`}>
-              <div className="toggle-text">
-                <span className="form-label" id={`${autoId}-label`}>
-                  {t('panelAutoPatchLabel')}
-                </span>
-                <span className="form-hint">{t('panelAutoPatchHint')}</span>
-                <span className="m3-note">
-                  <Icon name="lock" size={12} />
-                  <span>{t('m3Note')}</span>
-                </span>
+            <section>
+              <h3 className="panel-section-title">{t('patchInfo')}</h3>
+              <div className="kv-grid">
+                {([
+                  ['allowPatch', h.patch?.allow_patch],
+                  ['stateful', h.patch?.stateful],
+                  ['rebootRequired', h.reboot_required],
+                ] as const).map(([key, value]) => <div key={key} className="meta-item">
+                  <span className="meta-label">{t(key)}</span>
+                  <span className="meta-value">{t(value === undefined ? 'locationUnknown' : value ? 'yesValue' : 'noValue')}</span>
+                </div>)}
+                <div className="meta-item">
+                  <span className="meta-label">{t('patchEngine')}</span>
+                  <span className="meta-value mono">{h.patch?.engine === 'none' ? t('noEngine') : h.patch?.engine || t('dash')}</span>
+                </div>
+                <div className="meta-item">
+                  <span className="meta-label">{t('autoUpdates')}</span>
+                  <span className="meta-value mono"><AutoUpdates names={h.auto_updates} /></span>
+                </div>
               </div>
-              <label className="switch">
-                <input type="checkbox" role="switch" checked={false} disabled readOnly aria-labelledby={`${autoId}-label`} />
-                <span>{t('disabled')}</span>
-              </label>
+              <p className="form-hint">{t('agentOnly')}</p>
+              {!!h.auto_updates?.length && <div className="policy-rule-note">{t('plan.note.autoUpdates')}</div>}
+              <h3 className="panel-section-title">{t('held')} ({h.holds?.length ?? 0})</h3>
+              {h.holds?.map(x => <div className="panel-item" key={x.id}>
+                <strong>{x.package} · {reasonText(x.reason, t)}</strong>
+                <span>{formatUtc(x.created_at)}</span>
+                {x.plan_id && <PlanLink id={x.plan_id} host={h.id} timeline />}
+              </div>)}
+              <div className="rollback-actions">
+                <button className="btn btn-sm" onClick={() => navigate(pathFor('rollbacks'))}>{t('navRollbacks')}</button>
+                <button className="btn btn-sm" onClick={() => navigate(pathFor('policy'))}>{t('navPolicy')}</button>
+              </div>
             </section>
-            <div>
-              <M3Action label={t('panelRollback')} icon="rollback" />
-            </div>
 
             {writable ? (
               <section>

@@ -70,6 +70,9 @@ export interface Host {
   os: string;
   ecosystem: string;
   agent_version: string;
+  patch?: { allow_patch: boolean; stateful: boolean; engine: string };
+  reboot_required?: boolean;
+  auto_updates?: string[];
   last_seen: string;
 }
 
@@ -93,6 +96,7 @@ export interface Repo {
 }
 
 export interface HostDetail extends Host {
+  holds?: Hold[];
   packages: Package[] | null;
   repos: Repo[] | null;
   findings: Finding[] | null;
@@ -201,4 +205,93 @@ export interface AuditEvent {
   action: string;
   target: string;
   detail?: string;
+}
+
+export type PlanState = 'needs-approval' | 'approved' | 'running' | 'done' | 'paused' | 'halted'
+  | 'rejected' | 'stopped' | 'expired' | 'superseded';
+export type HostState = 'pending' | 'sent' | 'running' | 'done' | 'rolled-back' | 'failed' | 'refused' | 'lost' | 'skipped';
+
+export interface PlanHost {
+  host_id: number;
+  hostname: string;
+  ring: number;
+  state: HostState;
+  auto_updates?: string[];
+  reason?: string;
+  job_id?: string;
+  tx_id?: string;
+  updated_at: string;
+  targets?: { name: string; arch: string; version: string }[];
+}
+
+export interface Hold {
+  id: number;
+  host_id: number;
+  hostname?: string;
+  plan_id?: number | null;
+  package: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface JobEvent {
+  time: string;
+  host_id: number;
+  job_id: string;
+  step: string;
+  status: string;
+  detail?: string;
+  detail_key?: string;
+  params?: string[] | null;
+}
+
+export interface Plan {
+  id: number;
+  group: string;
+  ecosystem: string;
+  package: string;
+  target_version: string;
+  priority: Priority;
+  state: PlanState;
+  reason?: string;
+  notes?: string[];
+  created_at: string;
+  updated_at: string;
+  approved_by?: string;
+  approved_by_kind?: 'user' | 'policy';
+  approved_at?: string;
+  start_after?: string;
+  rings: number[][];
+  hosts: PlanHost[];
+  events?: JobEvent[];
+  holds?: Hold[];
+  audit?: AuditEvent[];
+}
+
+export type Mode = 'auto' | 'approval' | 'off';
+export interface HealthCheck {
+  kind: 'unit' | 'port' | 'http' | 'error_rate';
+  unit?: string;
+  addr?: string;
+  url?: string;
+  insecure?: boolean;
+  max_pct?: number;
+}
+
+export interface GroupPolicy {
+  window?: { days: string[]; start: string; end: string; tz: string };
+  canary_hosts?: string[];
+  max_parallel?: number;
+  by_priority?: Partial<Record<Priority, Mode>>;
+  checks?: HealthCheck[];
+}
+
+export interface PatchPolicy {
+  by_priority: Record<Priority, Mode>;
+  canary: number;
+  rings: number[];
+  soak?: string;
+  external?: boolean;
+  checks?: HealthCheck[];
+  groups?: Record<string, GroupPolicy>;
 }

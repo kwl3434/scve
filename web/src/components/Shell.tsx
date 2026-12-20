@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n, type MessageKey } from '../i18n';
-import { useSession } from '../context';
+import { ManagerContext, useSession, type PolicyDraft } from '../context';
 import { useApi } from '../hooks';
 import { canView, asRole, type Screen } from '../permissions';
 import { navigate, pathFor, type Route } from '../router';
 import { ROLE_KEYS } from '../keys';
 import { formatUtc, parseTime } from '../format';
 import type { Theme } from '../theme';
-import type { Today, VulnDB } from '../types';
+import type { Hold, Host, Plan, Today, VulnDB } from '../types';
 import { Icon } from './Icon';
 import { TopControls } from './Controls';
-import { Modal } from './ui';
+import { useEmergencyStop } from './EmergencyStop';
+import { SidePanel } from './ui';
 
 interface NavItem {
   screen: Screen;
@@ -23,15 +24,24 @@ export const NAV_ITEMS: NavItem[] = [
   { screen: 'today', label: 'navToday', short: 'mobileToday', icon: 'today' },
   { screen: 'risk', label: 'navRisk', short: 'mobileRisk', icon: 'risk' },
   { screen: 'cve', label: 'navCve', short: 'mobileCve', icon: 'cve' },
-  { screen: 'upgrades', label: 'navUpgrades', short: 'navUpgrades', icon: 'upgrades' },
+  { screen: 'approvals', label: 'navApprovals', short: 'mobileApprovals', icon: 'check' },
+  { screen: 'rollouts', label: 'navRollouts', short: 'mobileRollouts', icon: 'upgrades' },
+  { screen: 'rollbacks', label: 'navRollbacks', short: 'mobileRollbacks', icon: 'rollback' },
   { screen: 'assets', label: 'navAssets', short: 'mobileAssets', icon: 'assets' },
   { screen: 'repos', label: 'navRepos', short: 'navRepos', icon: 'repos' },
+  { screen: 'policy', label: 'navPolicy', short: 'navPolicy', icon: 'admin' },
+  { screen: 'upgrades', label: 'navUpgrades', short: 'navUpgrades', icon: 'upgrades' },
   { screen: 'exceptions', label: 'navExceptions', short: 'navExceptions', icon: 'exceptions' },
   { screen: 'admin', label: 'navAdmin', short: 'navAdmin', icon: 'admin' },
   { screen: 'audit', label: 'navAudit', short: 'navAudit', icon: 'audit' },
 ];
 
-const MOBILE_TABS: Screen[] = ['today', 'risk', 'cve', 'assets'];
+const NAV_GROUPS: { label: MessageKey; screens: Screen[] }[] = [
+  { label: 'navGroupOverview', screens: ['today', 'risk', 'cve'] },
+  { label: 'navGroupPatching', screens: ['approvals', 'rollouts', 'rollbacks'] },
+  { label: 'navGroupInventory', screens: ['assets', 'repos', 'policy'] },
+];
+const MOBILE_TABS: Screen[] = ['today', 'approvals', 'rollouts', 'rollbacks'];
 
 // scve mark: a worker's hard hat over a shield with a check (docs/brand/mark.svg).
 export function BrandMark({ size }: { size: number }) {
@@ -80,12 +90,20 @@ export function Shell({
   const { t } = useI18n();
   const { session, signOut } = useSession();
   const role = asRole(session.role);
+  const emergency = useEmergencyStop();
   const today = useApi<Today>('/today');
+  const hosts = useApi<Host[]>('/hosts');
+  const plans = useApi<Plan[]>('/plans', 15000);
+  const holds = useApi<Hold[]>('/holds', 30000);
+  const [policyDraft, setPolicyDraft] = useState<PolicyDraft>();
   const vulndb = useApi<VulnDB>('/vulndb');
   const [moreOpen, setMoreOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const first = useRef(true);
   const reloadToday = today.reload;
+  const reloadHosts = hosts.reload;
+  const reloadPlans = plans.reload;
+  const reloadHolds = holds.reload;
 
   // Refresh badge counts and move focus to the new screen on navigation.
   useEffect(() => {
@@ -94,19 +112,41 @@ export function Shell({
       return;
     }
     reloadToday();
+    reloadHosts();
+    reloadPlans();
+    reloadHolds();
     mainRef.current?.focus();
-  }, [route.screen, reloadToday]);
+  }, [route.screen, route.param, reloadToday, reloadHosts, reloadPlans, reloadHolds]);
 
   const items = NAV_ITEMS.filter((n) => canView(session.role, n.screen));
   const counts = today.data?.counts;
-  const todayCount = counts ? counts.urgent_open + counts.past_due + counts.waiting_import + counts.exceptions_expiring : 0;
-  const importCount = counts ? counts.waiting_import : 0;
-  const badgeFor = (s: Screen): { n: number; cls: string } | null => {
-    if (!counts) return null;
-    if (s === 'today') return { n: todayCount, cls: todayCount > 0 ? 'is-urgent' : '' };
-    if (s === 'repos') return { n: importCount, cls: importCount > 0 ? 'is-warn' : '' };
-    return null;
+  const list = plans.error ? [] : plans.data ?? [];
+  const pending = list.filter(p => p.state === 'needs-approval').length;
+  const halted = list.filter(p => p.state === 'halted').length;
+  const activeRollouts = halted + list.filter(p => p.state === 'running' || p.state === 'paused').length;
+  const open = holds.error ? 0 : holds.data?.length ?? 0;
+  const imports = counts?.waiting_import ?? 0;
+  const todayCount = counts ? counts.urgent_open + counts.past_due + imports + counts.exceptions_expiring + pending + open : 0;
+  const badges: Partial<Record<Screen, { n: number | '!'; cls: string; hint?: string }>> = {
+    today: { n: todayCount, cls: 'is-urgent' },
+    approvals: { n: pending, cls: 'is-info' },
+    rollouts: { n: activeRollouts, cls: halted ? 'is-urgent' : 'is-info', hint: halted ? t('navHalted', { n: halted }) : undefined },
+    rollbacks: { n: open, cls: 'is-urgent' },
+    assets: { n: hosts.data?.length ?? 0, cls: '' },
+    repos: { n: imports, cls: 'is-warn' },
+    policy: { n: policyDraft ? '!' : 0, cls: 'is-warn', hint: t('unsaved') },
   };
+
+  function badgeFor(screen: Screen, mobile = false) {
+    const badge = badges[screen];
+    if (!badge?.n) return null;
+    const count = mobile && typeof badge.n === 'number' && badge.n > 99 ? '99+' : badge.n;
+    return <>
+      <span className={`${mobile ? 'mobile-nav-dot' : 'nav-badge'} ${badge.cls}`}
+        title={badge.hint} aria-hidden={mobile || badge.n === '!'}>{count}</span>
+      {badge.hint && <span className="sr-only">{badge.hint}</span>}
+    </>;
+  }
 
   const go = (s: Screen) => {
     setMoreOpen(false);
@@ -118,6 +158,17 @@ export function Shell({
   const roleLabel = role ? t(ROLE_KEYS[role]) : session.role;
   const moreItems = items.filter((n) => !MOBILE_TABS.includes(n.screen));
   const moreActive = moreItems.some((n) => n.screen === route.screen);
+  const extra = items.filter(item => !NAV_GROUPS.some(group => group.screens.includes(item.screen)));
+
+  const navButton = (item: NavItem) => (
+    <button key={item.screen} type="button" className="nav-item"
+      aria-current={route.screen === item.screen ? 'page' : undefined}
+      onClick={() => go(item.screen)}>
+      <Icon name={item.icon} size={16} />
+      <span className="nav-item-label">{t(item.label)}</span>
+      {badgeFor(item.screen)}
+    </button>
+  );
 
   return (
     <>
@@ -138,22 +189,13 @@ export function Shell({
             </div>
           </div>
           <nav className="sidebar-nav" aria-label={t('navAriaMain')}>
-            {items.map((item) => {
-              const badge = badgeFor(item.screen);
-              return (
-                <button
-                  key={item.screen}
-                  type="button"
-                  className="nav-item"
-                  aria-current={route.screen === item.screen ? 'page' : undefined}
-                  onClick={() => go(item.screen)}
-                >
-                  <Icon name={item.icon} size={16} />
-                  <span className="nav-item-label">{t(item.label)}</span>
-                  {badge ? <span className={`nav-badge ${badge.cls}`}>{badge.n}</span> : null}
-                </button>
-              );
-            })}
+            {NAV_GROUPS.map(group => (
+              <div className="nav-group" role="group" aria-label={t(group.label)} key={group.label}>
+                <div className="nav-group-label">{t(group.label)}</div>
+                {items.filter(item => group.screens.includes(item.screen)).map(navButton)}
+              </div>
+            ))}
+            <div className="nav-extra">{extra.map(navButton)}</div>
           </nav>
           <div className="sidebar-footer">
             <div className="sidebar-status-row">
@@ -207,6 +249,7 @@ export function Shell({
               </div>
             </div>
             <div className="topbar-controls">
+              {emergency.button}
               <TopControls theme={theme} onToggleTheme={onToggleTheme} />
               <button type="button" className="btn-icon-text hide-mobile" onClick={signOut}>
                 <Icon name="signOut" size={15} />
@@ -216,7 +259,10 @@ export function Shell({
           </header>
 
           <main id="main-content" className="main-content" tabIndex={-1} ref={mainRef}>
-            {children}
+            {emergency.banner}
+            <ManagerContext.Provider value={{ today, hosts, plans, holds, policyDraft, setPolicyDraft }}>
+              {children}
+            </ManagerContext.Provider>
           </main>
         </div>
       </div>
@@ -224,7 +270,6 @@ export function Shell({
       <nav className="mobile-nav" aria-label={t('navAriaMobile')}>
         {MOBILE_TABS.filter((s) => canView(session.role, s)).map((s) => {
           const item = NAV_ITEMS.find((n) => n.screen === s) as NavItem;
-          const badge = s === 'today' && todayCount > 0 ? todayCount : 0;
           return (
             <button
               key={s}
@@ -235,11 +280,7 @@ export function Shell({
             >
               <Icon name={item.icon} size={20} />
               <span className="mobile-nav-label">{t(item.short)}</span>
-              {badge ? (
-                <span className="mobile-nav-dot" aria-hidden="true">
-                  {badge > 99 ? '99+' : badge}
-                </span>
-              ) : null}
+              {badgeFor(s, true)}
             </button>
           );
         })}
@@ -248,37 +289,21 @@ export function Shell({
           className="mobile-nav-item"
           aria-current={moreActive ? 'page' : undefined}
           aria-haspopup="dialog"
+          aria-expanded={moreOpen}
           onClick={() => setMoreOpen(true)}
         >
           <Icon name="more" size={20} />
           <span className="mobile-nav-label">{t('mobileMore')}</span>
-          {importCount > 0 ? (
-            <span className="mobile-nav-dot" aria-hidden="true">
-              {importCount > 99 ? '99+' : importCount}
-            </span>
-          ) : null}
+          {badgeFor(policyDraft ? 'policy' : 'repos', true)}
         </button>
       </nav>
 
       {moreOpen ? (
-        <Modal title={t('moreTitle')} onClose={() => setMoreOpen(false)}>
+        <SidePanel title={t('moreTitle')} onClose={() => setMoreOpen(false)}>
           <div className="more-list">
-            {moreItems.map((item) => {
-              const badge = badgeFor(item.screen);
-              return (
-                <button
-                  key={item.screen}
-                  type="button"
-                  className="nav-item"
-                  aria-current={route.screen === item.screen ? 'page' : undefined}
-                  onClick={() => go(item.screen)}
-                >
-                  <Icon name={item.icon} size={16} />
-                  <span className="nav-item-label">{t(item.label)}</span>
-                  {badge ? <span className={`nav-badge ${badge.cls}`}>{badge.n}</span> : null}
-                </button>
-              );
-            })}
+            {moreItems.filter(item => !extra.includes(item)).map(navButton)}
+            <hr className="more-divider" />
+            {extra.map(navButton)}
             <hr className="more-divider" />
             <button
               type="button"
@@ -292,7 +317,7 @@ export function Shell({
               <span className="nav-item-label">{t('signOut')}</span>
             </button>
           </div>
-        </Modal>
+        </SidePanel>
       ) : null}
     </>
   );

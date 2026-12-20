@@ -1,5 +1,29 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Session } from './types';
+import type { Loaded } from './hooks';
+import type { Hold, Host, PatchPolicy, Plan, Session, Today } from './types';
+
+export interface PolicyDraft {
+  policy: PatchPolicy;
+  rings: string;
+}
+
+// The rail, mobile tabs and lists share the same role-scoped responses.
+interface ManagerData {
+  today: Loaded<Today>;
+  hosts: Loaded<Host[]>;
+  plans: Loaded<Plan[]>;
+  holds: Loaded<Hold[]>;
+  policyDraft?: PolicyDraft;
+  setPolicyDraft: (draft?: PolicyDraft) => void;
+}
+
+export const ManagerContext = createContext<ManagerData | null>(null);
+
+export function useManager() {
+  const data = useContext(ManagerContext);
+  if (!data) throw new Error('useManager outside ManagerContext');
+  return data;
+}
 
 export interface SessionValue {
   session: Session;

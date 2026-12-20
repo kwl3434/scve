@@ -1,0 +1,1 @@
+{"by_priority":{"high":"approval","normal":"approval","urgent":"approval"},"canary":1,"soak":"30s","rings":[100],"external":true,"groups":{"lab":{"max_parallel":5,"canary_hosts":["ubuntu-a"]}}}

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useApi } from './hooks';
-import { useRole } from './context';
+import { useManager, useRole } from './context';
 import { canReadAdminData } from './permissions';
 import { parseTime } from './format';
 import type { MessageKey, Vars } from './i18n';
@@ -26,7 +26,7 @@ export function teamLabel(id: number | null | undefined, names: Map<number, stri
 }
 
 export function useHosts() {
-  const res = useApi<Host[]>('/hosts');
+  const { hosts: res } = useManager();
   const byId = useMemo(() => {
     const m = new Map<number, Host>();
     for (const h of res.data ?? []) m.set(h.id, h);

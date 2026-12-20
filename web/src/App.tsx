@@ -17,6 +17,9 @@ import { AssetsScreen } from './screens/Assets';
 import { ReposScreen } from './screens/Repos';
 import { ExceptionsScreen } from './screens/Exceptions';
 import { AdminScreen } from './screens/Admin';
+import { PlansScreen, RolloutDetail } from './screens/Plans';
+import { RollbacksScreen } from './screens/Rollbacks';
+import { PatchPolicyScreen } from './screens/PatchPolicy';
 import { AuditScreen } from './screens/Audit';
 
 function ScreenFor({ route, role, lang }: { route: Route; role: string; lang: Lang }) {
@@ -30,6 +33,14 @@ function ScreenFor({ route, role, lang }: { route: Route; role: string; lang: La
       return <CveScreen cveId={route.param} />;
     case 'upgrades':
       return <UpgradesScreen />;
+    case 'approvals':
+      return <PlansScreen key="approvals" approvals />;
+    case 'rollouts':
+      return route.param ? <RolloutDetail key={route.param} id={route.param} /> : <PlansScreen key="rollouts" />;
+    case 'rollbacks':
+      return <RollbacksScreen />;
+    case 'policy':
+      return <PatchPolicyScreen />;
     case 'assets':
       return <AssetsScreen hostId={route.param} />;
     case 'repos':

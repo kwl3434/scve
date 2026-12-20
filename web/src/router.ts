@@ -8,7 +8,7 @@ export interface Route {
   param: string;
 }
 
-const SCREENS: Screen[] = ['today', 'risk', 'cve', 'upgrades', 'assets', 'repos', 'exceptions', 'admin', 'audit'];
+const SCREENS: Screen[] = ['today', 'risk', 'cve', 'upgrades', 'approvals', 'rollouts', 'rollbacks', 'policy', 'assets', 'repos', 'exceptions', 'admin', 'audit'];
 
 export function parsePath(pathname: string): Route {
   const parts = pathname.split('/').filter(Boolean);

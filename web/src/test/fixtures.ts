@@ -88,6 +88,10 @@ export const vulndb = {
 
 /** Routes every signed-in screen shell needs, plus the Today screen. */
 export const shellRoutes = {
+  'GET /plans': { body: [] },
+  'GET /holds': { body: [] },
+  'GET /policy': { body: { by_priority: { urgent: 'approval', high: 'approval', normal: 'off' }, rings: [10, 50, 100], canary: 1, external: false } },
+  'GET /emergency-stop': { body: { on: false } },
   'GET /today': { body: today },
   'GET /vulndb': { body: vulndb },
   'GET /hosts': { body: hosts },

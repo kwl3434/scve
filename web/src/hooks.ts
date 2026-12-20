@@ -6,6 +6,7 @@ export interface Loaded<T> {
   error: ApiError | null;
   loading: boolean;
   reload: () => void;
+  replace: (data: T) => void;
 }
 
 function toApiError(e: unknown): ApiError {
@@ -13,7 +14,7 @@ function toApiError(e: unknown): ApiError {
 }
 
 /** GETs a path; pass null to skip (for example when the role cannot read it). */
-export function useApi<T>(path: string | null): Loaded<T> {
+export function useApi<T>(path: string | null, refreshMs = 0): Loaded<T> {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState<boolean>(path !== null);
@@ -47,5 +48,14 @@ export function useApi<T>(path: string | null): Loaded<T> {
   }, [path, tick]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
-  return { data, error, loading, reload };
+  useEffect(() => {
+    if (!path || !refreshMs || loading) return;
+    const timer = window.setTimeout(reload, refreshMs);
+    window.addEventListener('focus', reload);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', reload);
+    };
+  }, [path, refreshMs, loading, reload, tick]);
+  return { data, error, loading, reload, replace: setData };
 }

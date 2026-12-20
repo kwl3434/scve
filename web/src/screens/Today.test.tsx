@@ -13,7 +13,7 @@ async function openToday(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Today', () => {
-  it('shows the four action cards with counts from /today', async () => {
+  it('shows the original four action cards with counts from /today', async () => {
     await openToday();
     const urgent = await screen.findByRole('article', { name: 'Urgent open' });
     expect(within(urgent).getByText('3')).toBeTruthy();
@@ -33,6 +33,14 @@ describe('Today', () => {
     expect(await screen.findByText('Items that need your attention across 2 managed Linux hosts.')).toBeTruthy();
   });
 
+  it('jumps directly to past-due assets from the Today card', async () => {
+    await openToday({ 'GET /trends': { body: { daily: [] } }, 'GET /teams': { body: [] }, 'GET /settings': { body: {} } });
+    fireEvent.click(await screen.findByRole('button', { name: 'View past due' }));
+    await screen.findByRole('heading', { name: 'Past-due assets' });
+    expect(window.location.hash).toBe('#past-due-section');
+    expect(document.activeElement?.id).toBe('past-due-section');
+  });
+
   it('groups urgent work by upgrade with KEV, CVE and host counts', async () => {
     await openToday();
     expect(await screen.findByText('openssl → 3.0.15-1~deb12u1')).toBeTruthy();
@@ -46,13 +54,9 @@ describe('Today', () => {
     expect(screen.getByRole('button', { name: 'CVE-2024-0002' })).toBeTruthy();
   });
 
-  it('shows the M3 patch action as disabled with a note', async () => {
+  it('explains when there is no active plan', async () => {
     await openToday();
-    const patch = await screen.findByRole('button', { name: 'Start patch' });
-    expect((patch as HTMLButtonElement).disabled).toBe(true);
-    const noteId = patch.getAttribute('aria-describedby');
-    expect(noteId).toBeTruthy();
-    expect(document.getElementById(noteId as string)?.textContent).toBe('Coming in a later version');
+    expect(await screen.findByText(/No active plan/)).toBeTruthy();
   });
 
   it('filters the queue and shows an empty state when nothing matches', async () => {

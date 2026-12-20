@@ -124,6 +124,13 @@ export function RiskScreen() {
   const teams = useTeams();
   const daily = trends.data?.daily ?? [];
   const [index, setIndex] = useState(-1);
+  useEffect(() => {
+    if (window.location.hash === '#past-due-section' && !open.loading && !trends.loading) {
+      const section = document.getElementById('past-due-section');
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView?.();
+    }
+  }, [open.loading, trends.loading]);
 
   useEffect(() => {
     if (daily.length > 0) setIndex(daily.length - 1);
@@ -294,7 +301,7 @@ export function RiskScreen() {
         </div>
       </section>
 
-      <section className="surface-card" aria-labelledby="past-due-heading">
+      <section className="surface-card" id="past-due-section" tabIndex={-1} aria-labelledby="past-due-heading">
         <div className="card-header">
           <div>
             <h2 className="card-title" id="past-due-heading">

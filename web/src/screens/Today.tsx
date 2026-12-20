@@ -3,9 +3,11 @@ import { useI18n, type MessageKey } from '../i18n';
 import { useApi } from '../hooks';
 import { navigate, pathFor } from '../router';
 import type { Screen } from '../permissions';
-import type { Finding, Host, Today } from '../types';
+import type { Finding } from '../types';
+import { useManager } from '../context';
 import { buildUpgradeInfo, matchesSearch, sortUpgrades, upgradeKey } from '../upgrades';
 import { Icon } from '../components/Icon';
+import { useUpgradePlans } from '../components/UpgradePlan';
 import { UpgradeRow } from '../components/UpgradeRow';
 import { EmptyState, ErrorState, Loading, PageHeader } from '../components/ui';
 
@@ -60,9 +62,9 @@ type Filter = 'all' | 'kev' | 'import' | 'ready';
 
 export function TodayScreen() {
   const { t } = useI18n();
-  const today = useApi<Today>('/today');
-  const hosts = useApi<Host[]>('/hosts');
+  const { today, hosts, holds } = useManager();
   const urgent = useApi<Finding[]>('/findings.json?status=open&priority=urgent');
+  const planData = useUpgradePlans(urgent.data);
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -84,6 +86,15 @@ export function TodayScreen() {
         { label: 'statUrgent', meta: 'statUrgentMeta', action: 'statUrgentBtn', value: counts.urgent_open, tone: 'tone-urgent', icon: 'shieldAlert', to: 'upgrades' },
         { label: 'statPastDue', meta: 'statPastDueMeta', action: 'statPastDueBtn', value: counts.past_due, tone: 'tone-urgent', icon: 'alert', to: 'risk' },
         { label: 'statImport', meta: 'statImportMeta', action: 'statImportBtn', value: counts.waiting_import, tone: 'tone-warn', icon: 'download', to: 'repos' },
+        ...(planData.plans.data && !planData.plans.error ? [{
+          label: 'statApprovals', meta: 'statApprovalsMeta', action: 'statApprovalsBtn',
+          value: planData.plans.data.filter(p => p.state === 'needs-approval').length,
+          tone: 'tone-warn', icon: 'check', to: 'approvals',
+        } as const] : []),
+        ...(holds.data && !holds.error ? [{
+          label: 'statRollbacks', meta: 'statRollbacksMeta', action: 'statRollbacksBtn',
+          value: holds.data.length, tone: 'tone-urgent', icon: 'rollback', to: 'rollbacks',
+        } as const] : []),
         { label: 'statExpiring', meta: 'statExpiringMeta', action: 'statExpiringBtn', value: counts.exceptions_expiring, tone: 'tone-info', icon: 'clock', to: 'exceptions' },
       ]
     : [];
@@ -113,6 +124,8 @@ export function TodayScreen() {
   return (
     <>
       <PageHeader title={t('todayTitle')} subtitle={t('todaySubtitle', { hosts: hosts.data?.length ?? 0 })} />
+      {holds.error && <ErrorState error={holds.error} onRetry={holds.reload} />}
+      {planData.plans.error && <ErrorState error={planData.plans.error} onRetry={planData.plans.reload} />}
       {today.error ? <ErrorState error={today.error} onRetry={today.reload} /> : null}
       {today.loading && !today.data ? <Loading /> : null}
       {counts ? (
@@ -126,7 +139,7 @@ export function TodayScreen() {
               tone={c.value > 0 ? c.tone : 'tone-ok'}
               icon={c.icon}
               action={t(c.action)}
-              onAction={() => navigate(pathFor(c.to))}
+              onAction={() => navigate(pathFor(c.to) + (c.to === 'risk' ? '#past-due-section' : ''))}
             />
           ))}
         </section>
@@ -182,6 +195,7 @@ export function TodayScreen() {
                   <UpgradeRow
                     key={k}
                     upgrade={u}
+                    planData={planData}
                     info={info.get(k)}
                     expanded={!!expanded[k]}
                     onToggle={() => setExpanded((e) => ({ ...e, [k]: !e[k] }))}

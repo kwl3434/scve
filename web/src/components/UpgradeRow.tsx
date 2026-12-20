@@ -5,15 +5,17 @@ import type { Upgrade } from '../types';
 import type { UpgradeInfo } from '../upgrades';
 import { DueBadge, EpssBadge, FixBadge, KevBadge, PriorityBadge } from './Badges';
 import { Icon } from './Icon';
-import { M3Action } from './ui';
+import { UpgradePlan, type useUpgradePlans } from './UpgradePlan';
 
 export function UpgradeRow({
   upgrade: u,
+  planData,
   info,
   expanded,
   onToggle,
 }: {
   upgrade: Upgrade;
+  planData: ReturnType<typeof useUpgradePlans>;
   info: UpgradeInfo | undefined;
   expanded: boolean;
   onToggle: () => void;
@@ -65,12 +67,8 @@ export function UpgradeRow({
               <Icon name="download" size={13} />
               <span>{t('btnQueueImport')}</span>
             </button>
-          ) : (
-            <M3Action
-              label={t('btnStartPatch')}
-              className={`btn-sm ${u.priority === 'urgent' ? 'btn-urgent' : 'btn-primary'}`}
-            />
-          )}
+          ) : null}
+          <UpgradePlan upgrade={u} data={planData} />
           <button type="button" className="btn btn-sm" aria-expanded={expanded} onClick={onToggle}>
             <Icon name={expanded ? 'chevDown' : 'chevRight'} size={13} />
             <span>{expanded ? t('btnCollapse') : t('btnExpand', { n: cves.length })}</span>

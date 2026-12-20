@@ -85,27 +85,6 @@ export function ReadOnlyNote() {
   );
 }
 
-/**
- * An action that arrives in M3 (patching, blocking, auto-patch, rollback):
- * visible, disabled, and explained with a visible note.
- */
-export function M3Action({ label, className = '', icon }: { label: string; className?: string; icon?: string }) {
-  const { t } = useI18n();
-  const noteId = useId();
-  return (
-    <span className="m3-action">
-      <button type="button" className={`btn ${className}`} disabled aria-describedby={noteId}>
-        {icon ? <Icon name={icon} size={13} /> : null}
-        <span>{label}</span>
-      </button>
-      <span className="m3-note" id={noteId}>
-        <Icon name="lock" size={12} />
-        <span>{t('m3Note')}</span>
-      </span>
-    </span>
-  );
-}
-
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 

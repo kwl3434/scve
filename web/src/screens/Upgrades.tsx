@@ -3,6 +3,7 @@ import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import type { Finding, Priority, Upgrade } from '../types';
 import { buildUpgradeInfo, matchesSearch, sortUpgrades, upgradeKey } from '../upgrades';
+import { useUpgradePlans } from '../components/UpgradePlan';
 import { UpgradeRow } from '../components/UpgradeRow';
 import { EmptyState, ErrorState, Loading, PageHeader } from '../components/ui';
 
@@ -12,6 +13,7 @@ export function UpgradesScreen() {
   const { t } = useI18n();
   const upgrades = useApi<Upgrade[]>('/upgrades');
   const open = useApi<Finding[]>('/findings.json?status=open');
+  const planData = useUpgradePlans(open.data);
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -78,6 +80,7 @@ export function UpgradesScreen() {
                   <UpgradeRow
                     key={k}
                     upgrade={u}
+                    planData={planData}
                     info={info.get(k)}
                     expanded={!!expanded[k]}
                     onToggle={() => setExpanded((e) => ({ ...e, [k]: !e[k] }))}

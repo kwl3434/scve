@@ -1,17 +1,18 @@
 import { useId, useMemo, useState, type FormEvent } from 'react';
 import { useI18n } from '../i18n';
+import { useManager, useRole } from '../context';
 import { useApi } from '../hooks';
-import { useRole } from '../context';
 import { canWrite } from '../permissions';
 import { navigate, pathFor } from '../router';
 import { parseTime, rank } from '../format';
 import { FIX_KEYS } from '../keys';
 import { teamLabel, useHosts, useTeams } from '../lookups';
 import type { CveDetail, Finding, Fix, Priority } from '../types';
+import { FindingPlans } from '../components/Patch';
 import { Icon } from '../components/Icon';
 import { DueBadge, EpssBadge, FixBadge, KevBadge, PriorityBadge, StatusBadge } from '../components/Badges';
 import { ExceptionModal } from '../components/ExceptionModal';
-import { EmptyState, ErrorState, Loading, M3Action, PageHeader } from '../components/ui';
+import { EmptyState, ErrorState, Loading, PageHeader } from '../components/ui';
 
 interface CveSummary {
   id: string;
@@ -131,6 +132,7 @@ function CveView({ cveId }: { cveId: string }) {
   const { t } = useI18n();
   const role = useRole();
   const writable = canWrite(role);
+  const { plans } = useManager();
   const detail = useApi<CveDetail>(`/cves/${encodeURIComponent(cveId)}`);
   const hosts = useHosts();
   const teams = useTeams();
@@ -228,8 +230,8 @@ function CveView({ cveId }: { cveId: string }) {
               </div>
             </div>
             <div className="cve-action-bar">
-              <M3Action label={t('btnEmergencyPatch')} className="btn-urgent" icon="urgent" />
-              <M3Action label={t('btnTempBlock')} className="btn-warn" icon="lock" />
+              <FindingPlans plans={plans.data} findings={detail.data.findings ?? []} />
+              <button className="btn" onClick={() => navigate(pathFor('upgrades'))}>{t('navUpgrades')}</button>
               {writable ? (
                 <button type="button" className="btn" onClick={() => setModal(true)}>
                   <Icon name="clock" size={14} />

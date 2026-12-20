@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, API_BASE, ApiError } from '../api';
 import { useI18n } from '../i18n';
+import { useManager } from '../context';
 import { useApi } from '../hooks';
 import { navigate, pathFor } from '../router';
 import type { Finding, Host, HostDetail, Repo, Upgrade } from '../types';
@@ -71,7 +72,7 @@ function useReportedRepos(hosts: Host[] | undefined) {
 
 export function ReposScreen() {
   const { t } = useI18n();
-  const hosts = useApi<Host[]>('/hosts');
+  const { hosts } = useManager();
   const imports = useApi<Upgrade[]>('/imports');
   const open = useApi<Finding[]>('/findings.json?status=open&fix=needs-import');
   const repos = useReportedRepos(hosts.data);

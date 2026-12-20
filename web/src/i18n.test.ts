@@ -4,6 +4,7 @@ import ko from './locales/ko.json';
 import ja from './locales/ja.json';
 import { ALL_DYNAMIC_KEYS } from './keys';
 import { initialLang, translate } from './i18n';
+import { eventText, stepText } from './patch';
 
 // Fails when any locale misses a key, has an extra key, an empty value or a
 // different set of {placeholders}, or when the code uses a key that no locale has.
@@ -38,6 +39,23 @@ function usedKeys(): Map<string, string> {
 }
 
 describe('locales', () => {
+  it('translates every agent refusal key and the job step in all locales', () => {
+    const reasons = [
+      'signature', 'machine-id', 'malformed', 'schema', 'id', 'replayed', 'not-yet-valid',
+      'expired', 'lifetime', 'sources', 'soak', 'allow-patch-off', 'no-engine', 'replay-list', 'notStarted',
+    ].map(suffix => 'job.reason.' + suffix);
+    reasons.push('patch.invalidConfig', 'patch.reason.invalid-target', 'patch.reason.no-targets', 'patch.reason.check-not-allowed');
+    for (const lang of ['en', 'ko', 'ja'] as const) {
+      const t = translate.bind(null, lang);
+      expect(stepText('job', t)).toBe(locales[lang]['patch.state.job']);
+      for (const key of reasons) {
+        const event = { host_id: 1, job_id: 'test', step: 'job', time: '', status: 'failed', detail_key: key };
+        expect(eventText(event, t)).toBe(locales[lang][key]);
+        expect(eventText(event, t)).not.toBe(key);
+      }
+    }
+  });
+
   for (const lang of ['ko', 'ja']) {
     it(`${lang} has exactly the English keys`, () => {
       const keys = Object.keys(locales[lang]);
