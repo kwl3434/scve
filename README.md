@@ -22,6 +22,25 @@ Dark theme: turning on the emergency stop (a banner appears on every page), a ro
 
 ![scve manager, dark theme](docs/media/manager-dark.gif)
 
+## Install
+
+Debian / Ubuntu:
+
+```sh
+curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
+sudo apt update && sudo apt install scve
+```
+
+RHEL / Rocky Linux / AlmaLinux:
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
+sudo dnf install scve
+```
+
+The package installs `/usr/bin/scve` and the systemd units `scve-agent.service` and `scve-server.service` (not enabled until you enroll the agent or create the first admin). Companies can copy the `.deb`/`.rpm` into their own internal repository and let scve update itself like any other package.
+
 ## Download
 
 Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](https://github.com/kwl3434/scve/releases) page, with `SHA256SUMS`.

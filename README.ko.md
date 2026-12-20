@@ -22,6 +22,25 @@ Ubuntu 24.04에서 실제로 돌린 화면입니다(시간은 줄였습니다). 
 
 ![scve 관리 화면, 어두운 테마](docs/media/manager-dark.gif)
 
+## 설치
+
+Debian / Ubuntu:
+
+```sh
+curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
+sudo apt update && sudo apt install scve
+```
+
+RHEL / Rocky Linux / AlmaLinux:
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
+sudo dnf install scve
+```
+
+패키지는 `/usr/bin/scve`와 서비스 `scve-agent.service`, `scve-server.service`를 설치합니다. 서비스는 에이전트를 등록하거나 첫 관리자를 만들기 전까지 켜지지 않습니다. 회사에서는 `.deb`/`.rpm` 파일을 내부 저장소에 올려 두고, scve 자체도 다른 패키지처럼 배포·업데이트할 수 있습니다.
+
 ## 내려받기
 
 리눅스(amd64, arm64)와 Windows(amd64)용 실행 파일은 [Releases](https://github.com/kwl3434/scve/releases)에 있습니다. `SHA256SUMS`로 파일이 맞는지 확인할 수 있습니다.

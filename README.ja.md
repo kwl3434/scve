@@ -22,6 +22,25 @@ Ubuntu 24.04 での実際の実行画面です（時間は短縮）。scve が�
 
 ![scve 管理画面、ダークテーマ](docs/media/manager-dark.gif)
 
+## インストール
+
+Debian / Ubuntu：
+
+```sh
+curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
+sudo apt update && sudo apt install scve
+```
+
+RHEL / Rocky Linux / AlmaLinux：
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
+sudo dnf install scve
+```
+
+パッケージは `/usr/bin/scve` と systemd ユニット `scve-agent.service`、`scve-server.service` をインストールします。ユニットはエージェントの登録または最初の管理者の作成まで有効になりません。社内リポジトリに `.deb`/`.rpm` を置けば、scve 自体も他のパッケージと同じように配布・更新できます。
+
 ## ダウンロード
 
 Linux（amd64、arm64）と Windows（amd64）向けの実行ファイルは [Releases](https://github.com/kwl3434/scve/releases) にあります。`SHA256SUMS` でファイルを確認できます。

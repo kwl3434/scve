@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   release:
@@ -35,3 +37,47 @@ jobs:
           pre=""
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease";; esac
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
+
+  # Adds the release's .deb/.rpm to the signed apt/yum repository on GitHub
+  # Pages. The tree is kept on the pkg-repo branch so older versions stay.
+  repo:
+    needs: release
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools and signing key
+        env:
+          PKG_GPG_KEY: ${{ secrets.PKG_GPG_KEY }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q apt-utils createrepo-c rpm
+          printf '%s\n' "$PKG_GPG_KEY" | gpg --batch --import
+      - name: Release packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" -p '*.deb' -p '*.rpm' -D "$RUNNER_TEMP/pkgs"
+      - name: Repository tree
+        run: |
+          git fetch origin pkg-repo:pkg-repo 2>/dev/null || true
+          if git rev-parse --verify -q pkg-repo >/dev/null; then
+            git worktree add "$RUNNER_TEMP/site" pkg-repo
+          else
+            git worktree add --detach "$RUNNER_TEMP/site" && git -C "$RUNNER_TEMP/site" checkout --orphan pkg-repo && git -C "$RUNNER_TEMP/site" rm -rqf .
+          fi
+      - name: Add and sign
+        env:
+          PKG_GPG_FPR: ${{ secrets.PKG_GPG_FPR }}
+        run: sh packaging/update-repo.sh "$RUNNER_TEMP/pkgs" "$RUNNER_TEMP/site"
+      - name: Keep the tree
+        run: |
+          cd "$RUNNER_TEMP/site"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "Packages for $GITHUB_REF_NAME" && git push -q origin pkg-repo
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deploy
+        uses: actions/deploy-pages@v4
