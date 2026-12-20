@@ -62,10 +62,19 @@ func (q *request) ingest() any {
 	t := q.one("SELECT host_id,group_name FROM tokens WHERE id=?", q.token)
 	id := number(t["host_id"])
 	if id == 0 {
-		if q.one("SELECT id FROM hosts WHERE machine_id=?", h.MachineID) != nil {
-			fail(409)
+		if existing := q.one("SELECT id FROM hosts WHERE machine_id=?", h.MachineID); existing != nil {
+			// Only a fresh, unbound credential exchanged by an active
+			// administrator can take over a machine. Preserve team and group.
+			if q.one(`SELECT 1 FROM tokens t JOIN users u ON u.id=t.created_by
+				WHERE t.id=? AND t.kind='agent' AND t.host_id IS NULL AND u.role='admin' AND u.disabled=0`, q.token) == nil {
+				fail(409)
+			}
+			id = number(existing["id"])
+			q.exec("DELETE FROM tokens WHERE kind='agent' AND host_id=?", id)
+			q.record(q.actor, q.via, "agent-reenroll", "hosts/"+existing["id"], jsonText(object{"host_id": id, "revoked_previous": true}))
+		} else {
+			id = q.exec("INSERT INTO hosts(machine_id,group_name) VALUES(?,?)", h.MachineID, t["group_name"])
 		}
-		id = q.exec("INSERT INTO hosts(machine_id,group_name) VALUES(?,?)", h.MachineID, t["group_name"])
 		q.exec("UPDATE tokens SET host_id=? WHERE id=?", id, q.token)
 	} else if q.one("SELECT machine_id FROM hosts WHERE id=?", id)["machine_id"] != h.MachineID {
 		fail(403)

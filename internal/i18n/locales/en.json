@@ -188,6 +188,9 @@
   "job.reason.soak": "The job's soak time is invalid.",
   "job.reason.allow-patch-off": "Patching is off on this host. Run scve agent allow-patch on as root to enable it.",
   "job.reason.no-engine": "No supported package manager was found on this host.",
+  "server.signingACL": "Restrict access to signing.key to the server account and SYSTEM in the file security settings.",
+  "server.signingPermissions": "Restrict the signing key permissions with chmod 0600 signing.key in the data directory.",
+  "job.reason.notStarted": "The job was claimed but never started.",
   "job.reason.replay-list": "Cannot record the job in the local replay list.",
   "agent.allowPatchOn": "Server jobs may now patch this host.",
   "agent.allowPatchOff": "Server jobs will not patch this host."

@@ -30,6 +30,7 @@ func hostView(h row) object {
 	for _, k := range []string{"machine_id", "hostname", "os", "ecosystem", "last_seen", "agent_version"} {
 		o[k] = h[k]
 	}
+	o["reboot_required"] = h["reboot_required"] == "1"
 	o["patch"] = object{"allow_patch": h["allow_patch"] == "1", "stateful": h["stateful"] == "1", "engine": cmp.Or(h["engine"], "none")}
 	return o
 }
@@ -40,7 +41,7 @@ func (q *request) hosts() any {
 			fail(405)
 		}
 		out := []object{}
-		for _, h := range q.rows("SELECT h.id,machine_id,hostname,os,ecosystem,group_name,owner_team_id,agent_version,last_seen,allow_patch,stateful,engine FROM hosts h WHERE "+visible+" ORDER BY h.id", q.role, q.uid) {
+		for _, h := range q.rows("SELECT h.id,machine_id,hostname,os,ecosystem,group_name,owner_team_id,agent_version,last_seen,allow_patch,stateful,engine,reboot_required FROM hosts h WHERE "+visible+" ORDER BY h.id", q.role, q.uid) {
 			out = append(out, hostView(h))
 		}
 		return out
@@ -79,9 +80,15 @@ func (q *request) hosts() any {
 		if b.Group != nil {
 			q.exec("UPDATE hosts SET group_name=? WHERE id=?", *b.Group, q.id)
 		}
+		q.rollout()
 		return hostView(q.host(q.id))
 	case "DELETE":
+		if q.one("SELECT 1 FROM jobs WHERE host_id=? AND state IN ('sent','running')", q.id) != nil {
+			fail(409)
+		}
+		q.exec("UPDATE plan_hosts SET state='skipped',updated_at=? WHERE host_id=? AND state='pending'", stamp(q.now), q.id)
 		q.exec("DELETE FROM hosts WHERE id=?", q.id)
+		q.rollout()
 		q.status = 204
 		return nil
 	}

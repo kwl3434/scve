@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/kwl3434/scve/internal/agent"
+	"github.com/kwl3434/scve/internal/inventory"
 	"github.com/kwl3434/scve/internal/jobsig"
 	"github.com/kwl3434/scve/internal/match"
 	"github.com/kwl3434/scve/internal/notify"
+	"github.com/kwl3434/scve/internal/patch"
 	"github.com/kwl3434/scve/internal/rollout"
 )
 
@@ -39,8 +41,7 @@ const defaultSoak = "5m"
 // engine none, or agent older than M3b).
 const reasonNotEnabled = "patch.reason.notEnabled"
 
-// Plans the tick still drives. Stopped plans are only visited while they have
-// unsent jobs to cancel.
+// These plans still accept membership changes or decisions on each tick.
 const activePlans = `('needs-approval','approved','running','paused','halted')`
 
 // A plan in one of these states blocks a new plan for the same group,
@@ -62,21 +63,18 @@ var finalHostState = map[string]string{
 
 var priorityRank = map[string]int{"normal": 1, "high": 2, "urgent": 3}
 
-// planKey is one plan's group and package within an ecosystem; the target
-// version completes the upgrade key.
-type planKey struct{ group, eco, pkg string }
-
-// need is what the open findings ask for one planKey: the newest fixing
-// version, the highest priority and, per host, the binary packages to move.
+// The upgrade key uses the advisory threshold, as in /upgrades. The
+// actual signed binary versions can differ from it on each host.
+type planKey struct{ group, eco, pkg, target string }
 type need struct {
-	target   string
 	priority string
 	hosts    map[int64]*hostNeed
 }
-
 type hostNeed struct {
-	pkgs     map[string]bool
-	external bool // some finding is fixable only from an external repository
+	findings []match.Finding
+	resolved bool
+	targets  []jobsig.Target
+	external bool
 }
 
 func rpmFamily(eco string) bool {
@@ -137,36 +135,23 @@ func (q *request) desired(pol rollout.Policy) map[planKey]*need {
 		if f.FixedVersion == "" {
 			continue
 		}
-		external := false
-		switch f.Fix {
-		case "fixable-internal":
-		case "fixable-external":
-			if !pol.External {
-				continue
-			}
-			external = true
-		default:
+		if f.Fix != "fixable-internal" && !(pol.External && f.Fix == "fixable-external") {
 			continue
 		}
-		k := planKey{r["grp"], f.Eco, cmp.Or(f.Source, f.Package)}
+		k := planKey{r["grp"], f.Eco, cmp.Or(f.Source, f.Package), f.FixedVersion}
 		n := out[k]
 		if n == nil {
 			n = &need{hosts: map[int64]*hostNeed{}}
 			out[k] = n
 		}
-		if newer(f.Eco, f.FixedVersion, n.target) {
-			n.target = f.FixedVersion
+		if n.hosts[f.Host] == nil {
+			n.hosts[f.Host] = &hostNeed{}
 		}
+		h := n.hosts[f.Host]
+		h.findings = append(h.findings, f.Finding)
 		if priorityRank[f.Priority] > priorityRank[n.priority] {
 			n.priority = f.Priority
 		}
-		h := n.hosts[f.Host]
-		if h == nil {
-			h = &hostNeed{pkgs: map[string]bool{}}
-			n.hosts[f.Host] = h
-		}
-		h.pkgs[f.Package] = true
-		h.external = h.external || external
 	}
 	return out
 }
@@ -186,55 +171,48 @@ func (q *request) canTakeJobs(host int64) bool {
 	return h != nil && h["allow_patch"] == "1" && h["engine"] != "" && h["engine"] != "none"
 }
 
-// remediatorNeedsReapproval reports whether a plan approved by a remediator
-// must return to needs-approval because a joining host does not belong to that
-// remediator's teams. Approvals by an admin or by policy are unaffected.
-// If the approving remediator account was deleted (approved_by_uid is NULL),
-// team ownership can no longer be verified so re-approval is required.
+// Joining hosts are checked against the original approver, even if a
+// different account has since taken the same name.
 func (q *request) remediatorNeedsReapproval(p row, host int64) bool {
+	if p["approved_by_kind"] != "user" || p["approved_by_role"] == "admin" {
+		return false
+	}
+	return q.one(`SELECT 1 FROM hosts h JOIN team_members m ON h.owner_team_id=m.team_id
+		WHERE h.id=? AND m.user_id=?`, host, p["approved_by_user_id"]) == nil
+}
+
+func (q *request) requireApproval(p row, host int64) {
 	switch p["state"] {
 	case rollout.PlanApproved, rollout.PlanRunning, rollout.PlanPaused:
 	default:
-		return false
+		return
 	}
-	if p["approved_by"] == "" || p["approved_by"] == "policy" {
-		return false
+	q.exec(`UPDATE plans SET state='needs-approval',approved_by=NULL,approved_by_uid=NULL,
+		approved_by_role='',approved_by_kind=NULL,approved_by_user_id=NULL,approved_at=NULL,updated_at=? WHERE id=?`, stamp(q.now), p["id"])
+	p["state"] = rollout.PlanNeedsApproval
+	detail := object{"plan_id": number(p["id"]), "state": p["state"]}
+	if host != 0 {
+		detail["host_id"] = host
 	}
-	if role := p["approved_by_role"]; role != "" {
-		if role != "remediator" {
-			return false
-		}
-		if p["approved_by_uid"] == "" {
-			return true
-		}
-		own := q.one(`SELECT 1 AS x FROM hosts h WHERE h.id=? AND h.owner_team_id IN (SELECT team_id FROM team_members WHERE user_id=?)`, host, p["approved_by_uid"])
-		return own == nil
-	}
-	var u row
-	if p["approved_by_uid"] != "" {
-		u = q.one("SELECT id,role FROM users WHERE id=?", p["approved_by_uid"])
-	} else {
-		u = q.one("SELECT id,role FROM users WHERE name=?", p["approved_by"])
-	}
-	if u == nil {
-		return true
-	}
-	if u["role"] != "remediator" {
-		return false
-	}
-	own := q.one(`SELECT 1 AS x FROM hosts h WHERE h.id=? AND h.owner_team_id IN (SELECT team_id FROM team_members WHERE user_id=?)`, host, u["id"])
-	return own == nil
+	q.record("system", "api", "plan-needs-approval", "plans/"+p["id"], jsonText(detail))
+	q.notifyAll("plan-needs-approval", q.planSummary(p["id"]))
 }
 
-// alreadySkippedNotEnabled reports whether a finished plan for the exact same
-// group, ecosystem, package and target version already recorded this host as
-// skipped because it cannot take jobs.
-func (q *request) alreadySkippedNotEnabled(host int64, group, eco, pkg, target string) bool {
-	return q.one(`SELECT 1 AS x FROM plan_hosts ph JOIN plans p ON p.id=ph.plan_id
-		WHERE ph.host_id=? AND ph.state='skipped' AND ph.reason=?
+// Avoid a new plan every tick for unchanged, unpatchable hosts.
+// A newly available common source version makes the host eligible again.
+func (q *request) actionable(host int64, k planKey, h *hostNeed, pol rollout.Policy) bool {
+	r := q.one(`SELECT ph.reason FROM plan_hosts ph JOIN plans p ON p.id=ph.plan_id
+		WHERE ph.host_id=? AND ph.state='skipped' AND ph.reason IN (?, 'needs-import')
 		AND p.group_name=? AND p.ecosystem=? AND p.package=? AND p.target_version=?
-		AND p.state IN ('done','expired')`,
-		host, reasonNotEnabled, group, eco, pkg, target) != nil
+		AND p.state IN ('done','expired') ORDER BY p.id DESC LIMIT 1`,
+		host, reasonNotEnabled, k.group, k.eco, k.pkg, k.target)
+	if r == nil {
+		return true
+	}
+	if !q.canTakeJobs(host) {
+		return r["reason"] != reasonNotEnabled
+	}
+	return r["reason"] != "needs-import" || q.resolveTargets(host, k.eco, h, pol)
 }
 
 // recentlyDone: the host finished this exact upgrade after its last
@@ -270,7 +248,7 @@ func (q *request) openPerGroup() map[string]int {
 
 func (q *request) planSummary(id any) object {
 	p := q.one("SELECT * FROM plans WHERE id=?", id)
-	n := q.one("SELECT count(*) AS n FROM plan_hosts WHERE plan_id=?", id)
+	n := q.one("SELECT count(*) AS n FROM plan_members WHERE plan_id=?", id)
 	return object{"plan_id": number(p["id"]), "group": p["group_name"], "ecosystem": p["ecosystem"], "package": p["package"],
 		"target_version": p["target_version"], "priority": p["priority"], "state": p["state"], "hosts": number(n["n"])}
 }
@@ -287,15 +265,21 @@ func (q *request) rollout() {
 	want := q.desired(pol)
 	q.createPlans(pol, want)
 	emergency := q.emergencyState().On
-	for _, p := range q.rows(`SELECT * FROM plans WHERE state IN ` + activePlans + ` OR (state='stopped'
-		AND EXISTS (SELECT 1 FROM plan_hosts ph WHERE ph.plan_id=plans.id AND ph.state='sent')) ORDER BY id`) {
+	// Process failed and overdue jobs first. Another plan can be
+	// waiting for the same host, even if its id is lower.
+	for _, p := range q.rows(`SELECT * FROM plans WHERE state IN `+activePlans+` OR EXISTS (
+		SELECT 1 FROM plan_hosts ph WHERE ph.plan_id=plans.id AND
+		(ph.state IN ('sent','running') OR (ph.hold_recorded=0 AND ph.state IN ('lost','failed','refused','rolled-back'))))
+		ORDER BY EXISTS (SELECT 1 FROM plan_hosts ph LEFT JOIN jobs j ON j.id=ph.job_id WHERE ph.plan_id=plans.id AND
+		((ph.hold_recorded=0 AND ph.state IN ('lost','failed','refused','rolled-back')) OR
+		(ph.state IN ('sent','running') AND julianday(j.not_after)<=julianday(?)))) DESC,id`, stamp(q.now)) {
 		q.evaluate(p, pol, want, emergency, q.openPerGroup())
 	}
 }
 
 func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 	keys := slices.SortedFunc(maps.Keys(want), func(a, b planKey) int {
-		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.eco, b.eco), cmp.Compare(a.pkg, b.pkg))
+		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.eco, b.eco), cmp.Compare(a.pkg, b.pkg), cmp.Compare(a.target, b.target))
 	})
 	var urgent map[int64]int
 	for _, k := range keys {
@@ -304,7 +288,7 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 			continue
 		}
 		if q.one("SELECT id FROM plans WHERE group_name=? AND ecosystem=? AND package=? AND target_version=? AND state IN "+blockingPlans,
-			k.group, k.eco, k.pkg, n.target) != nil {
+			k.group, k.eco, k.pkg, k.target) != nil {
 			continue
 		}
 		if urgent == nil {
@@ -315,10 +299,10 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 		actionable := false
 		for _, id := range sortedHosts(n.hosts) {
 			h := q.one("SELECT hostname,last_seen FROM hosts WHERE id=?", id)
-			if h == nil || q.recentlyDone(id, k.eco, k.pkg, n.target, when(h["last_seen"])) {
+			if h == nil || q.recentlyDone(id, k.eco, k.pkg, k.target, when(h["last_seen"])) {
 				continue
 			}
-			if q.canTakeJobs(id) || !q.alreadySkippedNotEnabled(id, k.group, k.eco, k.pkg, n.target) {
+			if !actionable && q.actionable(id, k, n.hosts[id], pol) {
 				actionable = true
 			}
 			human = human || q.needsHuman(id, k.pkg)
@@ -337,8 +321,8 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 		if state == rollout.PlanApproved {
 			by, at, approvedRole = "policy", now, "policy"
 		}
-		id := q.exec(`INSERT INTO plans(group_name,ecosystem,package,target_version,priority,state,created_at,approved_by,approved_by_role,approved_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, k.group, k.eco, k.pkg, n.target, n.priority, state, now, by, approvedRole, at, now)
+		id := q.exec(`INSERT INTO plans(group_name,ecosystem,package,target_version,priority,state,created_at,approved_by,approved_by_role,approved_by_kind,approved_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, k.group, k.eco, k.pkg, k.target, n.priority, state, now, by, approvedRole, by, at, now)
 		for ring, ids := range rollout.Split(hosts, pol) {
 			for _, h := range ids {
 				st, reason := rollout.HostPending, ""
@@ -355,17 +339,12 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 	}
 }
 
-// join adds hosts that newly need the plan's upgrade. Hosts that cannot take
-// jobs are added as skipped (patch.reason.notEnabled). Patchable hosts that
-// need a person (stateful or hold) join only plans nobody has started; an
-// approved plan goes back to needs-approval for them. If a plan was approved
-// by a remediator and a joining host does not belong to their teams, the plan
-// goes back to needs-approval (already running jobs continue).
+// Joining hosts enter the last ring that has not started.
 func (q *request) join(p row, n *need) {
 	pid := p["id"]
 	var hosts []rollout.Host
 	have := map[int64]bool{}
-	for _, r := range q.rows("SELECT host_id,ring,state FROM plan_hosts WHERE plan_id=?", pid) {
+	for _, r := range q.rows("SELECT host_id,ring,state FROM plan_members WHERE plan_id=?", pid) {
 		have[number(r["host_id"])] = true
 		hosts = append(hosts, rollout.Host{ID: rollout.HostID(number(r["host_id"])), Ring: int(number(r["ring"])), State: r["state"]})
 	}
@@ -379,10 +358,6 @@ func (q *request) join(p row, n *need) {
 			continue
 		}
 		canPatch := q.canTakeJobs(id)
-		human := q.needsHuman(id, p["package"])
-		if canPatch && human && p["state"] != rollout.PlanNeedsApproval && p["state"] != rollout.PlanApproved {
-			continue
-		}
 		ring := rollout.JoinRing(hosts)
 		st, reason := rollout.HostPending, ""
 		if !canPatch {
@@ -391,14 +366,8 @@ func (q *request) join(p row, n *need) {
 		q.exec("INSERT INTO plan_hosts(plan_id,host_id,ring,state,reason,updated_at) VALUES(?,?,?,?,?,?)", pid, id, ring, st, reason, stamp(q.now))
 		hosts = append(hosts, rollout.Host{ID: rollout.HostID(id), Ring: ring, State: st})
 		joined = append(joined, id)
-		if (canPatch && human && p["state"] == rollout.PlanApproved) || q.remediatorNeedsReapproval(p, id) {
-			q.exec("UPDATE plans SET state='needs-approval',approved_by=NULL,approved_by_uid=NULL,approved_by_role='',approved_at=NULL,updated_at=? WHERE id=?", stamp(q.now), pid)
-			p["state"] = rollout.PlanNeedsApproval
-			p["approved_by"] = ""
-			p["approved_by_uid"] = ""
-			p["approved_by_role"] = ""
-			q.record("system", "api", "plan-needs-approval", "plans/"+pid, jsonText(object{"host_id": id}))
-			q.notifyAll("plan-needs-approval", q.planSummary(pid))
+		if q.remediatorNeedsReapproval(p, id) {
+			q.requireApproval(p, id)
 		}
 	}
 	if len(joined) > 0 {
@@ -408,56 +377,107 @@ func (q *request) join(p row, n *need) {
 
 func (q *request) evaluate(p row, pol rollout.Policy, want map[planKey]*need, emergency bool, open map[string]int) {
 	pid := p["id"]
-	k := planKey{p["group_name"], p["ecosystem"], p["package"]}
+	k := planKey{p["group_name"], p["ecosystem"], p["package"], p["target_version"]}
 	n := want[k]
-	if n != nil && !newer(k.eco, n.target, p["target_version"]) && !newer(k.eco, p["target_version"], n.target) {
-		switch p["state"] {
-		case rollout.PlanNeedsApproval, rollout.PlanApproved, rollout.PlanRunning, rollout.PlanPaused:
+	active := false
+	switch p["state"] {
+	case rollout.PlanNeedsApproval, rollout.PlanApproved, rollout.PlanRunning, rollout.PlanPaused:
+		active = true
+		if n != nil {
+			if n.priority != p["priority"] {
+				q.exec("UPDATE plans SET priority=?,updated_at=? WHERE id=?", n.priority, stamp(q.now), pid)
+				p["priority"] = n.priority
+			}
 			q.join(p, n)
 		}
 	}
+	mode := pol.Mode(k.group, p["priority"])
+	if (mode == rollout.ModeApproval && p["approved_by_kind"] == "policy") || p["approved_by_kind"] == "" {
+		q.requireApproval(p, 0)
+	}
+
+	// Resolve the exact repository versions only for dispatch or to
+	// revalidate a sent job. Approval can precede a repository import.
+	ready := (p["state"] == rollout.PlanRunning || p["state"] == rollout.PlanApproved) &&
+		!emergency && mode != rollout.ModeOff && !q.now.Before(when(p["start_after"])) &&
+		rollout.InWindow(pol.Groups[k.group].Window, q.now)
 	var hosts []rollout.Host
-	for _, r := range q.rows(`SELECT ph.host_id,ph.ring,ph.state,ph.reason,ph.hold_recorded,h.hostname,j.not_after FROM plan_hosts ph
-		JOIN hosts h ON h.id=ph.host_id LEFT JOIN jobs j ON j.id=ph.job_id WHERE ph.plan_id=? ORDER BY ph.ring,ph.host_id`, pid) {
+	started := false
+	for _, r := range q.rows(`SELECT ph.*,j.not_after,j.document,h.allow_patch,h.engine,h.stateful,
+		(SELECT max(id) FROM holds WHERE host_id=ph.host_id AND package=?) AS last_hold
+		FROM plan_members ph LEFT JOIN hosts h ON h.id=ph.host_id LEFT JOIN jobs j ON j.id=ph.job_id
+		WHERE ph.plan_id=? ORDER BY ph.ring,ph.host_id`, k.pkg, pid) {
 		id := number(r["host_id"])
 		st, reason := r["state"], r["reason"]
-		if st == rollout.HostPending && !q.canTakeJobs(id) {
-			st, reason = rollout.HostSkipped, reasonNotEnabled
-			q.exec("UPDATE plan_hosts SET state='skipped',reason=?,updated_at=? WHERE plan_id=? AND host_id=? AND state='pending'", reason, stamp(q.now), pid, id)
-		} else if st == rollout.HostSkipped && reason == reasonNotEnabled && p["state"] == rollout.PlanNeedsApproval && q.canTakeJobs(id) && n != nil && n.hosts[id] != nil {
+		needed := n != nil && n.hosts[id] != nil
+		enabled := r["allow_patch"] == "1" && r["engine"] != "" && r["engine"] != "none"
+		checkOffers := st == rollout.HostSent || (st == rollout.HostPending && ready) ||
+			(st == rollout.HostSkipped && active && (ready || reason == "needs-import"))
+		missing := enabled && needed && checkOffers && !q.resolveTargets(id, k.eco, n.hosts[id], pol)
+		if active && st == rollout.HostSkipped && needed && enabled && !missing {
 			st, reason = rollout.HostPending, ""
-			q.exec("UPDATE plan_hosts SET state='pending',reason='',updated_at=? WHERE plan_id=? AND host_id=? AND state='skipped'", stamp(q.now), pid, id)
+			q.exec("UPDATE plan_hosts SET state='pending',reason='',updated_at=? WHERE plan_id=? AND host_id=?", stamp(q.now), pid, id)
+		}
+		if st == rollout.HostPending || st == rollout.HostSent {
+			switch {
+			case !enabled:
+				reason = reasonNotEnabled
+			case !needed:
+				reason = ""
+			case missing:
+				reason = "needs-import"
+			default:
+				if mode != rollout.ModeOff && (r["stateful"] == "1" && r["approved_stateful"] != "1" ||
+					number(r["last_hold"]) > number(r["approved_hold"]) || q.remediatorNeedsReapproval(p, id)) {
+					q.requireApproval(p, id)
+				}
+			}
+			if !enabled || !needed || missing {
+				if st == rollout.HostSent {
+					q.cancelSent(p, r)
+				}
+				st = rollout.HostSkipped
+				q.exec("UPDATE plan_hosts SET state='skipped',reason=?,updated_at=? WHERE plan_id=? AND host_id=?", reason, stamp(q.now), pid, id)
+				q.record("system", "api", "hosts-skipped", "plans/"+pid, jsonText(object{"host_id": id, "reason": reason}))
+			} else if st == rollout.HostSent && !sameTargets(r["document"], n.hosts[id]) {
+				q.cancelSent(p, r)
+				st = rollout.HostPending
+			}
+		} else if st != rollout.HostSkipped {
+			started = true
 		}
 		h := rollout.Host{ID: rollout.HostID(id), Name: r["hostname"], Group: k.group, Ring: int(number(r["ring"])),
-			State: st, HoldRecorded: r["hold_recorded"] == "1", NoLongerNeeded: n == nil || n.hosts[id] == nil,
-			NotEnabled: reason == reasonNotEnabled}
-		if h.State == rollout.HostSent || h.State == rollout.HostRunning {
+			State: st, HoldRecorded: r["hold_recorded"] == "1", NoLongerNeeded: !needed, NotEnabled: reason == reasonNotEnabled}
+		if st == rollout.HostSent || st == rollout.HostRunning {
 			h.NotAfter = when(r["not_after"])
 		}
 		hosts = append(hosts, h)
 	}
-	if p["state"] == rollout.PlanApproved && p["approved_by"] == "policy" {
-		for _, h := range hosts {
-			if h.State == rollout.HostPending && !h.NoLongerNeeded && q.needsHuman(int64(h.ID), p["package"]) {
-				q.exec("UPDATE plans SET state='needs-approval',approved_by=NULL,approved_by_uid=NULL,approved_by_role='',approved_at=NULL,updated_at=? WHERE id=?", stamp(q.now), pid)
-				p["state"] = rollout.PlanNeedsApproval
-				p["approved_by"] = ""
-				p["approved_by_uid"] = ""
-				p["approved_by_role"] = ""
-				q.record("system", "api", "plan-needs-approval", "plans/"+pid, jsonText(object{"host_id": int64(h.ID)}))
-				q.notifyAll("plan-needs-approval", q.planSummary(pid))
+	plan := rollout.Plan{Group: k.group, State: p["state"], Policy: pol, StartAfter: when(p["start_after"])}
+	if n == nil {
+		for other := range want {
+			if other.group == k.group && other.eco == k.eco && other.pkg == k.pkg && newer(k.eco, other.target, k.target) {
+				plan.SupersededBy = other.target
 				break
 			}
 		}
 	}
-	plan := rollout.Plan{Group: k.group, State: p["state"], Policy: pol}
-	if p["start_after"] != "" {
-		plan.StartAfter = when(p["start_after"])
+	d := rollout.Next(plan, hosts, q.now, emergency || mode == rollout.ModeOff, open)
+	if active && mode == rollout.ModeOff && !started && d.NextState != rollout.PlanHalted {
+		d.NextState = rollout.PlanExpired
 	}
-	if n != nil && newer(k.eco, n.target, p["target_version"]) {
-		plan.SupersededBy = n.target
-	}
-	q.apply(p, rollout.Next(plan, hosts, q.now, emergency, open), n, pol, open)
+	q.apply(p, d, n, pol, open)
+}
+
+func sameTargets(doc string, h *hostNeed) bool {
+	job, err := jobsig.Parse([]byte(doc))
+	return err == nil && slices.Equal(job.Targets, h.targets) && job.Sources.AllowExternal == h.external
+}
+
+func (q *request) cancelSent(p, r row) {
+	q.exec("UPDATE jobs SET state='cancelled' WHERE id=? AND state='sent'", r["job_id"])
+	q.exec("UPDATE plan_hosts SET state='pending',job_id=NULL,updated_at=? WHERE plan_id=? AND host_id=? AND state='sent'", stamp(q.now), p["id"], r["host_id"])
+	q.record("system", "api", "job-cancelled", "plans/"+p["id"], jsonText(object{"host_id": number(r["host_id"]), "job": r["job_id"]}))
 }
 
 func (q *request) apply(p row, d rollout.Decision, n *need, pol rollout.Policy, open map[string]int) {
@@ -465,7 +485,7 @@ func (q *request) apply(p row, d rollout.Decision, n *need, pol rollout.Policy, 
 	now := stamp(q.now)
 	target := "plans/" + pid
 	hostRow := func(h rollout.HostID) row {
-		return q.one(`SELECT ph.state,ph.job_id,h.hostname,j.state AS job_state FROM plan_hosts ph JOIN hosts h ON h.id=ph.host_id
+		return q.one(`SELECT ph.host_id,ph.state,ph.job_id,h.hostname,j.state AS job_state FROM plan_hosts ph JOIN hosts h ON h.id=ph.host_id
 			LEFT JOIN jobs j ON j.id=ph.job_id WHERE ph.plan_id=? AND ph.host_id=?`, pid, int64(h))
 	}
 	for _, h := range d.Lost {
@@ -479,9 +499,7 @@ func (q *request) apply(p row, d rollout.Decision, n *need, pol rollout.Policy, 
 		if r == nil || r["job_state"] != jobSent {
 			continue // already started: the M3a engine finishes it
 		}
-		q.exec("UPDATE jobs SET state='cancelled' WHERE id=?", r["job_id"])
-		q.exec("UPDATE plan_hosts SET state='pending',job_id=NULL,updated_at=? WHERE plan_id=? AND host_id=?", now, pid, int64(h))
-		q.record("system", "api", "job-cancelled", target, jsonText(object{"host_id": int64(h), "job": r["job_id"]}))
+		q.cancelSent(p, r)
 	}
 	for _, h := range d.Hold {
 		r := hostRow(h)
@@ -516,35 +534,62 @@ func (q *request) apply(p row, d rollout.Decision, n *need, pol rollout.Policy, 
 		p["state"] = d.NextState
 	}
 	if refused {
-		q.evaluate(p, pol, map[planKey]*need{{p["group_name"], p["ecosystem"], p["package"]}: n}, false, q.openPerGroup())
+		q.evaluate(p, pol, map[planKey]*need{{p["group_name"], p["ecosystem"], p["package"], p["target_version"]}: n}, false, q.openPerGroup())
 	}
 }
 
-// jobTargets lists every installed instance (name and arch) of the plan's
-// binary packages on the host at the target version.
-func jobTargets(inventory string, names map[string]bool, version string) []jobsig.Target {
-	var p agent.Payload
-	if json.Unmarshal([]byte(inventory), &p) != nil {
-		return nil
+// Cache only within this rollout transaction. A later inventory or
+// policy change must cause a new lookup before a claim can succeed.
+func (q *request) resolveTargets(host int64, eco string, h *hostNeed, pol rollout.Policy) bool {
+	if !h.resolved {
+		var inv agent.Payload
+		check(json.Unmarshal([]byte(q.one("SELECT last_inventory FROM hosts WHERE id=?", host)["last_inventory"]), &inv))
+		h.targets = jobTargets(inv, eco, h.findings, pol.External)
+		// Select the smallest change across allowed repositories. Keep
+		// the job internal-only if the same binaries are available there.
+		h.external = pol.External && len(h.targets) > 0 &&
+			!slices.Equal(h.targets, jobTargets(inv, eco, h.findings, false))
+		h.resolved = true
 	}
-	var out []jobsig.Target
-	seen := map[[2]string]bool{}
+	return len(h.targets) > 0
+}
+
+// Use the engine's exact selection semantics, including common Debian
+// source versions, binary rebuilds, architecture and RPM epochs.
+func jobTargets(p agent.Payload, eco string, findings []match.Finding, external bool) []jobsig.Target {
+	var installed []inventory.Package
 	for _, pk := range p.Packages {
-		k := [2]string{pk.Name, pk.Arch}
-		if names[pk.Name] && !seen[k] {
-			seen[k] = true
-			out = append(out, jobsig.Target{Name: pk.Name, Arch: pk.Arch, Version: version})
+		installed = append(installed, inventory.Package{Name: pk.Name, Arch: pk.Arch, Version: pk.Version, SourceName: pk.Source, SourceVersion: pk.SourceVersion, Manager: pk.Manager})
+	}
+	var offers []patch.Offer
+	for _, o := range p.Offers {
+		if o.Repo < 0 || o.Repo >= len(p.Repos) {
+			continue
+		}
+		r := p.Repos[o.Repo]
+		if !r.Enabled || (r.Location != "internal" && !(external && r.Location == "external")) || (r.Kind == "yum") != rpmFamily(eco) {
+			continue
+		}
+		for _, v := range o.Versions {
+			offers = append(offers, patch.Offer{Name: o.Name, Version: v, SourceName: o.Source, SourceVersion: o.SourceVersion})
 		}
 	}
-	slices.SortFunc(out, func(a, b jobsig.Target) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Arch, b.Arch)) })
-	return out
+	targets, _ := patch.SelectTargets(eco, findings, installed, offers)
+	var out []jobsig.Target
+	for _, t := range targets {
+		out = append(out, jobsig.Target{Name: t.Pkg.Name, Arch: t.Pkg.Arch, Version: t.Pkg.Version})
+	}
+	slices.SortFunc(out, func(a, b jobsig.Target) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Arch, b.Arch), cmp.Compare(a.Version, b.Version))
+	})
+	return slices.Compact(out)
 }
 
 // sendJob signs and stores one job. A host never has two open jobs; it waits
 // as pending. A host for which no valid job can be built is refused before
 // anything changes, which halts the plan for a person to look at.
 func (q *request) sendJob(p row, host int64, n *need, pol rollout.Policy) (sent, refused bool) {
-	if n == nil || n.hosts[host] == nil {
+	if n == nil || n.hosts[host] == nil || !q.resolveTargets(host, p["ecosystem"], n.hosts[host], pol) {
 		return false, false
 	}
 	if !q.canTakeJobs(host) {
@@ -554,13 +599,9 @@ func (q *request) sendJob(p row, host int64, n *need, pol rollout.Policy) (sent,
 	if q.one("SELECT id FROM jobs WHERE host_id=? AND state IN ('sent','running')", host) != nil {
 		return false, false
 	}
-	h := q.one("SELECT machine_id,last_inventory FROM hosts WHERE id=?", host)
+	h := q.one("SELECT machine_id FROM hosts WHERE id=?", host)
 	if h == nil {
 		return false, false
-	}
-	version := p["target_version"]
-	if rpmFamily(p["ecosystem"]) && !strings.Contains(version, ":") {
-		version = "0:" + version // M3a keeps the rpm epoch
 	}
 	soakText := cmp.Or(pol.Soak, defaultSoak)
 	soak, _ := jobsig.SoakDuration(soakText)
@@ -571,7 +612,7 @@ func (q *request) sendJob(p row, host int64, n *need, pol rollout.Policy) (sent,
 	job := jobsig.Job{
 		Schema: jobsig.Schema, ID: id, MachineID: h["machine_id"], Plan: number(p["id"]),
 		IssuedAt: issued, NotAfter: jobsig.NotAfterFor(issued, soak),
-		Targets: jobTargets(h["last_inventory"], n.hosts[host].pkgs, version),
+		Targets: n.hosts[host].targets,
 		Sources: jobsig.Sources{InternalOnly: !external, AllowExternal: external},
 		Checks:  pol.ChecksFor(p["group_name"]), Soak: soakText,
 	}

@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -60,10 +61,10 @@ func SeenPath() string { return filepath.Join(patch.DefaultStateDir, "jobs-seen.
 
 // Jobs runs the jobs of one host, one at a time.
 type Jobs struct {
-	Client     *http.Client
-	Config     Config            // server, token, pinned server key, allow_patch
-	MachineID  string            // this host's machine id
-	Engine     Engine            // nil: no package manager, every job is refused
+	Client        *http.Client
+	Config        Config            // server, token, pinned server key, allow_patch
+	MachineID     string            // this host's machine id
+	Engine        Engine            // nil: no package manager, every job is refused
 	EngineName    string            // "apt", "dnf" or "yum" for the inventory
 	Local         patch.LocalConfig // local checks and stateful flag
 	ConfigInvalid bool              // true when the local checks file is broken
@@ -76,29 +77,30 @@ type Jobs struct {
 	Logf     func(format string, args ...any)
 	Attempts int // report attempts before a report waits for the next poll; 0 = 5
 
-	pending []pendingReport
+	configPath string
+	loadLocal  func() (patch.LocalConfig, error)
+	journal    Engine
+	pending    map[string]Report
+	deferred   map[string]bool // a rejected or unreadable report is kept for restart only
 }
 
 // Report is the body of POST /agent/jobs/{id}/events.
 type Report struct {
-	Events []patch.Event `json:"events"`
-	State  string        `json:"state,omitempty"` // final M3a state
-	Tx     string        `json:"tx,omitempty"`
-}
-
-type pendingReport struct {
-	id       string
-	r        Report
-	stripped bool
+	RebootRequired *bool         `json:"reboot_required,omitempty"`
+	Events         []patch.Event `json:"events"`
+	State          string        `json:"state,omitempty"` // final M3a state
+	Tx             string        `json:"tx,omitempty"`
 }
 
 type envelope struct {
-	ID  string `json:"id"`
-	Job []byte `json:"job"`
-	Sig []byte `json:"sig"`
+	State string `json:"state"`
+	ID    string `json:"id"`
+	Job   []byte `json:"job"`
+	Sig   []byte `json:"sig"`
 }
 
 type seenEntry struct {
+	IssuedAt time.Time `json:"issued_at"`
 	NotAfter time.Time `json:"not_after"`
 	Reported bool      `json:"reported"`
 }
@@ -146,14 +148,14 @@ func (j *Jobs) Status() *PatchInfo {
 }
 
 // Poll fetches this host's jobs and runs the acceptable ones, oldest first and
-// one at a time. open reports whether the server listed any job, so the
-// caller polls again after JobPoll.
+// one at a time. A listed job or a retryable report keeps fast polling
+// active. Reports deferred until restart do not need a timer.
 func (j *Jobs) Poll(ctx context.Context) (open bool, err error) {
-	j.flush(ctx)
 	pub, ok := j.Config.PublicKey()
 	if !ok {
 		return false, nil // enrolled before M3b: never accepts jobs
 	}
+	j.flush(ctx)
 	list, err := j.list(ctx)
 	if err != nil || len(list) == 0 {
 		return len(j.pending) > 0, err
@@ -164,6 +166,7 @@ func (j *Jobs) Poll(ctx context.Context) (open bool, err error) {
 		return true, err
 	}
 	ids := map[string]bool{}
+	latest := latestIssue(seen)
 	for id := range seen {
 		ids[id] = true
 	}
@@ -171,19 +174,42 @@ func (j *Jobs) Poll(ctx context.Context) (open bool, err error) {
 	listed := map[string]bool{}
 	var accepted []jobsig.Job
 	for _, e := range list {
-		if e.ID != "" && listed[e.ID] {
+		if j.hasReport(e.ID) || (e.ID != "" && listed[e.ID]) {
 			continue // the same job twice in one list runs once
 		}
 		job, err := j.accept(pub, e, now, ids)
+		// Even if retention has pruned this id, rolling the local clock
+		// back cannot make an old signed document valid again.
+		if err == nil && latest.After(job.NotAfter.Add(jobsig.SeenKeep)) {
+			err = &jobsig.Error{Key: jobsig.ReasonReplayed}
+		}
+		// Only the verified signed id can select a journal or a report.
+		if j.hasReport(job.ID) || (job.ID != "" && listed[job.ID]) {
+			continue
+		}
+		open = true
+		// The envelope id is optional. A signed running job is for
+		// journal recovery only, including when the claim reply was lost.
+		if e.State == "running" && (e.ID == "" || job.ID == e.ID) && jobsig.ValidID(job.ID) && !jobsig.Silent(err) {
+			listed[job.ID] = true
+			if err := j.recoverClaim(ctx, job); err != nil {
+				return true, err
+			}
+			continue
+		}
 		if err != nil {
 			refuseID := cmp.Or(job.ID, e.ID)
+			if !jobsig.Silent(err) && jobsig.ValidID(refuseID) {
+				job.ID = refuseID
+				listed[refuseID] = true
+				if saveErr := j.remember(job); saveErr != nil {
+					return true, saveErr
+				}
+			}
 			if e.ID != "" {
 				listed[e.ID] = true
 			}
 			j.refuse(ctx, refuseID, err)
-			continue
-		}
-		if listed[job.ID] {
 			continue
 		}
 		listed[job.ID] = true
@@ -200,7 +226,7 @@ func (j *Jobs) Poll(ctx context.Context) (open bool, err error) {
 			return true, err
 		}
 	}
-	return true, nil
+	return open || len(j.pending) > 0, nil
 }
 
 func (j *Jobs) list(ctx context.Context) ([]envelope, error) {
@@ -289,8 +315,11 @@ func (j *Jobs) claim(ctx context.Context, id string) (string, error) {
 // run asks the server once more and starts the engine only when the server
 // confirms the job (a cancelled job never starts).
 func (j *Jobs) run(ctx context.Context, job jobsig.Job) error {
-	if !j.now().Before(job.NotAfter) {
-		j.refuse(ctx, job.ID, &jobsig.Error{Key: jobsig.ReasonExpired})
+	if err := jobsig.Check(job, j.MachineID, j.now(), nil); err != nil {
+		if e := j.remember(job); e != nil {
+			return e
+		}
+		j.refuse(ctx, job.ID, err)
 		return nil
 	}
 	state, err := j.claim(ctx, job.ID)
@@ -301,12 +330,7 @@ func (j *Jobs) run(ctx context.Context, job jobsig.Job) error {
 		j.logf("job %s not started: the server answers %s", job.ID, state)
 		return nil
 	}
-	seen, err := j.loadSeen()
-	if err == nil {
-		seen[job.ID] = seenEntry{NotAfter: job.NotAfter}
-		err = j.saveSeen(seen)
-	}
-	if err != nil {
+	if err := j.remember(job); err != nil {
 		j.logf("job %s not started: cannot record it in the replay list: %v", job.ID, err)
 		j.send(ctx, job.ID, refusal(ReasonReplayList, j.now()))
 		return nil
@@ -318,6 +342,10 @@ func (j *Jobs) run(ctx context.Context, job jobsig.Job) error {
 			j.send(ctx, job.ID, refusal(jobsig.ReasonSources, j.now()))
 			return nil
 		}
+	}
+	if err := j.beforeApply(job); err != nil {
+		j.refuse(ctx, job.ID, err)
+		return nil
 	}
 	soak, _ := jobsig.SoakDuration(job.Soak)
 	checks := make([]patch.Check, 0, len(job.Checks)+len(j.Local.Checks))
@@ -337,6 +365,64 @@ func (j *Jobs) run(ctx context.Context, job jobsig.Job) error {
 	return nil
 }
 
+// Reload after the claim and repository lookup, even for the second job
+// in a poll. Keep reporting to the server that signed this particular job.
+func (j *Jobs) beforeApply(job jobsig.Job) error {
+	if j.loadLocal != nil {
+		cfg, err := j.loadLocal()
+		if err != nil {
+			j.logf("local checks configuration invalid: %v", err)
+			return &jobsig.Error{Key: ReasonInvalidConfig}
+		}
+		j.Local = cfg
+		if eng, ok := j.Engine.(*patch.Engine); ok {
+			eng.Hooks = cfg.EngineHooks()
+		}
+	}
+	c := j.Config
+	if j.configPath != "" {
+		current, err := Load(j.configPath)
+		if err != nil || current.ServerKey != c.ServerKey || current.Server != c.Server || current.Token != c.Token {
+			return &jobsig.Error{Key: ReasonInvalidConfig}
+		}
+		c = current
+	}
+	if !c.AllowPatch {
+		return &jobsig.Error{Key: jobsig.ReasonAllowPatch}
+	}
+	if j.ConfigInvalid {
+		return &jobsig.Error{Key: ReasonInvalidConfig}
+	}
+	return jobsig.Check(job, j.MachineID, j.now(), nil)
+}
+
+// A running job is never applied again. A failed journal read or a
+// nonterminal transaction is not evidence that installation never began.
+func (j *Jobs) recoverClaim(ctx context.Context, job jobsig.Job) error {
+	if err := j.remember(job); err != nil {
+		return err
+	}
+	eng := j.journal
+	if eng == nil {
+		eng = j.Engine
+	}
+	if eng != nil {
+		txs, err := eng.List()
+		if err != nil {
+			return err
+		}
+		for _, tx := range txs {
+			if tx.Request.Origin == "job:"+job.ID {
+				if patch.Terminal(tx.State) {
+					return j.reportTx(ctx, job.ID, tx)
+				}
+				return nil
+			}
+		}
+	}
+	return j.send(ctx, job.ID, refusal("job.reason.notStarted", j.now()))
+}
+
 // reportTx sends the events of a transaction and, when it is final, its state.
 func (j *Jobs) reportTx(ctx context.Context, id string, tx patch.Tx) error {
 	r := Report{Events: tx.Events, Tx: tx.ID}
@@ -345,6 +431,7 @@ func (j *Jobs) reportTx(ctx context.Context, id string, tx patch.Tx) error {
 	}
 	if patch.Terminal(tx.State) {
 		r.State = tx.State
+		r.RebootRequired = r.measuredReboot(tx.RebootRequired)
 	}
 	return j.send(ctx, id, r)
 }
@@ -357,14 +444,6 @@ func (j *Jobs) attempts() int {
 }
 
 var errPermanent = errors.New("the server rejected the report")
-
-// send posts a report with retries and backoff. The server ignores events it
-// already has, so a report may be sent again safely. A report that gets a 5xx
-// or network error waits for the next poll; on 4xx it is retried once with all
-// details dropped (state and tx id only).
-func (j *Jobs) send(ctx context.Context, id string, r Report) error {
-	return j.sendReport(ctx, id, r, false)
-}
 
 func (j *Jobs) sendReport(ctx context.Context, id string, r Report, stripped bool) error {
 	body, err := json.Marshal(r)
@@ -386,44 +465,36 @@ func (j *Jobs) sendReport(ctx context.Context, id string, r Report, stripped boo
 		}
 		res.Body.Close()
 		if res.StatusCode/100 == 2 {
-			if r.State != "" {
-				j.markReported(id)
-			}
 			return nil
 		}
 		if res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests {
 			j.logf("job %s: the server rejected the report (%d)", id, res.StatusCode)
 			if !stripped && (r.State != "" || r.Tx != "") {
-				return j.sendReport(ctx, id, Report{Events: []patch.Event{}, State: r.State, Tx: r.Tx}, true)
+				return j.sendReport(ctx, id, Report{Events: []patch.Event{}, State: r.State, Tx: r.Tx, RebootRequired: r.RebootRequired}, true)
 			}
 			return errPermanent
 		}
 		err = fmt.Errorf("server answered %d", res.StatusCode)
 	}
-	j.pending = append(j.pending, pendingReport{id: id, r: r, stripped: stripped})
 	return err
-}
-
-// flush resends reports that failed before.
-func (j *Jobs) flush(ctx context.Context) {
-	reports := j.pending
-	j.pending = nil
-	for _, p := range reports {
-		j.sendReport(ctx, p.id, p.r, p.stripped)
-	}
 }
 
 // Recovered reports the final state of job transactions after a restart:
 // those Recover just finished and those whose final report never reached the
 // server before the agent stopped.
 func (j *Jobs) Recovered(ctx context.Context, recovered []patch.Tx) {
+	j.flush(ctx)
 	seen, err := j.loadSeen()
 	if err != nil {
 		seen = map[string]seenEntry{}
 	}
 	candidates := slices.Clone(recovered)
-	if j.Engine != nil {
-		if list, err := j.Engine.List(); err == nil {
+	eng := j.journal
+	if eng == nil {
+		eng = j.Engine
+	}
+	if eng != nil {
+		if list, err := eng.List(); err == nil {
 			candidates = append(candidates, list...)
 		}
 	}
@@ -431,6 +502,9 @@ func (j *Jobs) Recovered(ctx context.Context, recovered []patch.Tx) {
 	for i, tx := range candidates {
 		id, ok := strings.CutPrefix(tx.Request.Origin, "job:")
 		if !ok || !jobsig.ValidID(id) || done[id] || !patch.Terminal(tx.State) {
+			continue
+		}
+		if j.hasReport(id) {
 			continue
 		}
 		if e, known := seen[id]; i >= len(recovered) && (!known || e.Reported) {
@@ -459,12 +533,38 @@ func (j *Jobs) loadSeen() (map[string]seenEntry, error) {
 	return l.Jobs, nil
 }
 
-// saveSeen writes the replay list atomically and drops ids 7 days after
-// their not_after.
+// Only signed job times advance retention. A local clock jump cannot
+// evict a live id. Malformed documents without a usable expiry stay listed.
+func (j *Jobs) remember(job jobsig.Job) error {
+	m, err := j.loadSeen()
+	if err != nil {
+		return err
+	}
+	if _, ok := m[job.ID]; ok {
+		return nil
+	}
+	e := seenEntry{NotAfter: job.NotAfter}
+	if job.IssuedAt.Before(job.NotAfter) && job.NotAfter.Sub(job.IssuedAt) <= jobsig.MaxLifetime && !job.IssuedAt.After(j.now().Add(jobsig.MaxSkew)) {
+		e.IssuedAt = job.IssuedAt
+	}
+	m[job.ID] = e
+	return j.saveSeen(m)
+}
+
+func latestIssue(m map[string]seenEntry) time.Time {
+	var latest time.Time
+	for _, e := range m {
+		if e.IssuedAt.After(latest) {
+			latest = e.IssuedAt
+		}
+	}
+	return latest
+}
+
 func (j *Jobs) saveSeen(m map[string]seenEntry) error {
-	now := j.now()
+	latest := latestIssue(m)
 	for id, e := range m {
-		if now.After(e.NotAfter.Add(jobsig.SeenKeep)) {
+		if e.Reported && !e.NotAfter.IsZero() && latest.After(e.NotAfter.Add(jobsig.SeenKeep)) {
 			delete(m, id)
 		}
 	}
@@ -472,7 +572,23 @@ func (j *Jobs) saveSeen(m map[string]seenEntry) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(j.SeenFile)
+	return writeJobFile(j.SeenFile, b)
+}
+
+func syncJobDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+func writeJobFile(path string, b []byte) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -491,7 +607,10 @@ func (j *Jobs) saveSeen(m map[string]seenEntry) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), j.SeenFile)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return syncJobDir(dir)
 }
 
 func (j *Jobs) markReported(id string) {

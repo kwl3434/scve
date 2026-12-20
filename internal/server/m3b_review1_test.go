@@ -140,7 +140,8 @@ func TestRemediatorApprovedPlanDemotesWhenOtherTeamHostJoins(t *testing.T) {
 		m1, m2 := fmt.Sprintf("%032x", 0xd111), fmt.Sprintf("%032x", 0xd112)
 		cfg1 := e.enroll(admin, "web")
 		cfg2 := e.enroll(admin, "web")
-		e.patchInventory(cfg1, debian12, m1, "web-a1.example.test", true, false)
+		fix := cleanDebian12(t)
+		e.patchInventory(cfg1, fix, m1, "web-a1.example.test", true, false)
 		e.patchInventory(cfg2, upgradedDebian12(t), m2, "web-b1.example.test", true, false)
 		h1 := admin.hostIDByMachine(m1)
 		h2 := admin.hostIDByMachine(m2)
@@ -166,7 +167,7 @@ func TestRemediatorApprovedPlanDemotesWhenOtherTeamHostJoins(t *testing.T) {
 
 		// H2 (team B) joins the running plan -> plan goes back to needs-approval.
 		e.clock.Set(T0.Add(2 * time.Minute))
-		e.patchInventory(cfg2, debian12, m2, "web-b1.example.test", true, false)
+		e.patchInventory(cfg2, fix, m2, "web-b1.example.test", true, false)
 
 		p = admin.getMap("/plans/" + pid)
 		if str(p, "state") != "needs-approval" {
@@ -524,7 +525,8 @@ func TestClaimRechecksAnswerCancelled(t *testing.T) {
 		m1, m2 := fmt.Sprintf("%032x", 0xd201), fmt.Sprintf("%032x", 0xd202)
 		cfg1 := e.enroll(admin, "web")
 		cfg2 := e.enroll(admin, "web")
-		e.patchInventory(cfg1, debian12, m1, "web-a1.example.test", true, false)
+		fix := cleanDebian12(t)
+		e.patchInventory(cfg1, fix, m1, "web-a1.example.test", true, false)
 		e.patchInventory(cfg2, upgradedDebian12(t), m2, "web-b1.example.test", true, false)
 		h1 := admin.hostIDByMachine(m1)
 		h2 := admin.hostIDByMachine(m2)
@@ -540,7 +542,7 @@ func TestClaimRechecksAnswerCancelled(t *testing.T) {
 
 		// H2 joins before H1 claims job1 -> plan goes back to needs-approval.
 		e.clock.Set(T0.Add(time.Minute))
-		e.patchInventory(cfg2, debian12, m2, "web-b1.example.test", true, false)
+		e.patchInventory(cfg2, fix, m2, "web-b1.example.test", true, false)
 
 		ag1 := e.withToken(cfg1.Token)
 		claim := asMap(t, ag1.want("GET", "/agent/jobs/"+job1, nil, http.StatusOK).body)
@@ -757,7 +759,7 @@ func TestHostsThatCannotTakeJobsAreSkipped(t *testing.T) {
 		cfgNoEngine := e.enroll(admin, "web")
 		cfgPreM3b := e.enroll(admin, "web")
 
-		e.patchInventoryWithEngine(cfgOK, debian12, mOK, "web-ok.example.test", true, false, "apt")
+		e.patchInventoryWithEngine(cfgOK, cleanDebian12(t), mOK, "web-ok.example.test", true, false, "apt")
 		e.patchInventoryWithEngine(cfgNoAllow, debian12, mNoAllow, "web-noallow.example.test", false, false, "apt")
 		e.patchInventoryWithEngine(cfgNoEngine, debian12, mNoEngine, "web-noengine.example.test", true, false, "none")
 		e.sendInventory(cfgPreM3b, debian12, mPreM3b, "web-old.example.test") // pre-M3b: no patch object
@@ -836,7 +838,7 @@ func TestHostsThatCannotTakeJobsAreSkipped(t *testing.T) {
 		m1, m2 := fmt.Sprintf("%032x", 0xd711), fmt.Sprintf("%032x", 0xd712)
 		cfg1 := e.enroll(admin, "web")
 		cfg2 := e.enroll(admin, "web")
-		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-1.example.test", true, false, "apt")
+		e.patchInventoryWithEngine(cfg1, cleanDebian12(t), m1, "web-1.example.test", true, false, "apt")
 		e.patchInventoryWithEngine(cfg2, upgradedDebian12(t), m2, "web-2.example.test", true, false, "none")
 		h1 := admin.hostIDByMachine(m1)
 		h2 := admin.hostIDByMachine(m2)

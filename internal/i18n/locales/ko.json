@@ -188,6 +188,9 @@
   "job.reason.soak": "작업의 관찰 시간이 올바르지 않습니다.",
   "job.reason.allow-patch-off": "이 호스트는 패치가 꺼져 있습니다. root로 scve agent allow-patch on 을 실행하면 켜집니다.",
   "job.reason.no-engine": "이 호스트에서 지원하는 패키지 관리자를 찾지 못했습니다.",
+  "server.signingACL": "signing.key 파일의 보안 설정에서 서버 계정과 SYSTEM만 접근하도록 권한을 제한하세요.",
+  "server.signingPermissions": "데이터 디렉터리에서 chmod 0600 signing.key 명령으로 서명 키 권한을 제한하세요.",
+  "job.reason.notStarted": "작업을 받았지만 실행을 시작하지 못했습니다.",
   "job.reason.replay-list": "작업을 로컬 재사용 방지 목록에 기록하지 못했습니다.",
   "agent.allowPatchOn": "이제 서버 작업이 이 호스트를 패치할 수 있습니다.",
   "agent.allowPatchOff": "서버 작업이 이 호스트를 패치하지 않습니다."

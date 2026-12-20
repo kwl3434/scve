@@ -192,7 +192,8 @@ paths:
       summary: "Delete host and invalidate its agent token"
       security: [{"cookie": [], "csrf": []}, {"bearer": []}]
       responses:
-        '204': {"description": "Delete host and invalidate its agent token"}
+        '204': {"description": "Delete host and invalidate its agent token, preserving plan history"}
+        '409': {"description": "Host still has a sent or running job"}
         default: {"$ref": "#/components/responses/Error"}
   /exceptions:
     get:
@@ -432,6 +433,7 @@ paths:
   /agent/enroll:
     post:
       summary: "Exchange one-time registration token for a host token"
+      description: First inventory can re-enroll the same machine with an administrator-issued token. The previous credential is revoked and host history is preserved.
       security: []
       requestBody:
         required: true
@@ -459,7 +461,7 @@ paths:
   /agent/jobs:
     get:
       summary: "Signed jobs waiting for this host (agent token), oldest first"
-      description: Only jobs in state sent are listed. The agent verifies the exact bytes of job with its pinned server key before parsing them.
+      description: Lists sent and running jobs. Running jobs are for journal recovery only. The agent verifies the exact bytes of job with its pinned server key before parsing them.
       security: [{"bearer": []}]
       responses:
         '200':
@@ -485,7 +487,7 @@ paths:
       - {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}
     post:
       summary: "Report engine events and, when final, the transaction state"
-      description: Idempotent. Events the server already has (same time, step and status) are ignored; a report for a final job changes nothing.
+      description: Batches contain up to 200 events and 512 KiB. Events are deduplicated by time, step and status. Only refused is allowed before claim. An empty report never claims a job.
       security: [{"bearer": []}]
       requestBody:
         required: true
@@ -614,7 +616,7 @@ paths:
     post:
       summary: "Turn the global emergency stop on or off (administrator)"
       description: While on, nothing new is sent and unsent jobs are cancelled. Jobs already running are finished by the host engine.
-      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      security: [{"cookie": [], "csrf": []}]
       requestBody:
         required: true
         content:
@@ -638,7 +640,7 @@ paths:
       - {"in": "path", "name": "id", "required": true, "schema": {"type": "integer"}}
     delete:
       summary: "Clear a hold (administrator, audited)"
-      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      security: [{"cookie": [], "csrf": []}]
       responses:
         '204': {"description": "Hold cleared"}
         default: {"$ref": "#/components/responses/Error"}
@@ -744,6 +746,7 @@ components:
       type: object
       properties:
         id: {type: string}
+        state: {type: string, enum: [sent, running]}
         job: {type: string, contentEncoding: base64, description: "The exact signed bytes of the scve.job/v1 document"}
         sig: {type: string, contentEncoding: base64, description: "Ed25519 signature over those bytes"}
     JobReport:
@@ -752,7 +755,7 @@ components:
       properties:
         events:
           type: array
-          maxItems: 1000
+          maxItems: 200
           items:
             type: object
             required: [time, step, status]
@@ -766,6 +769,7 @@ components:
               detail: {type: string}
         state: {type: string, enum: [done, rolled-back, rollback-failed, failed-needs-human, refused, unhealthy-before, aborted], description: "Final M3a transaction state; omitted while the job runs"}
         tx: {type: string}
+        reboot_required: {type: boolean, description: "Only sent for done when known. Omission preserves the last known host value."}
     Check:
       type: object
       required: [kind]
@@ -816,6 +820,8 @@ components:
         reason: {type: string}
         created_at: {type: string, format: date-time}
         approved_by: {type: string}
+        approved_by_kind: {type: string, enum: [user, policy]}
+        approved_by_user_id: {type: integer}
         approved_at: {type: string, format: date-time}
         start_after: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
@@ -908,6 +914,7 @@ components:
         agent_version: {"type": "string"}
         last_seen: {"type": "string", "format": "date-time"}
         patch: {"$ref": "#/components/schemas/PatchInfo"}
+        reboot_required: {type: boolean}
     PatchInfo:
       type: object
       properties:

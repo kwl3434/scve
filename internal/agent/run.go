@@ -162,6 +162,11 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 				jobs.Engine, jobs.EngineName, jobs.Sources = eng, eng.PM.Name(), HostSources(eng.PM)
 			}
 		}
+		jobs.configPath, jobs.loadLocal = path, loadLocal
+		jobs.journal = jobs.Engine
+		if eng != nil {
+			jobs.journal = eng
+		}
 		recoverFn := opt.Recover
 		if recoverFn == nil && eng != nil {
 			recoverFn = eng.Recover

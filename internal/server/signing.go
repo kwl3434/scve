@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/kwl3434/scve/internal/auth"
+	"github.com/kwl3434/scve/internal/i18n"
 	"github.com/kwl3434/scve/internal/jobsig"
 )
 
@@ -54,7 +56,19 @@ func signingKey(dir string) (ed25519.PrivateKey, error) {
 }
 
 func readSigningKey(path string) (ed25519.PrivateKey, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !privateSigningKey(f, info.Mode()) {
+		return nil, errors.New(i18n.T(i18n.Lang(""), permissionHint))
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 1024))
 	if err != nil {
 		return nil, err
 	}

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/jobsig"
 	"github.com/kwl3434/scve/internal/patch"
 	"github.com/kwl3434/scve/internal/rollout"
@@ -28,7 +28,7 @@ func (q *request) policyAPI() any {
 	case "GET":
 		return q.patchPolicy()
 	case "PUT":
-		if q.role != "admin" || q.scope != "" {
+		if q.role != "admin" || q.via != "ui" {
 			fail(403)
 		}
 		b, err := io.ReadAll(q.Body)
@@ -59,7 +59,7 @@ func (q *request) planRow(write bool) row {
 	if q.role == "remediator" {
 		c := q.one(`SELECT count(*) AS total,
 			coalesce(sum(CASE WHEN h.owner_team_id IN (SELECT team_id FROM team_members WHERE user_id=?) THEN 1 ELSE 0 END),0) AS own
-			FROM plan_hosts ph JOIN hosts h ON h.id=ph.host_id WHERE ph.plan_id=?`, q.uid, q.id)
+			FROM plan_members h WHERE h.plan_id=?`, q.uid, q.id)
 		own, total := number(c["own"]), number(c["total"])
 		if own == 0 {
 			fail(404)
@@ -77,8 +77,13 @@ func (q *request) planView(p row, detail bool) object {
 	for _, k := range []string{"ecosystem", "package", "target_version", "priority", "state", "reason", "created_at", "approved_by", "approved_at", "start_after", "updated_at"} {
 		o[k] = p[k]
 	}
-	hosts := q.rows(`SELECT ph.host_id,h.hostname,ph.ring,ph.state,ph.reason,ph.job_id,ph.tx_id,ph.updated_at FROM plan_hosts ph
-		JOIN hosts h ON h.id=ph.host_id WHERE ph.plan_id=? AND `+visible+` ORDER BY ph.ring,ph.host_id`, id, q.role, q.uid)
+	if p["approved_by_kind"] != "" {
+		o["approved_by_kind"] = p["approved_by_kind"]
+	}
+	if p["approved_by_user_id"] != "" {
+		o["approved_by_user_id"] = number(p["approved_by_user_id"])
+	}
+	hosts := q.rows(`SELECT h.host_id,h.hostname,h.ring,h.state,h.reason,h.job_id,h.tx_id,h.updated_at FROM plan_members h WHERE h.plan_id=? AND `+visible+` ORDER BY h.ring,h.host_id`, id, q.role, q.uid)
 	rings := [][]int64{}
 	vis := make(map[int64]bool, len(hosts))
 	for _, h := range hosts {
@@ -93,8 +98,11 @@ func (q *request) planView(p row, detail bool) object {
 	o["hosts"] = objects(hosts, "host_id", "ring")
 	o["rings"] = rings
 	if detail {
-		events := objects(q.rows(`SELECT j.host_id,e.job_id,e.time,e.step,e.status,e.detail_key,e.params,e.detail FROM job_events e
-			JOIN jobs j ON j.id=e.job_id JOIN hosts h ON h.id=j.host_id WHERE j.plan_id=? AND `+visible+` ORDER BY e.time,e.rowid`, id, q.role, q.uid), "host_id")
+		events := objects(q.rows(`SELECT e.host_id,e.job_id,e.time,e.step,e.status,e.detail_key,e.params,e.detail FROM plan_events e
+			JOIN plan_members h ON h.plan_id=e.plan_id AND h.host_id=e.host_id WHERE e.plan_id=? AND `+visible+` ORDER BY e.seq`, id, q.role, q.uid), "host_id")
+		// RFC3339Nano omits trailing zeros, so lexical order would
+		// put a whole second after its fractional timestamps.
+		slices.SortStableFunc(events, func(a, b object) int { return when(a["time"].(string)).Compare(when(b["time"].(string))) })
 		for _, e := range events {
 			var params []string
 			if s, _ := e["params"].(string); s != "" {
@@ -103,7 +111,7 @@ func (q *request) planView(p row, detail bool) object {
 			e["params"] = params
 		}
 		o["events"] = events
-		o["holds"] = objects(q.rows(`SELECT x.id,x.host_id,x.package,x.reason,x.created_at FROM holds x JOIN hosts h ON h.id=x.host_id
+		o["holds"] = objects(q.rows(`SELECT x.id,x.host_id,x.package,x.reason,x.created_at FROM plan_holds x JOIN plan_members h ON h.plan_id=x.plan_id AND h.host_id=x.host_id
 			WHERE x.plan_id=? AND `+visible+` ORDER BY x.id`, id, q.role, q.uid), "id", "host_id")
 		audit := objects(q.rows("SELECT * FROM audit_events WHERE target=? OR target LIKE ? ORDER BY id", "plans/"+id, "plans/"+id+"/%"), "id")
 		if q.role == "remediator" {
@@ -169,8 +177,7 @@ func (q *request) plans(action string) any {
 		if q.Method != "GET" {
 			fail(405)
 		}
-		query := `SELECT p.* FROM plans p WHERE (? <> 'remediator' OR EXISTS (SELECT 1 FROM plan_hosts ph JOIN hosts h ON h.id=ph.host_id
-			WHERE ph.plan_id=p.id AND ` + visible + `))`
+		query := `SELECT p.* FROM plans p WHERE (? <> 'remediator' OR EXISTS (SELECT 1 FROM plan_members h WHERE h.plan_id=p.id AND ` + visible + `))`
 		args := []any{q.role, q.role, q.uid}
 		for _, f := range [][2]string{{"state", "p.state"}, {"group", "p.group_name"}} {
 			if v, ok := q.URL.Query()[f[0]]; ok && len(v) > 0 && v[0] != "" {
@@ -219,7 +226,10 @@ func (q *request) plans(action string) any {
 		if b.StartAfter != nil {
 			after = stamp(*b.StartAfter)
 		}
-		q.exec("UPDATE plans SET state='approved',approved_by=?,approved_by_uid=?,approved_by_role=?,approved_at=?,start_after=?,updated_at=? WHERE id=?", q.actor, q.uid, q.role, now, after, now, q.id)
+		q.exec("UPDATE plans SET state='approved',approved_by=?,approved_by_uid=?,approved_by_kind='user',approved_by_user_id=?,approved_by_role=?,approved_at=?,start_after=?,updated_at=? WHERE id=?", q.actor, q.uid, q.uid, q.role, now, after, now, q.id)
+		q.exec(`UPDATE plan_hosts SET approved_stateful=(SELECT stateful FROM hosts WHERE id=plan_hosts.host_id),
+			approved_hold=coalesce((SELECT max(id) FROM holds WHERE host_id=plan_hosts.host_id AND package=?),0)
+			WHERE plan_id=?`, p["package"], q.id)
 	case "reject":
 		var b struct {
 			Reason string `json:"reason"`
@@ -285,7 +295,7 @@ func (q *request) holds() any {
 		if q.id == "" {
 			fail(405)
 		}
-		if q.role != "admin" {
+		if q.role != "admin" || q.via != "ui" {
 			fail(403)
 		}
 		h := q.one("SELECT id,host_id,package,plan_id FROM holds WHERE id=?", q.id)
@@ -316,7 +326,7 @@ func (q *request) emergency() any {
 	case "GET":
 		return q.emergencyState()
 	case "POST":
-		if q.role != "admin" {
+		if q.role != "admin" || q.via != "ui" {
 			fail(403)
 		}
 		var b struct {
@@ -356,8 +366,8 @@ func (q *request) agentJobs() any {
 		if host == 0 {
 			return out
 		}
-		for _, j := range q.rows("SELECT id,document,signature FROM jobs WHERE host_id=? AND state='sent' ORDER BY issued_at,rowid", host) {
-			out = append(out, object{"id": j["id"], "job": []byte(j["document"]), "sig": []byte(j["signature"])})
+		for _, j := range q.rows("SELECT id,document,signature,state FROM jobs WHERE host_id=? AND state IN ('sent','running') ORDER BY issued_at,rowid", host) {
+			out = append(out, object{"id": j["id"], "state": j["state"], "job": []byte(j["document"]), "sig": []byte(j["signature"])})
 		}
 		return out
 	}
@@ -386,6 +396,11 @@ func (q *request) agentJobs() any {
 func (q *request) claim(j row) any {
 	state := j["state"]
 	if state == jobSent {
+		// A host, hold, or policy may have changed since dispatch.
+		q.rollout()
+		if current := q.one("SELECT state FROM jobs WHERE id=?", j["id"])["state"]; current != jobSent {
+			return object{"id": j["id"], "state": current}
+		}
 		p := q.one("SELECT group_name,state,start_after FROM plans WHERE id=?", j["plan_id"])
 		pol := q.patchPolicy()
 		canStart := !q.emergencyState().On &&
@@ -411,50 +426,14 @@ func (q *request) claim(j row) any {
 	return object{"id": j["id"], "state": state}
 }
 
-const (
-	maxReportEvents = 1000
-	maxEventDetail  = 4096
-	maxEventParams  = 16
-	maxEventParam   = 512
-	truncMarker     = "…"
-)
-
-// truncateUTF8 cuts s to at most maxBytes on a UTF-8 rune boundary, appending
-// "…" when truncated.
-func truncateUTF8(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	if maxBytes < len(truncMarker) {
-		return ""
-	}
-	limit := maxBytes - len(truncMarker)
-	cut := 0
-	for cut < len(s) {
-		_, size := utf8.DecodeRuneInString(s[cut:])
-		if cut+size > limit {
-			break
-		}
-		cut += size
-	}
-	return s[:cut] + truncMarker
-}
-
 // report stores engine events (idempotent by time, step and status) and, with
 // a final state, the outcome of the job. Oversized event fields are truncated
 // so a final state is never rejected because of event size.
 func (q *request) report(j row) any {
-	var b struct {
-		Events []patch.Event `json:"events"`
-		State  string        `json:"state"`
-		Tx     string        `json:"tx"`
-	}
+	var b agent.Report
 	q.decode(&b)
 	if b.Tx != "" && !txID.MatchString(b.Tx) {
 		fail(400)
-	}
-	if len(b.Events) > maxReportEvents {
-		b.Events = b.Events[len(b.Events)-maxReportEvents:]
 	}
 	hostState, final := "", b.State != ""
 	if final {
@@ -462,51 +441,41 @@ func (q *request) report(j row) any {
 		if !ok {
 			fail(400)
 		}
+		// Expired and final jobs can receive late or retried events.
+		// Their outcome is immutable, even if the report claims success.
+		if b.State != "refused" && j["state"] != jobRunning && j["state"] != jobFinal && j["state"] != jobExpired {
+			fail(409)
+		}
 		hostState = s
 	}
 	for _, e := range b.Events {
 		if e.Time.IsZero() || e.Step == "" || e.Status == "" {
 			fail(400)
 		}
-		step := truncateUTF8(e.Step, 64)
-		status := truncateUTF8(e.Status, 32)
-		var params, key, detail any
+		e = agent.LimitEvent(e)
+		var params any
 		if len(e.Params) > 0 {
-			ps := e.Params
-			if len(ps) > maxEventParams {
-				ps = ps[:maxEventParams]
-			}
-			trimmed := make([]string, len(ps))
-			for i, param := range ps {
-				trimmed[i] = truncateUTF8(param, maxEventParam)
-			}
-			params = jsonText(trimmed)
+			params = jsonText(e.Params)
 		}
-		if k := e.DetailKey; k != "" {
-			key = truncateUTF8(k, 128)
-		} else if e.CauseKey != "" {
-			key = truncateUTF8(e.CauseKey, 128)
-		}
-		if e.Detail != "" {
-			detail = truncateUTF8(e.Detail, maxEventDetail)
+		if e.DetailKey == "" {
+			e.DetailKey = e.CauseKey
 		}
 		q.exec("INSERT OR IGNORE INTO job_events(job_id,time,step,status,detail_key,params,detail) VALUES(?,?,?,?,?,?,?)",
-			j["id"], stamp(e.Time), step, status, key, params, detail)
+			j["id"], stamp(e.Time), e.Step, e.Status, e.DetailKey, params, e.Detail)
 	}
 	out := object{"id": j["id"], "state": j["state"]}
 	if j["state"] == jobCancelled || j["state"] == jobFinal || j["state"] == jobExpired {
 		return out // never started, expired, or already final: only the events are kept
 	}
-	ph := q.one("SELECT state FROM plan_hosts WHERE plan_id=? AND host_id=? AND job_id=?", j["plan_id"], j["host_id"], j["id"])
 	if !final {
-		if j["state"] == jobSent {
-			q.exec("UPDATE jobs SET state='running' WHERE id=?", j["id"])
-			out["state"] = jobRunning
-		}
-		if ph != nil && ph["state"] == rollout.HostSent {
-			q.exec("UPDATE plan_hosts SET state='running',updated_at=? WHERE plan_id=? AND host_id=? AND job_id=?", stamp(q.now), j["plan_id"], j["host_id"], j["id"])
-		}
 		return out
+	}
+	ph := q.one("SELECT state FROM plan_hosts WHERE plan_id=? AND host_id=? AND job_id=?", j["plan_id"], j["host_id"], j["id"])
+	// Older agents included false even when no post-install result was
+	// available. A skipped or failed probe may be in an earlier batch.
+	if b.State == patch.StateDone && b.RebootRequired != nil && (*b.RebootRequired ||
+		q.one(`SELECT 1 FROM job_events WHERE job_id=? AND detail_key IN ('patch.nothing','patch.event.rebootUnknown') LIMIT 1`, j["id"]) == nil) {
+		q.exec("UPDATE hosts SET reboot_required=? WHERE id=?", *b.RebootRequired, j["host_id"])
 	}
 	var tx any
 	if b.Tx != "" {

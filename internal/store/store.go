@@ -72,6 +72,70 @@ ALTER TABLE plan_hosts ADD COLUMN reason TEXT NOT NULL DEFAULT '';`,
 	// Preserve the approving user's role so deleting a remediator still forces
 	// re-approval when another host joins, while admin approvals remain unaffected.
 	`ALTER TABLE plans ADD COLUMN approved_by_role TEXT NOT NULL DEFAULT '';`,
+	// Preserve the user id (including after account deletion) and the
+	// conditions a human actually approved. Never infer identity from a name.
+	`ALTER TABLE plans ADD COLUMN approved_by_kind TEXT;
+ALTER TABLE plans ADD COLUMN approved_by_user_id INTEGER;
+UPDATE plans SET approved_by_user_id=approved_by_uid,
+ approved_by_kind=CASE WHEN approved_by_role='policy' THEN 'policy'
+ WHEN approved_by_uid IS NOT NULL OR approved_by_role IN ('admin','remediator') THEN 'user' END;
+ALTER TABLE hosts ADD COLUMN reboot_required INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plan_hosts ADD COLUMN approved_stateful INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plan_hosts ADD COLUMN approved_hold INTEGER NOT NULL DEFAULT 0;
+
+-- Keep immutable rollout history apart from live inventory and credentials.
+CREATE TABLE archived_plan_hosts(
+ plan_id INTEGER,host_id INTEGER,ring INTEGER,state TEXT,job_id TEXT,tx_id TEXT,updated_at TEXT,
+ hold_recorded INTEGER,reason TEXT,approved_stateful INTEGER,approved_hold INTEGER,hostname TEXT,owner_team_id INTEGER
+);
+CREATE UNIQUE INDEX archived_members ON archived_plan_hosts(plan_id,host_id);
+CREATE TABLE archived_jobs(
+ id TEXT,plan_id INTEGER,host_id INTEGER,document BLOB,signature BLOB,state TEXT,issued_at TEXT,not_after TEXT
+);
+CREATE UNIQUE INDEX archived_job_ids ON archived_jobs(id);
+CREATE TABLE archived_events(
+ seq INTEGER,job_id TEXT,time TEXT,step TEXT,status TEXT,detail_key TEXT,params TEXT,detail TEXT
+);
+CREATE INDEX archived_event_jobs ON archived_events(job_id);
+CREATE TABLE archived_holds(id INTEGER,host_id INTEGER,package TEXT,plan_id INTEGER,reason TEXT,created_at TEXT);`,
+	// Replace the views and trigger on existing v7 databases too. Live
+	// tables can grow independently without changing the archive format.
+	`DROP TRIGGER IF EXISTS archive_rollout;
+DROP VIEW IF EXISTS plan_members;
+DROP VIEW IF EXISTS plan_events;
+DROP VIEW IF EXISTS plan_holds;
+CREATE VIEW plan_members AS
+ SELECT ph.plan_id,ph.host_id,ph.ring,ph.state,ph.job_id,ph.tx_id,ph.updated_at,
+        ph.hold_recorded,ph.reason,ph.approved_stateful,ph.approved_hold,h.hostname,h.owner_team_id
+ FROM plan_hosts ph JOIN hosts h ON h.id=ph.host_id
+ UNION ALL
+ SELECT plan_id,host_id,ring,state,job_id,tx_id,updated_at,
+        hold_recorded,reason,approved_stateful,approved_hold,hostname,owner_team_id
+ FROM archived_plan_hosts;
+CREATE VIEW plan_events AS
+ SELECT j.plan_id,j.host_id,e.rowid AS seq,e.job_id,e.time,e.step,e.status,e.detail_key,e.params,e.detail
+ FROM jobs j JOIN job_events e ON e.job_id=j.id
+ UNION ALL
+ SELECT j.plan_id,j.host_id,e.seq,e.job_id,e.time,e.step,e.status,e.detail_key,e.params,e.detail
+ FROM archived_jobs j JOIN archived_events e ON e.job_id=j.id;
+CREATE VIEW plan_holds AS
+ SELECT id,host_id,package,plan_id,reason,created_at FROM holds
+ UNION ALL
+ SELECT id,host_id,package,plan_id,reason,created_at FROM archived_holds;
+CREATE TRIGGER archive_rollout BEFORE DELETE ON hosts BEGIN
+ INSERT INTO archived_plan_hosts(plan_id,host_id,ring,state,job_id,tx_id,updated_at,
+        hold_recorded,reason,approved_stateful,approved_hold,hostname,owner_team_id)
+ SELECT plan_id,host_id,ring,state,job_id,tx_id,updated_at,
+        hold_recorded,reason,approved_stateful,approved_hold,OLD.hostname,OLD.owner_team_id
+ FROM plan_hosts WHERE host_id=OLD.id;
+ INSERT INTO archived_jobs(id,plan_id,host_id,document,signature,state,issued_at,not_after)
+ SELECT id,plan_id,host_id,document,signature,state,issued_at,not_after FROM jobs WHERE host_id=OLD.id;
+ INSERT INTO archived_events(seq,job_id,time,step,status,detail_key,params,detail)
+ SELECT rowid,job_id,time,step,status,detail_key,params,detail FROM job_events
+ WHERE job_id IN (SELECT id FROM jobs WHERE host_id=OLD.id);
+ INSERT INTO archived_holds(id,host_id,package,plan_id,reason,created_at)
+ SELECT id,host_id,package,plan_id,reason,created_at FROM holds WHERE host_id=OLD.id;
+END;`,
 }
 
 func Open(dir string) (*sql.DB, error) {

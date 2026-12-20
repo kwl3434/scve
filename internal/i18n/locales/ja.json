@@ -188,6 +188,9 @@
   "job.reason.soak": "ジョブの観察時間が不正です。",
   "job.reason.allow-patch-off": "このホストではパッチが無効です。root で scve agent allow-patch on を実行すると有効になります。",
   "job.reason.no-engine": "このホストで対応するパッケージマネージャーが見つかりません。",
+  "server.signingACL": "signing.key のセキュリティ設定でサーバーアカウントと SYSTEM だけにアクセスを許可してください。",
+  "server.signingPermissions": "データディレクトリで chmod 0600 signing.key を実行して署名鍵の権限を制限してください。",
+  "job.reason.notStarted": "ジョブを受け取りましたが、実行を開始できませんでした。",
   "job.reason.replay-list": "ジョブをローカルの再利用防止リストに記録できません。",
   "agent.allowPatchOn": "サーバーのジョブがこのホストにパッチを適用できるようになりました。",
   "agent.allowPatchOff": "サーバーのジョブはこのホストにパッチを適用しません。"

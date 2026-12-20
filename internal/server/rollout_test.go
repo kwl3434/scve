@@ -98,8 +98,14 @@ func (e *env) fakeHost(t *testing.T, cfg agent.Config, machine, name string) *fa
 	return h
 }
 
-// newRolloutEnv enrolls n debian12 hosts in one group while plans are off.
+// Rollout scenarios need a common fixing version for all glibc binaries.
+// The stock M1 fixture deliberately has incompatible offers.
 func newRolloutEnv(t *testing.T, n int, group string) *rolloutEnv {
+	t.Helper()
+	return newRolloutEnvWithFixture(t, n, group, cleanDebian12(t))
+}
+
+func newRolloutEnvWithFixture(t *testing.T, n int, group string, fix hostFixture) *rolloutEnv {
 	t.Helper()
 	e := newEnv(t)
 	r := &rolloutEnv{e: e, admin: e.admin()}
@@ -110,7 +116,7 @@ func newRolloutEnv(t *testing.T, n int, group string) *rolloutEnv {
 		if cfg.ServerKey != e.srv.PublicKey() {
 			t.Fatalf("enrollment returned server key %q, want the server's %q", cfg.ServerKey, e.srv.PublicKey())
 		}
-		e.patchInventory(cfg, debian12, machine, name, true, false)
+		e.patchInventory(cfg, fix, machine, name, true, false)
 		h := e.fakeHost(t, cfg, machine, name)
 		h.id = r.admin.hostIDByMachine(machine)
 		r.hosts = append(r.hosts, h)
@@ -601,13 +607,14 @@ func newFleetOn(t *testing.T, e *env, admin *apiClient) *fleet {
 func TestAutoPlansNeedApprovalForStatefulOrDisallowedHosts(t *testing.T) {
 	e := newEnv(t)
 	admin := e.admin()
+	fix := cleanDebian12(t)
 	admin.want("PUT", "/policy", map[string]any{"by_priority": map[string]any{"urgent": "auto", "high": "off"}}, http.StatusOK)
 	for i, c := range []struct {
 		group           string
 		allow, stateful bool
 	}{{"a", true, false}, {"b", false, false}, {"c", true, true}} {
 		cfg := e.enroll(admin, c.group)
-		e.patchInventory(cfg, debian12, fmt.Sprintf("%032x", 0xb000+i), c.group+".example.test", c.allow, c.stateful)
+		e.patchInventory(cfg, fix, fmt.Sprintf("%032x", 0xb000+i), c.group+".example.test", c.allow, c.stateful)
 	}
 	want := map[string][]string{"a": {"approved", "running"}, "b": {"needs-approval"}, "c": {"needs-approval"}}
 	for group, states := range want {
@@ -794,7 +801,8 @@ func TestUnpatchableOnlyPlansDoNotRepeat(t *testing.T) {
 
 		m1 := fmt.Sprintf("%032x", 0xe101)
 		cfg1 := e.enroll(admin, "web")
-		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noengine.example.test", true, false, "none")
+		fix := cleanDebian12(t)
+		e.patchInventoryWithEngine(cfg1, fix, m1, "web-noengine.example.test", true, false, "none")
 
 		plans := admin.getItems("/plans?group=web")
 		if len(plans) != 1 || str(plans[0], "state") != "expired" {
@@ -812,7 +820,7 @@ func TestUnpatchableOnlyPlansDoNotRepeat(t *testing.T) {
 			}
 		}
 		e.clock.Set(T0.Add(5 * time.Minute))
-		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noengine.example.test", true, false, "none")
+		e.patchInventoryWithEngine(cfg1, fix, m1, "web-noengine.example.test", true, false, "none")
 
 		if got := admin.getItems("/plans?group=web"); len(got) != 1 {
 			t.Fatalf("plans after ticks and inventory = %d, want still 1 (%v)", len(got), got)
@@ -823,7 +831,7 @@ func TestUnpatchableOnlyPlansDoNotRepeat(t *testing.T) {
 
 		// Once the host becomes patchable, a new plan is created and runs cleanly.
 		e.clock.Set(T0.Add(10 * time.Minute))
-		e.patchInventoryWithEngine(cfg1, debian12, m1, "web-noengine.example.test", true, false, "apt")
+		e.patchInventoryWithEngine(cfg1, fix, m1, "web-noengine.example.test", true, false, "apt")
 		plans = admin.getItems("/plans?group=web")
 		if len(plans) != 2 || str(plans[0], "state") != "running" {
 			t.Fatalf("plans after engine enabled = %v, want 2 with newest running", plans)
@@ -891,7 +899,7 @@ func TestUnpatchableOnlyPlansDoNotRepeat(t *testing.T) {
 		mOK, mOff := fmt.Sprintf("%032x", 0xe103), fmt.Sprintf("%032x", 0xe104)
 		cfgOK := e.enroll(admin, "web")
 		cfgOff := e.enroll(admin, "web")
-		e.patchInventoryWithEngine(cfgOK, debian12, mOK, "web-ok.example.test", true, false, "apt")
+		e.patchInventoryWithEngine(cfgOK, cleanDebian12(t), mOK, "web-ok.example.test", true, false, "apt")
 		e.patchInventoryWithEngine(cfgOff, debian12, mOff, "web-off.example.test", false, false, "apt")
 
 		pid := str(findPlanByPackage(t, admin.getItems("/plans"), "web", "glibc"), "id")

@@ -492,7 +492,7 @@ func openState(s string) bool { return s == HostSent || s == HostRunning }
 func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGroup map[string]int) Decision {
 	var d Decision
 	switch plan.State {
-	case PlanNeedsApproval, PlanApproved, PlanRunning, PlanPaused, PlanHalted, PlanStopped:
+	case PlanNeedsApproval, PlanApproved, PlanRunning, PlanPaused, PlanHalted, PlanStopped, PlanRejected:
 	default:
 		return d // finished plans never change
 	}
@@ -532,7 +532,7 @@ func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGro
 	}
 	if halt {
 		cancelSent()
-		if plan.State == PlanApproved || plan.State == PlanRunning || plan.State == PlanPaused {
+		if plan.State == PlanApproved || plan.State == PlanRunning || plan.State == PlanPaused || plan.State == PlanNeedsApproval {
 			d.NextState = PlanHalted
 		}
 		return d
@@ -547,7 +547,7 @@ func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGro
 			d.Skip = append(d.Skip, h.ID)
 		}
 	}
-	if plan.State == PlanHalted || plan.State == PlanStopped {
+	if plan.State == PlanHalted || plan.State == PlanStopped || plan.State == PlanRejected {
 		cancelSent()
 		return d
 	}
