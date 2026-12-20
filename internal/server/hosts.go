@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/kwl3434/scve/internal/agent"
 )
 
 const visible = ` (? <> 'remediator' OR h.owner_team_id IN (
@@ -59,8 +57,9 @@ func (q *request) hosts() any {
 	switch q.Method {
 	case "GET":
 		o := hostView(h)
-		var p agent.Payload
-		check(json.Unmarshal([]byte(h["last_inventory"]), &p))
+		// Installed versions include those recorded from jobs that
+		// finished done, until the next real inventory replaces them.
+		p, _ := q.effectiveInventory(h["id"])
 		o["packages"] = p.Packages
 		o["repos"] = p.Repos
 		fs := []finding{}

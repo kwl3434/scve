@@ -446,7 +446,7 @@ paths:
   /agent/inventory:
     post:
       summary: "Match a gzip inventory up to 32 MiB decoded"
-      description: Send the full inventory immediately after each final job report and on the regular schedule. Omitted auto_updates clears any previous list.
+      description: Send the full inventory immediately after each final job report and on the regular schedule. A real inventory replaces the versions recorded from jobs that finished done. auto_updates [] means none; an omitted or null auto_updates (agents before M3b auto_updates) and unknown updater names are stored as ["unknown"] and the inventory is still accepted.
       security: [{"bearer": []}]
       parameters:
         - {"in": "header", "name": "Content-Encoding", "required": true, "schema": {"const": "gzip"}}
@@ -946,11 +946,11 @@ components:
         auto_updates: {$ref: '#/components/schemas/AutoUpdates'}
     AutoUpdates:
       type: array
-      description: "Enabled unattended-upgrades or yum-cron services and active package update timers. Responses are sorted, with an empty array when none are detected."
+      description: "Enabled unattended-upgrades or yum-cron services and active package update timers. Responses are sorted, with an empty array when none are detected. \"unknown\" means the agent could not tell, did not report the field, or named an updater the server does not know; plans note hosts with any entry, including unknown."
       uniqueItems: true
       items:
         type: string
-        enum: [unattended-upgrades, apt-daily-upgrade.timer, dnf-automatic.timer, dnf-automatic-install.timer, yum-cron]
+        enum: [unattended-upgrades, apt-daily-upgrade.timer, dnf-automatic.timer, dnf-automatic-install.timer, yum-cron, unknown]
     PatchInfo:
       type: object
       properties:

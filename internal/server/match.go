@@ -49,15 +49,7 @@ func (q *request) ingest() any {
 	q.Body = http.MaxBytesReader(nil, gz, 32<<20)
 	var p agent.Payload
 	q.decode(&p)
-	for _, name := range p.AutoUpdates {
-		switch name {
-		case "unattended-upgrades", "apt-daily-upgrade.timer", "dnf-automatic.timer", "dnf-automatic-install.timer", "yum-cron":
-		default:
-			fail(400)
-		}
-	}
-	slices.Sort(p.AutoUpdates)
-	p.AutoUpdates = slices.Compact(p.AutoUpdates)
+	p.AutoUpdates = normalizeAutoUpdates(p.AutoUpdates)
 	h := p.Host
 	eco, ok := h.OS().Ecosystem()
 	if p.Schema != "scve.inventory/v1" || !ok || strings.TrimSpace(h.MachineID) == "" || h.Hostname == "" || p.Packages == nil || p.Offers == nil || p.Repos == nil {
@@ -98,14 +90,34 @@ func (q *request) ingest() any {
 			fail(400)
 		}
 	}
+	// A real inventory replaces the versions recorded from finished jobs.
 	q.exec(`UPDATE hosts SET hostname=?,os=?,ecosystem=?,agent_version=?,last_seen=?,last_inventory=?,
-		allow_patch=?,stateful=?,engine=?,auto_updates=? WHERE id=?`,
+		allow_patch=?,stateful=?,engine=?,auto_updates=?,recorded='[]' WHERE id=?`,
 		h.Hostname, h.Pretty, eco, h.AgentVersion, stamp(q.now), jsonText(p), pi.AllowPatch, pi.Stateful, pi.Engine,
-		jsonText(append([]string{}, p.AutoUpdates...)), id)
+		jsonText(p.AutoUpdates), id)
 	q.exec("UPDATE plan_hosts SET awaiting_inventory=0 WHERE host_id=? AND awaiting_inventory<>0", id)
 	q.match(id, p)
 	q.rollout()
 	return object{"host_id": id}
+}
+
+// normalizeAutoUpdates fails closed: an omitted or null list (agents from
+// before auto_updates) and updater names this server does not know are
+// stored as "unknown", never as "none". An explicit [] stays empty. The
+// inventory itself is always accepted.
+func normalizeAutoUpdates(names []string) []string {
+	if names == nil {
+		return []string{agent.AutoUpdatesUnknown}
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if !slices.Contains(agent.KnownAutoUpdaters, name) {
+			name = agent.AutoUpdatesUnknown
+		}
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Feed offers back through the public M1 loaders. Restrict interpolated fields
@@ -178,44 +190,139 @@ func indexes(p agent.Payload, installed map[string]bool) []*repo.Index {
 	return out
 }
 
-// The signed job is authoritative until the next real inventory. Update
-// only its binaries (including architecture), without advancing last_seen.
+// The signed job is authoritative until the next real inventory. Its targets
+// are recorded apart from the real inventory (without advancing last_seen):
+// they keep plans from repeating the job, but findings, their first_seen,
+// due dates and notification state only ever follow real inventories.
 func (q *request) recordInstalled(j row) {
 	job, err := jobsig.Parse([]byte(j["document"]))
 	check(err)
 	id := number(j["host_id"])
-	var inv agent.Payload
-	check(json.Unmarshal([]byte(q.one("SELECT last_inventory FROM hosts WHERE id=?", id)["last_inventory"]), &inv))
+	h := q.one("SELECT recorded FROM hosts WHERE id=?", id)
+	if h == nil {
+		return
+	}
+	var rec []jobsig.Target
+	if h["recorded"] != "" {
+		check(json.Unmarshal([]byte(h["recorded"]), &rec))
+	}
+	rec = append(rec, job.Targets...)
+	q.exec("UPDATE hosts SET recorded=? WHERE id=?", jsonText(rec), id)
+	q.exec("UPDATE plan_hosts SET awaiting_inventory=1 WHERE job_id=?", j["id"])
+}
+
+// sideBySide reports packages that the package manager installs next to
+// older versions instead of replacing them (kernels: dnf installonlypkgs,
+// Debian ABI-named kernel images). A recorded new version is added to these.
+func sideBySide(name string) bool {
+	for _, prefix := range []string{"linux-image-unsigned-", "linux-image-", "linux-modules-extra-", "linux-modules-"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok {
+			// linux-image-amd64 and similar metapackages are upgraded in place.
+			return rest != "" && rest[0] >= '0' && rest[0] <= '9'
+		}
+	}
+	if name == "kernel" || name == "kernel-core" || name == "kernel-devel" || strings.HasPrefix(name, "kernel-modules") {
+		return true
+	}
+	for _, variant := range []string{"kernel-debug", "kernel-rt", "kernel-uek", "kernel-64k", "kernel-zfcpdump", "kernel-PAE"} {
+		if name == variant || strings.HasPrefix(name, variant+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// withRecorded applies versions recorded from finished jobs to an inventory.
+// Packages installed side by side gain an entry; others are updated in place
+// (never downgraded).
+func withRecorded(inv agent.Payload, rec []jobsig.Target) agent.Payload {
+	if len(rec) == 0 {
+		return inv
+	}
 	eco, _ := inv.Host.OS().Ecosystem()
-	for _, t := range job.Targets {
-		for i := range inv.Packages {
-			p := &inv.Packages[i]
-			if p.Name != t.Name || p.Arch != t.Arch || newer(eco, p.Version, t.Version) {
-				continue
-			}
-			p.Version, p.SourceVersion = t.Version, t.Version
-			// A Debian binary rebuild can have a distinct source version.
-			if !rpmFamily(eco) {
-				for _, o := range inv.Offers {
-					if o.Name == p.Name && (o.Source == "" || o.Source == cmp.Or(p.Source, p.Name)) && slices.Contains(o.Versions, t.Version) && o.SourceVersion != "" {
-						p.SourceVersion = o.SourceVersion
-						break
-					}
+	// A Debian binary rebuild can have a distinct source version.
+	source := func(p agent.Package, version string) string {
+		if !rpmFamily(eco) {
+			for _, o := range inv.Offers {
+				if o.Name == p.Name && (o.Source == "" || o.Source == cmp.Or(p.Source, p.Name)) && slices.Contains(o.Versions, version) && o.SourceVersion != "" {
+					return o.SourceVersion
 				}
 			}
 		}
+		return version
 	}
-	q.exec("UPDATE hosts SET last_inventory=? WHERE id=?", jsonText(inv), id)
-	q.exec("UPDATE plan_hosts SET awaiting_inventory=1 WHERE job_id=?", j["id"])
-	// A temporarily unavailable feed must not prevent a final report.
-	q.matchInventory(id, inv, true)
+	pkgs := slices.Clone(inv.Packages)
+	for _, t := range rec {
+		same := func(p agent.Package) bool { return p.Name == t.Name && p.Arch == t.Arch }
+		if sideBySide(t.Name) {
+			i := slices.IndexFunc(pkgs, same)
+			if i < 0 || slices.ContainsFunc(pkgs, func(p agent.Package) bool { return same(p) && p.Version == t.Version }) {
+				continue
+			}
+			p := pkgs[i]
+			p.Version, p.SourceVersion = t.Version, source(p, t.Version)
+			pkgs = append(pkgs, p)
+			continue
+		}
+		for i := range pkgs {
+			p := &pkgs[i]
+			if !same(*p) || newer(eco, p.Version, t.Version) {
+				continue
+			}
+			p.Version, p.SourceVersion = t.Version, source(*p, t.Version)
+		}
+	}
+	inv.Packages = pkgs
+	return inv
+}
+
+// effectiveInventory is what rollout decisions and the host view use: the last
+// real inventory with the versions recorded from jobs finished since then.
+// recorded reports whether any such version exists.
+func (q *request) effectiveInventory(host any) (inv agent.Payload, recorded bool) {
+	h := q.one("SELECT last_inventory,recorded FROM hosts WHERE id=?", host)
+	if h == nil {
+		return inv, false
+	}
+	if h["last_inventory"] != "" {
+		check(json.Unmarshal([]byte(h["last_inventory"]), &inv))
+	}
+	var rec []jobsig.Target
+	if h["recorded"] != "" {
+		check(json.Unmarshal([]byte(h["recorded"]), &rec))
+	}
+	return withRecorded(inv, rec), len(rec) > 0
+}
+
+// stillMatching matches an inventory in memory, without touching stored
+// findings, and returns the (package, id) pairs that are still affected.
+// ok is false when that cannot be evaluated now (no feed).
+func (q *request) stillMatching(p agent.Payload) (keys map[[2]string]bool, ok bool) {
+	osInfo := p.Host.OS()
+	eco, known := osInfo.Ecosystem()
+	if !known {
+		return nil, false
+	}
+	pkgs := make([]inventory.Package, 0, len(p.Packages))
+	for _, v := range p.Packages {
+		pkgs = append(pkgs, inventory.Package{Name: v.Name, Version: v.Version, Arch: v.Arch, SourceName: v.Source, SourceVersion: v.SourceVersion, Manager: v.Manager})
+	}
+	db, kev, _, err := q.feeds.LoadFor([]string{eco}, inventory.PackageNames(pkgs))
+	if err != nil {
+		return nil, false
+	}
+	matches, err := match.Match(osInfo, pkgs, db, kev, nil)
+	if err != nil {
+		return nil, false
+	}
+	keys = make(map[[2]string]bool, len(matches))
+	for _, m := range matches {
+		keys[[2]string{m.Package, m.ID}] = true
+	}
+	return keys, true
 }
 
 func (q *request) match(id int64, p agent.Payload) {
-	q.matchInventory(id, p, false)
-}
-
-func (q *request) matchInventory(id int64, p agent.Payload, provisional bool) {
 	os := p.Host.OS()
 	eco, _ := os.Ecosystem()
 	pkgs := make([]inventory.Package, 0, len(p.Packages))
@@ -229,17 +336,11 @@ func (q *request) matchInventory(id int64, p agent.Payload, provisional bool) {
 	idx := indexes(p, names)
 	db, kev, epss, err := q.feeds.LoadFor([]string{eco}, names)
 	if err != nil {
-		if provisional {
-			return
-		}
 		fail(503)
 	}
 	// Separate the CVSS-only signal from the configurable EPSS threshold.
 	matches, err := match.Match(os, pkgs, db, kev, nil)
 	if err != nil {
-		if provisional {
-			return
-		}
 		fail(400)
 	}
 	old := map[[2]string]row{}

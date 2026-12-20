@@ -128,9 +128,13 @@ func (q *request) notifyAll(kind string, payload any) {
 // produce a partial upgrade when the higher fix still needs an import.
 func (q *request) desired(pol rollout.Policy) map[planKey]*need {
 	out := map[planKey]*need{}
-	for _, r := range q.rows("SELECT f.data,coalesce(h.group_name,'') AS grp FROM findings f JOIN hosts h ON h.id=f.host_id WHERE f.status='open' ORDER BY f.host_id,f.package,f.cve_id") {
+	installed := map[int64]*installedState{}
+	for _, r := range q.rows("SELECT f.data,coalesce(h.group_name,'') AS grp,h.recorded<>'[]' AS rec FROM findings f JOIN hosts h ON h.id=f.host_id WHERE f.status='open' ORDER BY f.host_id,f.package,f.cve_id") {
 		f := readFinding(r)
 		if f.FixedVersion == "" || pol.Mode(r["grp"], f.Priority) == rollout.ModeOff {
+			continue
+		}
+		if q.needlessJob(installed, f, r["rec"] == "1") {
 			continue
 		}
 		k := planKey{r["grp"], f.Eco, cmp.Or(f.Source, f.Package)}
@@ -185,6 +189,86 @@ func (q *request) desired(pol rollout.Policy) map[planKey]*need {
 		}
 	}
 	return out
+}
+
+// installedState is what one rollout pass knows about a host's installed
+// versions beyond its stored findings.
+type installedState struct {
+	recorded bool
+	inv      agent.Payload      // effective inventory, loaded when recorded
+	matching map[[2]string]bool // still affected with the recorded versions
+	ok       bool
+	builds   map[string][]agent.Package // side-by-side packages by name
+}
+
+func (q *request) installedState(cache map[int64]*installedState, host int64, recorded bool) *installedState {
+	if s := cache[host]; s != nil {
+		return s
+	}
+	s := &installedState{ok: true, builds: map[string][]agent.Package{}}
+	if recorded {
+		s.inv, s.recorded = q.effectiveInventory(host)
+		if s.recorded {
+			s.matching, s.ok = q.stillMatching(s.inv)
+		}
+	}
+	cache[host] = s
+	return s
+}
+
+// installedBuilds lists the installed entries of one package. Hosts without
+// recorded versions are read with SQLite's JSON functions so a rollout pass
+// does not decode every host's inventory.
+func (q *request) installedBuilds(s *installedState, host int64, name string) []agent.Package {
+	if s.recorded {
+		var out []agent.Package
+		for _, p := range s.inv.Packages {
+			if p.Name == name {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	if out, ok := s.builds[name]; ok {
+		return out
+	}
+	out := []agent.Package{}
+	for _, r := range q.rows(`SELECT coalesce(json_extract(p.value,'$.version'),'') AS v,coalesce(json_extract(p.value,'$.source_version'),'') AS sv
+		FROM hosts h, json_each(h.last_inventory,'$.packages') p
+		WHERE h.id=? AND json_extract(p.value,'$.name')=?`, host, name) {
+		out = append(out, agent.Package{Name: name, Version: r["v"], SourceVersion: r["sv"]})
+	}
+	s.builds[name] = out
+	return out
+}
+
+// needlessJob reports whether a host does not need a job for an open
+// finding: the versions recorded from a done job resolve it (findings
+// themselves wait for the next real inventory), that cannot be told yet
+// (wait for the inventory rather than repeat a job), or a newer build of a
+// package installed side by side (kernels) already carries the fix.
+func (q *request) needlessJob(cache map[int64]*installedState, f finding, recorded bool) bool {
+	if !recorded && !sideBySide(f.Package) {
+		return false
+	}
+	s := q.installedState(cache, f.Host, recorded)
+	if s.recorded && (!s.ok || !s.matching[[2]string{f.Package, f.CVE}]) {
+		return true
+	}
+	if !sideBySide(f.Package) {
+		return false
+	}
+	for _, p := range q.installedBuilds(s, f.Host, f.Package) {
+		v := p.Version
+		if !strings.HasPrefix(f.Eco, "AlmaLinux") {
+			// Advisories compare source versions except on AlmaLinux.
+			v = cmp.Or(p.SourceVersion, p.Version)
+		}
+		if !newer(f.Eco, f.FixedVersion, v) {
+			return true
+		}
+	}
+	return false
 }
 
 // needsHuman: the host reports stateful or allow_patch false, or a hold exists
@@ -303,8 +387,16 @@ func (q *request) createPlans(pol rollout.Policy, want map[planKey]*need) {
 	var urgent map[int64]int
 	for _, k := range keys {
 		n := want[k]
-		if q.one(`SELECT id FROM plans WHERE group_name=? AND ecosystem=? AND package=?
-			AND (state IN `+activePlans+` OR (state IN ('rejected','stopped') AND target_version=?))`,
+		// A person's reject or stop for the same target stands until the
+		// target changes. A plan that ended after a host failed (a halted
+		// plan can only be stopped) stands only while a hold for one of its
+		// hosts and the package remains: once the holds are released the
+		// package is planned again for every host.
+		if q.one(`SELECT id FROM plans p WHERE group_name=? AND ecosystem=? AND package=?
+			AND (state IN `+activePlans+` OR (state IN ('rejected','stopped') AND target_version=?
+				AND (NOT EXISTS (SELECT 1 FROM plan_members m WHERE m.plan_id=p.id AND m.hold_recorded=1)
+					OR EXISTS (SELECT 1 FROM plan_members m JOIN holds x ON x.host_id=m.host_id AND x.package=p.package
+						WHERE m.plan_id=p.id))))`,
 			k.group, k.eco, k.pkg, n.target) != nil {
 			continue
 		}
@@ -590,8 +682,8 @@ func (q *request) apply(p row, d rollout.Decision, n *need, pol rollout.Policy, 
 // policy change must cause a new lookup before a claim can succeed.
 func (q *request) resolveTargets(host int64, eco string, h *hostNeed, pol rollout.Policy) bool {
 	if !h.resolved {
-		var inv agent.Payload
-		check(json.Unmarshal([]byte(q.one("SELECT last_inventory FROM hosts WHERE id=?", host)["last_inventory"]), &inv))
+		// Recorded versions count as installed: no job repeats a done job.
+		inv, _ := q.effectiveInventory(host)
 		h.targets = jobTargets(inv, eco, h.findings, pol.External)
 		// Select the smallest change across allowed repositories. Keep
 		// the job internal-only if the same binaries are available there.

@@ -158,6 +158,12 @@ UPDATE plan_hosts SET state='skipped' WHERE state IN ('pending','sent')
  AND plan_id IN (SELECT id FROM plans WHERE state='superseded');
 CREATE UNIQUE INDEX unfinished_package ON plans(group_name,ecosystem,package)
  WHERE state IN ('needs-approval','approved','running','paused','halted');`,
+	// Versions recorded from jobs that finished done are kept apart from the
+	// last real inventory: they only stop a job from being repeated and never
+	// change findings. Earlier servers stored "[]" also when an agent did not
+	// report other updaters, so that is "unknown" until the next inventory.
+	`ALTER TABLE hosts ADD COLUMN recorded TEXT NOT NULL DEFAULT '[]';
+UPDATE hosts SET auto_updates='["unknown"]' WHERE auto_updates='[]';`,
 }
 
 func Open(dir string) (*sql.DB, error) {

@@ -1194,7 +1194,7 @@ func TestM3bLab_06_AutoUpdatesReportedAndDisplayed(t *testing.T) {
 
 		// When ubuntu-b disables auto-updates and sends a new inventory, both host and plan clear it.
 		e.clock.Set(T0.Add(time.Minute))
-		pAuto.AutoUpdates = nil
+		pAuto.AutoUpdates = []string{}
 		if err := e.trySend(cfgAuto, pAuto); err != nil {
 			t.Fatal(err)
 		}
