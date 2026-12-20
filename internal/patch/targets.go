@@ -44,8 +44,9 @@ type Skipped struct {
 //     built from that source moves together to the same version;
 //   - the target is the lowest offered version that is at least the fixed
 //     version of every selected finding of the group (smallest change);
-//   - when the offers do not fix a package of the group, every finding of the
-//     group is skipped as "needs-import".
+//   - when the offers cannot reach the highest fixed version, the highest
+//     fixed version they can reach is used instead and only the findings
+//     above it are skipped as "needs-import" (fix what can be fixed).
 //
 // offers must already be limited to the allowed repositories.
 func SelectTargets(ecosystem string, findings []match.Finding, installed []inventory.Package, offers []Offer) ([]Target, []Skipped) {
@@ -103,62 +104,89 @@ func SelectTargets(ecosystem string, findings []match.Finding, installed []inven
 		}
 		// Intersect source versions, retaining the lowest eligible binary
 		// for each version. A Debian binNMU can have a different binary EVR.
-		deb := strings.HasPrefix(ecosystem, "Debian") || strings.HasPrefix(ecosystem, "Ubuntu")
-		choices := make([]map[string]Offer, len(members))
-		for i, m := range members {
-			choices[i] = map[string]Offer{}
-			current := m.Version
-			if deb {
-				current = cmp.Or(m.SourceVersion, m.Version)
-			}
-			if compare(ecosystem, current, g.fixed) >= 0 {
-				choices[i][current] = Offer{Name: m.Name, Version: m.Version, Arch: m.Arch}
-			}
-			for _, o := range offers {
-				if o.Name != m.Name || !offerArch(o.Arch, m.Arch) || compare(ecosystem, o.Version, m.Version) < 0 {
-					continue
-				}
-				v := o.Version
+		choose := func(fixed string) ([]Offer, bool) {
+			deb := strings.HasPrefix(ecosystem, "Debian") || strings.HasPrefix(ecosystem, "Ubuntu")
+			choices := make([]map[string]Offer, len(members))
+			for i, m := range members {
+				choices[i] = map[string]Offer{}
+				current := m.Version
 				if deb {
-					if o.SourceName != "" && o.SourceName != g.source {
+					current = cmp.Or(m.SourceVersion, m.Version)
+				}
+				if compare(ecosystem, current, fixed) >= 0 {
+					choices[i][current] = Offer{Name: m.Name, Version: m.Version, Arch: m.Arch}
+				}
+				for _, o := range offers {
+					if o.Name != m.Name || !offerArch(o.Arch, m.Arch) || compare(ecosystem, o.Version, m.Version) < 0 {
 						continue
 					}
-					v = cmp.Or(o.SourceVersion, o.Version)
+					v := o.Version
+					if deb {
+						if o.SourceName != "" && o.SourceName != g.source {
+							continue
+						}
+						v = cmp.Or(o.SourceVersion, o.Version)
+					}
+					if compare(ecosystem, v, fixed) < 0 || compare(ecosystem, v, current) < 0 {
+						continue
+					}
+					if prev, ok := choices[i][v]; !ok || compare(ecosystem, o.Version, prev.Version) < 0 {
+						choices[i][v] = o
+					}
 				}
-				if compare(ecosystem, v, g.fixed) < 0 || compare(ecosystem, v, current) < 0 {
-					continue
+			}
+			chosen := make([]Offer, len(members))
+			ok := len(members) > 0
+			for i, ch := range choices {
+				best := ""
+				for v := range ch {
+					if deb && slices.ContainsFunc(choices, func(m map[string]Offer) bool { _, found := m[v]; return !found }) {
+						continue
+					}
+					if best == "" || compare(ecosystem, v, best) < 0 {
+						best = v
+					}
 				}
-				if prev, ok := choices[i][v]; !ok || compare(ecosystem, o.Version, prev.Version) < 0 {
-					choices[i][v] = o
+				if best == "" {
+					ok = false
+					break
 				}
+				chosen[i] = ch[best]
+			}
+			return chosen, ok
+		}
+		// Fix what the offers can fix: try the highest fixed version first,
+		// then lower ones. Findings whose fix is above the chosen version stay
+		// "needs-import" (seen on Rocky Linux Plus 9.8, whose repository stops
+		// before the fixes of most nginx advisories).
+		var fixes []string
+		for _, f := range g.findings {
+			if !slices.ContainsFunc(fixes, func(v string) bool { return compare(ecosystem, v, f.FixedVersion) == 0 }) {
+				fixes = append(fixes, f.FixedVersion)
 			}
 		}
-		chosen := make([]Offer, len(members))
-		ok := len(members) > 0
-		for i, ch := range choices {
-			best := ""
-			for v := range ch {
-				if deb && slices.ContainsFunc(choices, func(m map[string]Offer) bool { _, found := m[v]; return !found }) {
-					continue
-				}
-				if best == "" || compare(ecosystem, v, best) < 0 {
-					best = v
-				}
-			}
-			if best == "" {
-				ok = false
+		slices.SortFunc(fixes, func(a, b string) int { return compare(ecosystem, b, a) })
+		var chosen []Offer
+		used := ""
+		for _, fixed := range fixes {
+			if ch, ok := choose(fixed); ok {
+				chosen, used = ch, fixed
 				break
 			}
-			chosen[i] = ch[best]
 		}
-		if !ok {
-			for _, f := range g.findings {
+		var covered []match.Finding
+		for _, f := range g.findings {
+			if used == "" || compare(ecosystem, f.FixedVersion, used) > 0 {
 				skipped = append(skipped, Skipped{Package: f.Package, ID: f.ID, Fixed: f.FixedVersion, Reason: "needs-import"})
+				continue
 			}
+			covered = append(covered, f)
+		}
+		if used == "" {
 			continue
 		}
 		var ids []string
-		for _, f := range g.findings {
+		for _, f := range covered {
 			if !slices.Contains(ids, f.ID) {
 				ids = append(ids, f.ID)
 			}
