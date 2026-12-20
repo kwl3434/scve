@@ -14,11 +14,11 @@ A real run on Ubuntu 24.04 (time compressed): scve finds the vulnerable nginx, p
 
 ![scve demo: patch, failed health check, automatic rollback](docs/media/demo-rollback.svg)
 
-The web manager for the security team, with sample data from 8 test hosts. Light theme: today's work, risk, CVEs, upgrades, assets and repositories.
+The web manager for the security team, with the data of a real 3-server test run. Light theme: today's work, the approvals queue, a staged rollout finished through two rings, one host's step-by-step timeline, rollbacks and the patch policy.
 
 ![scve manager, light theme](docs/media/manager-light.gif)
 
-Dark theme: filtering the urgent queue, searching hosts, a host's details, exceptions, the audit log and switching the language to Korean.
+Dark theme: turning on the emergency stop (a banner appears on every page), a rollout halted by a failed health check and rolled back, the rollbacks list, a host's patch settings and holds, and lifting the emergency stop.
 
 ![scve manager, dark theme](docs/media/manager-dark.gif)
 
