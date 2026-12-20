@@ -1,0 +1,35 @@
+# Package definition for .deb and .rpm (https://nfpm.goreleaser.com/configuration/).
+# VERSION and ARCH come from the environment of the release workflow.
+name: scve
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: kwl3434 <https://github.com/kwl3434/scve>
+description: |
+  Finds vulnerable packages on Linux servers, ranks them, patches them from the
+  repositories the servers already use and rolls back on its own when a service
+  check fails. Includes the agent and the manager server.
+vendor: kwl3434
+homepage: https://github.com/kwl3434/scve
+license: PolyForm-Internal-Use-1.0.0
+contents:
+  - src: ${BINARY}
+    dst: /usr/bin/scve
+    file_info:
+      mode: 0755
+  - src: packaging/systemd/scve-agent.service
+    dst: /usr/lib/systemd/system/scve-agent.service
+  - src: packaging/systemd/scve-server.service
+    dst: /usr/lib/systemd/system/scve-server.service
+  - src: LICENSE
+    dst: /usr/share/doc/scve/LICENSE
+  - dst: /etc/scve
+    type: dir
+    file_info:
+      mode: 0755
+scripts:
+  postinstall: packaging/postinstall.sh
+  preremove: packaging/preremove.sh

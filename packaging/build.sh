@@ -1,0 +1,24 @@
+#!/bin/sh
+# Build linux binaries, archives and .deb/.rpm packages into $OUT.
+# usage: packaging/build.sh VERSION OUT   (VERSION without the leading v)
+set -eu
+version=$1; out=$2
+work=$(mktemp -d)
+mkdir -p "$out"
+for arch in amd64 arm64; do
+  name="scve_${version}_linux_${arch}"
+  mkdir -p "$work/$name"
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "$work/$name/scve" ./cmd/scve
+  cp LICENSE README.md README.ko.md README.ja.md "$work/$name/"
+  tar -C "$work" -czf "$out/$name.tar.gz" "$name"
+  for fmt in deb rpm; do
+    VERSION=$version ARCH=$arch BINARY="$work/$name/scve" nfpm package --config packaging/nfpm.yaml --packager $fmt --target "$out/"
+  done
+done
+name="scve_${version}_windows_amd64"
+mkdir -p "$work/$name"
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$work/$name/scve.exe" ./cmd/scve
+cp LICENSE README.md README.ko.md README.ja.md "$work/$name/"
+(cd "$work" && zip -qr "$out/$name.zip" "$name")
+(cd "$out" && sha256sum * > SHA256SUMS)
+ls -la "$out"

@@ -35,3 +35,25 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+      - run: sh packaging/build.sh 0.0.0-ci.${{ github.run_number }} "$RUNNER_TEMP/dist"
+      - name: Install and run the .deb on the runner
+        run: |
+          sudo apt-get install -y "$RUNNER_TEMP"/dist/scve_*_amd64.deb
+          scve version
+          systemctl cat scve-agent.service scve-server.service >/dev/null
+          test -d /etc/scve
+          sudo apt-get remove -y scve
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: ${{ runner.temp }}/dist/*
+          retention-days: 7
