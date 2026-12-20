@@ -40,7 +40,17 @@ func TestNotificationsUrgentAndPastDue(t *testing.T) {
 	cfg := e.enroll(admin, "")
 	e.sendInventory(cfg, debian12, mH1, nH1)
 	eventually(t, "new_urgent event", func() bool { return mentions(e.rec.ofKind("new_urgent"), "CVE-2026-90002") > 0 })
+	// Deliveries are asynchronous: wait until the count stops changing before
+	// taking the baseline, or a late event of the first inventory looks new.
 	urgent := e.rec.ofKind("new_urgent")
+	for settled := 0; settled < 3; {
+		time.Sleep(100 * time.Millisecond)
+		if now := e.rec.ofKind("new_urgent"); len(now) != len(urgent) {
+			urgent, settled = now, 0
+		} else {
+			settled++
+		}
+	}
 	for _, ev := range urgent {
 		if ev.Event.Lang != "ko" {
 			t.Errorf("event language = %q, want the target's ko", ev.Event.Lang)
