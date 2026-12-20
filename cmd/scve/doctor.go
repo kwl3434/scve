@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/inventory"
 	"github.com/kwl3434/scve/internal/repo"
 	"github.com/kwl3434/scve/internal/vulndb"
@@ -26,6 +28,9 @@ func (o options) doctor(store vulndb.Store) int {
 	eco, supported := info.Ecosystem()
 	if supported {
 		check("OK", o.t("system", eco), "")
+		if updates := agent.DetectAutoUpdates(o.root, info, nil); len(updates) > 0 {
+			check("WARN", o.t("autoUpdates", strings.Join(updates, ", ")), "")
+		}
 	} else {
 		check("FAIL", o.t("system", "-"), "osHint")
 	}

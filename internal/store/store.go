@@ -136,6 +136,28 @@ CREATE TRIGGER archive_rollout BEFORE DELETE ON hosts BEGIN
  INSERT INTO archived_holds(id,host_id,package,plan_id,reason,created_at)
  SELECT id,host_id,package,plan_id,reason,created_at FROM holds WHERE host_id=OLD.id;
 END;`,
+	// Older servers opened one plan per fixed version. Keep the most
+	// restrictive decision, retire duplicates without touching running jobs,
+	// and let the next evaluation join the remaining affected hosts.
+	`ALTER TABLE hosts ADD COLUMN auto_updates TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE plan_hosts ADD COLUMN targets TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE plan_hosts ADD COLUMN awaiting_inventory INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX job_plan ON jobs(plan_id,host_id);
+WITH ranked AS (
+ SELECT id,row_number() OVER (
+   PARTITION BY group_name,ecosystem,package
+   ORDER BY CASE state WHEN 'halted' THEN 0 WHEN 'paused' THEN 1
+     WHEN 'needs-approval' THEN 2 WHEN 'running' THEN 3 ELSE 4 END,id
+ ) AS ordinal
+ FROM plans WHERE state IN ('needs-approval','approved','running','paused','halted')
+)
+UPDATE plans SET state='superseded' WHERE id IN (SELECT id FROM ranked WHERE ordinal>1);
+UPDATE jobs SET state='cancelled' WHERE state='sent'
+ AND plan_id IN (SELECT id FROM plans WHERE state='superseded');
+UPDATE plan_hosts SET state='skipped' WHERE state IN ('pending','sent')
+ AND plan_id IN (SELECT id FROM plans WHERE state='superseded');
+CREATE UNIQUE INDEX unfinished_package ON plans(group_name,ecosystem,package)
+ WHERE state IN ('needs-approval','approved','running','paused','halted');`,
 }
 
 func Open(dir string) (*sql.DB, error) {

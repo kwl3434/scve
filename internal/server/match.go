@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/jobsig"
 	"github.com/kwl3434/scve/internal/match"
 	"github.com/kwl3434/scve/internal/repo"
 	"github.com/kwl3434/scve/internal/risk"
@@ -47,6 +49,15 @@ func (q *request) ingest() any {
 	q.Body = http.MaxBytesReader(nil, gz, 32<<20)
 	var p agent.Payload
 	q.decode(&p)
+	for _, name := range p.AutoUpdates {
+		switch name {
+		case "unattended-upgrades", "apt-daily-upgrade.timer", "dnf-automatic.timer", "dnf-automatic-install.timer", "yum-cron":
+		default:
+			fail(400)
+		}
+	}
+	slices.Sort(p.AutoUpdates)
+	p.AutoUpdates = slices.Compact(p.AutoUpdates)
 	h := p.Host
 	eco, ok := h.OS().Ecosystem()
 	if p.Schema != "scve.inventory/v1" || !ok || strings.TrimSpace(h.MachineID) == "" || h.Hostname == "" || p.Packages == nil || p.Offers == nil || p.Repos == nil {
@@ -87,7 +98,11 @@ func (q *request) ingest() any {
 			fail(400)
 		}
 	}
-	q.exec("UPDATE hosts SET hostname=?,os=?,ecosystem=?,agent_version=?,last_seen=?,last_inventory=?,allow_patch=?,stateful=?,engine=? WHERE id=?", h.Hostname, h.Pretty, eco, h.AgentVersion, stamp(q.now), jsonText(p), pi.AllowPatch, pi.Stateful, pi.Engine, id)
+	q.exec(`UPDATE hosts SET hostname=?,os=?,ecosystem=?,agent_version=?,last_seen=?,last_inventory=?,
+		allow_patch=?,stateful=?,engine=?,auto_updates=? WHERE id=?`,
+		h.Hostname, h.Pretty, eco, h.AgentVersion, stamp(q.now), jsonText(p), pi.AllowPatch, pi.Stateful, pi.Engine,
+		jsonText(append([]string{}, p.AutoUpdates...)), id)
+	q.exec("UPDATE plan_hosts SET awaiting_inventory=0 WHERE host_id=? AND awaiting_inventory<>0", id)
 	q.match(id, p)
 	q.rollout()
 	return object{"host_id": id}
@@ -163,7 +178,44 @@ func indexes(p agent.Payload, installed map[string]bool) []*repo.Index {
 	return out
 }
 
+// The signed job is authoritative until the next real inventory. Update
+// only its binaries (including architecture), without advancing last_seen.
+func (q *request) recordInstalled(j row) {
+	job, err := jobsig.Parse([]byte(j["document"]))
+	check(err)
+	id := number(j["host_id"])
+	var inv agent.Payload
+	check(json.Unmarshal([]byte(q.one("SELECT last_inventory FROM hosts WHERE id=?", id)["last_inventory"]), &inv))
+	eco, _ := inv.Host.OS().Ecosystem()
+	for _, t := range job.Targets {
+		for i := range inv.Packages {
+			p := &inv.Packages[i]
+			if p.Name != t.Name || p.Arch != t.Arch || newer(eco, p.Version, t.Version) {
+				continue
+			}
+			p.Version, p.SourceVersion = t.Version, t.Version
+			// A Debian binary rebuild can have a distinct source version.
+			if !rpmFamily(eco) {
+				for _, o := range inv.Offers {
+					if o.Name == p.Name && (o.Source == "" || o.Source == cmp.Or(p.Source, p.Name)) && slices.Contains(o.Versions, t.Version) && o.SourceVersion != "" {
+						p.SourceVersion = o.SourceVersion
+						break
+					}
+				}
+			}
+		}
+	}
+	q.exec("UPDATE hosts SET last_inventory=? WHERE id=?", jsonText(inv), id)
+	q.exec("UPDATE plan_hosts SET awaiting_inventory=1 WHERE job_id=?", j["id"])
+	// A temporarily unavailable feed must not prevent a final report.
+	q.matchInventory(id, inv, true)
+}
+
 func (q *request) match(id int64, p agent.Payload) {
+	q.matchInventory(id, p, false)
+}
+
+func (q *request) matchInventory(id int64, p agent.Payload, provisional bool) {
 	os := p.Host.OS()
 	eco, _ := os.Ecosystem()
 	pkgs := make([]inventory.Package, 0, len(p.Packages))
@@ -177,11 +229,17 @@ func (q *request) match(id int64, p agent.Payload) {
 	idx := indexes(p, names)
 	db, kev, epss, err := q.feeds.LoadFor([]string{eco}, names)
 	if err != nil {
+		if provisional {
+			return
+		}
 		fail(503)
 	}
 	// Separate the CVSS-only signal from the configurable EPSS threshold.
 	matches, err := match.Match(os, pkgs, db, kev, nil)
 	if err != nil {
+		if provisional {
+			return
+		}
 		fail(400)
 	}
 	old := map[[2]string]row{}

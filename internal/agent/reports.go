@@ -88,6 +88,13 @@ func (j *Jobs) deliver(ctx context.Context, id string, r Report) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			j.logf("cannot retire delivered report: %v", err)
 		}
+		// This also covers reports replayed from disk and recovered jobs.
+		// An inventory failure must not replay a successful final report.
+		if j.afterFinal != nil {
+			if err := j.afterFinal(); err != nil {
+				j.logf("post-job inventory: %v", err)
+			}
+		}
 	}
 	return nil
 }

@@ -370,6 +370,7 @@ type Host struct {
 	NoLongerNeeded bool      // re-match: the host no longer needs the upgrade
 	HoldRecorded   bool      // a hold was already recorded for this failure
 	NotEnabled     bool      // skipped because the host cannot take jobs (patch.reason.notEnabled)
+	Busy           bool      // another plan has a job on this host
 }
 
 // Plan is the part of a plan Next needs.
@@ -492,7 +493,7 @@ func openState(s string) bool { return s == HostSent || s == HostRunning }
 func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGroup map[string]int) Decision {
 	var d Decision
 	switch plan.State {
-	case PlanNeedsApproval, PlanApproved, PlanRunning, PlanPaused, PlanHalted, PlanStopped, PlanRejected:
+	case PlanNeedsApproval, PlanApproved, PlanRunning, PlanPaused, PlanHalted, PlanStopped, PlanRejected, PlanSuperseded:
 	default:
 		return d // finished plans never change
 	}
@@ -547,7 +548,7 @@ func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGro
 			d.Skip = append(d.Skip, h.ID)
 		}
 	}
-	if plan.State == PlanHalted || plan.State == PlanStopped || plan.State == PlanRejected {
+	if plan.State == PlanHalted || plan.State == PlanStopped || plan.State == PlanRejected || plan.State == PlanSuperseded {
 		cancelSent()
 		return d
 	}
@@ -596,7 +597,7 @@ func Next(plan Plan, hosts []Host, now time.Time, emergency bool, openJobsPerGro
 		if openState(h.State) {
 			planOpen[h.ID] = true
 		}
-		if h.Ring == ring && h.State == HostPending && !h.NoLongerNeeded && !slices.Contains(candidates, h.ID) {
+		if h.Ring == ring && h.State == HostPending && !h.NoLongerNeeded && !h.Busy && !slices.Contains(candidates, h.ID) {
 			candidates = append(candidates, h.ID)
 		}
 	}

@@ -22,6 +22,14 @@ func (q *request) host(id any) row {
 	return h
 }
 
+func autoUpdates(h row) []string {
+	names := []string{}
+	if h["auto_updates"] != "" {
+		check(json.Unmarshal([]byte(h["auto_updates"]), &names))
+	}
+	return names
+}
+
 func hostView(h row) object {
 	o := object{"id": number(h["id"]), "owner_team_id": nil, "group": h["group_name"]}
 	if h["owner_team_id"] != "" {
@@ -31,6 +39,7 @@ func hostView(h row) object {
 		o[k] = h[k]
 	}
 	o["reboot_required"] = h["reboot_required"] == "1"
+	o["auto_updates"] = autoUpdates(h)
 	o["patch"] = object{"allow_patch": h["allow_patch"] == "1", "stateful": h["stateful"] == "1", "engine": cmp.Or(h["engine"], "none")}
 	return o
 }
@@ -41,7 +50,7 @@ func (q *request) hosts() any {
 			fail(405)
 		}
 		out := []object{}
-		for _, h := range q.rows("SELECT h.id,machine_id,hostname,os,ecosystem,group_name,owner_team_id,agent_version,last_seen,allow_patch,stateful,engine,reboot_required FROM hosts h WHERE "+visible+" ORDER BY h.id", q.role, q.uid) {
+		for _, h := range q.rows("SELECT h.id,machine_id,hostname,os,ecosystem,group_name,owner_team_id,agent_version,last_seen,allow_patch,stateful,engine,reboot_required,auto_updates FROM hosts h WHERE "+visible+" ORDER BY h.id", q.role, q.uid) {
 			out = append(out, hostView(h))
 		}
 		return out
@@ -116,6 +125,7 @@ func (q *request) exceptions() any {
 		}
 		q.exec("DELETE FROM exceptions WHERE id=?", q.id)
 		q.refresh(x["cve_id"], number(x["host_id"]))
+		q.rollout()
 		q.status = 204
 		return nil
 	case "POST":
@@ -145,6 +155,7 @@ func (q *request) exceptions() any {
 			hostID = *b.Host
 		}
 		q.refresh(b.CVE, hostID)
+		q.rollout()
 		q.status = 201
 		return objects(q.rows("SELECT * FROM exceptions WHERE id=?", id), "id", "host_id")[0]
 	}

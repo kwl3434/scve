@@ -13,8 +13,9 @@ import (
 )
 
 type Collector struct {
-	Root    string
-	RPMList io.Reader
+	Root      string
+	RPMList   io.Reader
+	Systemctl func(verb, unit string) (string, int, error)
 }
 
 type Host struct {
@@ -65,12 +66,13 @@ type Offer struct {
 }
 
 type Payload struct {
-	Schema   string      `json:"schema"`
-	Host     Host        `json:"host"`
-	Packages []Package   `json:"packages"`
-	Repos    []repo.Repo `json:"repos"`
-	Offers   []Offer     `json:"offers"`
-	Patch    *PatchInfo  `json:"patch,omitempty"`
+	Schema      string      `json:"schema"`
+	Host        Host        `json:"host"`
+	Packages    []Package   `json:"packages"`
+	Repos       []repo.Repo `json:"repos"`
+	Offers      []Offer     `json:"offers"`
+	Patch       *PatchInfo  `json:"patch,omitempty"`
+	AutoUpdates []string    `json:"auto_updates,omitempty"`
 }
 
 // PatchInfo is the M3b "patch" part of the inventory. AllowPatch comes only
@@ -106,6 +108,7 @@ func Inventory(c Collector) (Payload, error) {
 		hostname = strings.TrimSpace(string(h))
 	}
 	p.Host = Host{hostname, strings.TrimSpace(string(mid)), o.ID, o.IDLike, o.VersionID, o.VersionCodename, o.PrettyName, "m2"}
+	p.AutoUpdates = DetectAutoUpdates(c.Root, o, c.Systemctl)
 	major, _, _ := strings.Cut(o.VersionID, ".")
 	vars := map[string]string{"releasever": major}
 	for _, v := range pkgs {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"regexp"
@@ -83,10 +84,22 @@ func (q *request) planView(p row, detail bool) object {
 	if p["approved_by_user_id"] != "" {
 		o["approved_by_user_id"] = number(p["approved_by_user_id"])
 	}
-	hosts := q.rows(`SELECT h.host_id,h.hostname,h.ring,h.state,h.reason,h.job_id,h.tx_id,h.updated_at FROM plan_members h WHERE h.plan_id=? AND `+visible+` ORDER BY h.ring,h.host_id`, id, q.role, q.uid)
+	hosts := q.rows(`SELECT h.host_id,h.hostname,h.ring,h.state,h.reason,h.job_id,h.tx_id,h.updated_at,
+		live.auto_updates,ph.targets FROM plan_members h
+		LEFT JOIN hosts live ON live.id=h.host_id
+		LEFT JOIN plan_hosts ph ON ph.plan_id=h.plan_id AND ph.host_id=h.host_id
+		WHERE h.plan_id=? AND `+visible+` ORDER BY h.ring,h.host_id`, id, q.role, q.uid)
+	members := objects(hosts, "host_id", "ring")
+	notes := []string{}
 	rings := [][]int64{}
 	vis := make(map[int64]bool, len(hosts))
-	for _, h := range hosts {
+	for i, h := range hosts {
+		names := autoUpdates(h)
+		members[i]["auto_updates"] = names
+		if len(names) != 0 && len(notes) == 0 {
+			notes = append(notes, "plan.note.autoUpdates")
+		}
+		members[i]["targets"] = json.RawMessage(cmp.Or(h["targets"], "[]"))
 		hid := number(h["host_id"])
 		vis[hid] = true
 		r := int(number(h["ring"]))
@@ -95,7 +108,7 @@ func (q *request) planView(p row, detail bool) object {
 		}
 		rings[r] = append(rings[r], hid)
 	}
-	o["hosts"] = objects(hosts, "host_id", "ring")
+	o["hosts"], o["notes"] = members, notes
 	o["rings"] = rings
 	if detail {
 		events := objects(q.rows(`SELECT e.host_id,e.job_id,e.time,e.step,e.status,e.detail_key,e.params,e.detail FROM plan_events e
@@ -375,7 +388,7 @@ func (q *request) agentJobs() any {
 	if !strings.HasPrefix(rest, "/") || (hasSub && sub == "") || !jobsig.ValidID(id) || host == 0 {
 		fail(404)
 	}
-	j := q.one("SELECT id,plan_id,host_id,state,not_after FROM jobs WHERE id=? AND host_id=?", id, host)
+	j := q.one("SELECT id,plan_id,host_id,state,not_after,document FROM jobs WHERE id=? AND host_id=?", id, host)
 	if j == nil {
 		fail(404)
 	}
@@ -483,6 +496,11 @@ func (q *request) report(j row) any {
 	}
 	q.exec("UPDATE jobs SET state='final' WHERE id=?", j["id"])
 	out["state"] = jobFinal
+	// The host changed even if its plan row no longer points at this job:
+	// record the signed targets so no plan repeats them before the next inventory.
+	if hostState == rollout.HostDone {
+		q.recordInstalled(j)
+	}
 	if ph != nil {
 		q.exec("UPDATE plan_hosts SET state=?,tx_id=coalesce(?,tx_id),updated_at=? WHERE plan_id=? AND host_id=? AND job_id=?",
 			hostState, tx, stamp(q.now), j["plan_id"], j["host_id"], j["id"])

@@ -446,6 +446,7 @@ paths:
   /agent/inventory:
     post:
       summary: "Match a gzip inventory up to 32 MiB decoded"
+      description: Send the full inventory immediately after each final job report and on the regular schedule. Omitted auto_updates clears any previous list.
       security: [{"bearer": []}]
       parameters:
         - {"in": "header", "name": "Content-Encoding", "required": true, "schema": {"const": "gzip"}}
@@ -487,7 +488,11 @@ paths:
       - {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}
     post:
       summary: "Report engine events and, when final, the transaction state"
-      description: Batches contain up to 200 events and 512 KiB. Events are deduplicated by time, step and status. Only refused is allowed before claim. An empty report never claims a job.
+      description: |
+        Batches contain up to 200 events and 512 KiB. Events are deduplicated by time, step and status.
+        Only refused is allowed before claim. An empty report never claims a job.
+        On done the server records the signed binary targets as installed until the next inventory.
+        No job is issued for targets already satisfied by the recorded versions.
       security: [{"bearer": []}]
       requestBody:
         required: true
@@ -803,18 +808,30 @@ components:
             type: object
             properties:
               window: {$ref: '#/components/schemas/PatchWindow'}
-              max_parallel: {type: integer, minimum: 0}
+              max_parallel: {type: integer, minimum: 0, default: 0, description: "Maximum distinct hosts with sent or running jobs across all plans of this group. Zero or omitted means unlimited within the current ring."}
               canary_hosts: {type: array, items: {type: string}}
               by_priority: {type: object, additionalProperties: {type: string, enum: [auto, approval, "off"]}}
               checks: {type: array, items: {$ref: '#/components/schemas/Check'}}
     Plan:
       type: object
+      description: |
+        At most one unfinished plan per group, ecosystem and source package (or binary name if no source).
+        Findings with mode off are excluded. The highest included priority determines the mode.
+        If any host's highest included priority requires approval, the plan also requires approval.
+        Before the first send, membership changes recompute all rings with canaries first.
+        Later arrivals join the last unstarted ring. The next ring waits for all hosts in the
+        preceding ring to finish successfully or be skipped. New fixes update unsent targets.
+        Completed hosts needing another upgrade wait for their next inventory and the next plan.
       properties:
         id: {type: integer}
         group: {type: string}
         ecosystem: {type: string}
         package: {type: string, description: "Source package, or the binary name when there is no source"}
-        target_version: {type: string}
+        target_version: {type: string, description: "Summary of the highest included advisory threshold. See hosts[].targets for exact binary versions."}
+        notes:
+          type: array
+          description: "Message keys for visible hosts only. plan.note.autoUpdates warns of other updaters that can change packages outside scve."
+          items: {type: string}
         priority: {type: string, enum: [urgent, high, normal]}
         state: {type: string, enum: [needs-approval, approved, running, done, rejected, paused, halted, stopped, superseded, expired]}
         reason: {type: string}
@@ -833,6 +850,17 @@ components:
             properties:
               host_id: {type: integer}
               hostname: {type: string}
+              auto_updates: {$ref: '#/components/schemas/AutoUpdates'}
+              targets:
+                type: array
+                description: Lowest eligible versions from this host's offers satisfying its highest applicable fix. Debian binaries share a source version.
+                items:
+                  type: object
+                  required: [name, arch, version]
+                  properties:
+                    name: {type: string}
+                    arch: {type: string}
+                    version: {type: string}
               ring: {type: integer}
               state: {type: string, enum: [pending, sent, running, done, rolled-back, failed, refused, lost, skipped]}
               reason: {type: string}
@@ -915,6 +943,14 @@ components:
         last_seen: {"type": "string", "format": "date-time"}
         patch: {"$ref": "#/components/schemas/PatchInfo"}
         reboot_required: {type: boolean}
+        auto_updates: {$ref: '#/components/schemas/AutoUpdates'}
+    AutoUpdates:
+      type: array
+      description: "Enabled unattended-upgrades or yum-cron services and active package update timers. Responses are sorted, with an empty array when none are detected."
+      uniqueItems: true
+      items:
+        type: string
+        enum: [unattended-upgrades, apt-daily-upgrade.timer, dnf-automatic.timer, dnf-automatic-install.timer, yum-cron]
     PatchInfo:
       type: object
       properties:
@@ -972,6 +1008,7 @@ components:
               source: {"type": "string"}
               source_version: {"type": "string"}
         patch: {"$ref": "#/components/schemas/PatchInfo"}
+        auto_updates: {$ref: '#/components/schemas/AutoUpdates'}
       required: ["schema", "host", "packages", "repos", "offers"]
     Result:
       allOf:

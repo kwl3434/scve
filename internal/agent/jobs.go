@@ -81,6 +81,7 @@ type Jobs struct {
 	loadLocal  func() (patch.LocalConfig, error)
 	journal    Engine
 	pending    map[string]Report
+	afterFinal func() error
 	deferred   map[string]bool // a rejected or unreadable report is kept for restart only
 }
 

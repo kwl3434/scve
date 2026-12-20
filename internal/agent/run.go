@@ -132,6 +132,22 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 
 	var jobs *Jobs
 	var eng *patch.Engine
+	// A successful inventory after recovery doubles as the startup
+	// inventory. Later post-job sends do not move the periodic timer.
+	inventoried := false
+	sendInventory := func() error {
+		p, err := Inventory(collector)
+		if err != nil {
+			return err
+		}
+		if jobs != nil {
+			p.Patch = jobs.Status()
+			jobs.MachineID = p.Host.MachineID
+		}
+		err = Send(ctx, client, c, p)
+		inventoried = err == nil
+		return err
+	}
 	if opt.Engine != nil || runtime.GOOS == "linux" {
 		// A broken local checks file must not stop inventory: log it, keep an
 		// empty/previous config and refuse jobs with patch.invalidConfig.
@@ -163,6 +179,7 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 			}
 		}
 		jobs.configPath, jobs.loadLocal = path, loadLocal
+		jobs.afterFinal = sendInventory
 		jobs.journal = jobs.Engine
 		if eng != nil {
 			jobs.journal = eng
@@ -179,10 +196,16 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 			}
 		}
 		// A recovered job transaction reports its final state for that job.
+		// When recovery needs a human, the agent stops before any inventory:
+		// the final report is still sent, but not the post-job inventory.
+		stop := patch.RecoveryCode(txs, nil) != 0
+		if stop {
+			jobs.afterFinal = nil
+		}
 		if _, ok := c.PublicKey(); ok {
 			jobs.Recovered(ctx, txs)
 		}
-		if patch.RecoveryCode(txs, nil) != 0 {
+		if stop {
 			return errors.New("patch recovery needs intervention")
 		}
 	} else if opt.Recover != nil {
@@ -233,16 +256,10 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 		cur := now()
 		sentInv := false
 		if first || !cur.Before(nextInv) {
-			p, err := Inventory(collector)
-			if err != nil {
-				return err
-			}
-			if jobs != nil {
-				p.Patch = jobs.Status()
-				jobs.MachineID = p.Host.MachineID
-			}
-			if err = Send(ctx, client, c, p); err != nil {
-				return err
+			if !first || !inventoried {
+				if err = sendInventory(); err != nil {
+					return err
+				}
 			}
 			sentInv = true
 			nextInv = now().Add(invDelay())

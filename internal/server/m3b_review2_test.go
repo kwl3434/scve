@@ -998,10 +998,13 @@ func TestM3bReview2_10_PolicyModeChangeReevaluatedBeforeSend(t *testing.T) {
 	})
 }
 
-// Defect 11 & rule "Upgrade key includes the target version and plans have one priority":
-// Hosts are grouped by (group, ecosystem, package, target version); a plan's
-// priority is the highest priority of findings that this exact target fixes on
-// its hosts; hosts needing different targets are in different plans.
+// Defect 11 (updated for "Rules added after the real 3-host run"):
+// Plan key is (group, ecosystem, package) — at most one unfinished plan per
+// package, with per-host targets from offers. Hosts whose findings for the
+// package all have mode "off" are excluded; when normal becomes "approval",
+// H2 joins the same plan, forcing needs-approval (normal -> approval is
+// stricter than plan priority urgent -> auto), and each host receives its own
+// target (H1: 2.0-1, H2: 3.0-1).
 func TestM3bReview2_11_UpgradeKeyIncludesTargetVersionAndPriority(t *testing.T) {
 	extraOSV := map[string]string{
 		"DEBIAN-CVE-2026-99001.json": makeDebianOSV("DEBIAN-CVE-2026-99001", "CVE-2026-99001", "demo", "0", "2.0-1"),
@@ -1039,14 +1042,15 @@ func TestM3bReview2_11_UpgradeKeyIncludesTargetVersionAndPriority(t *testing.T) 
 	h1 := admin.hostIDByMachine(m1)
 	h2 := admin.hostIDByMachine(m2)
 
-	// With urgent=auto and normal=off: ONLY one plan for 2.0-1 (urgent) containing ONLY H1.
+	// With urgent=auto and normal=off: ONLY one plan for demo (urgent) containing ONLY H1.
 	plans := admin.getItems("/plans?group=web")
 	if len(plans) != 1 {
-		t.Fatalf("plans with urgent=auto normal=off = %v, want exactly 1 plan (2.0-1 for H1)", plans)
+		t.Fatalf("plans with urgent=auto normal=off = %v, want exactly 1 plan (demo for H1)", plans)
 	}
 	pl1 := plans[0]
-	if str(pl1, "package") != "demo" || str(pl1, "target_version") != "2.0-1" || str(pl1, "priority") != "urgent" {
-		t.Fatalf("plan 1 = %v, want package=demo target_version=2.0-1 priority=urgent", pl1)
+	pid := str(pl1, "id")
+	if str(pl1, "package") != "demo" || str(pl1, "priority") != "urgent" {
+		t.Fatalf("plan 1 = %v, want package=demo priority=urgent", pl1)
 	}
 	if gotHosts := idList(pl1["hosts"]); strings.Join(gotHosts, ",") != h1 {
 		t.Fatalf("plan 1 hosts = %v, want only H1 (%s), not H2 (%s)", gotHosts, h1, h2)
@@ -1065,35 +1069,61 @@ func TestM3bReview2_11_UpgradeKeyIncludesTargetVersionAndPriority(t *testing.T) 
 		t.Fatalf("H1 job targets = %+v, want demo=2.0-1", j1.Targets)
 	}
 
-	// Turning normal=approval creates a SEPARATE second plan for 3.0-1 (normal) containing ONLY H2.
+	// Turning normal=approval adds H2 to the SAME unfinished demo plan (one plan
+	// per package) and demotes it to needs-approval because H2's highest priority
+	// (normal -> approval) is stricter than the plan's (urgent -> auto).
 	admin.want("PUT", "/policy", map[string]any{
 		"by_priority": map[string]any{"urgent": "auto", "high": "off", "normal": "approval"},
 		"soak":        "1m",
 	}, http.StatusOK)
 
 	plans = admin.getItems("/plans?group=web")
-	if len(plans) != 2 {
-		t.Fatalf("plans after normal=approval = %v, want 2 separate plans (2.0-1 and 3.0-1)", plans)
+	if len(plans) != 1 || str(plans[0], "id") != pid {
+		t.Fatalf("plans after normal=approval = %v, want still 1 plan (id=%s)", plans, pid)
 	}
-	var found2, found3 bool
-	for _, pl := range plans {
-		switch str(pl, "target_version") {
-		case "2.0-1":
-			found2 = true
-			if str(pl, "priority") != "urgent" || strings.Join(idList(pl["hosts"]), ",") != h1 {
-				t.Errorf("2.0-1 plan = %v, want urgent with only H1", pl)
+	pl := admin.getMap("/plans/" + pid)
+	if str(pl, "priority") != "urgent" || str(pl, "state") != "needs-approval" {
+		t.Fatalf("plan after H2 joined = %v, want priority=urgent state=needs-approval", pl)
+	}
+	wantHosts := h1 + "," + h2
+	if h2 < h1 {
+		wantHosts = h2 + "," + h1
+	}
+	if gotHosts := strings.Join(idList(pl["hosts"]), ","); gotHosts != wantHosts {
+		t.Fatalf("plan hosts = %s, want %s", gotHosts, wantHosts)
+	}
+	if got := e.withToken(cfg1.Token).getItems("/agent/jobs"); len(got) != 0 {
+		t.Fatalf("H1 still has open job while needs-approval: %v", got)
+	}
+	if got := e.withToken(cfg2.Token).getItems("/agent/jobs"); len(got) != 0 {
+		t.Fatalf("H2 has open job while needs-approval: %v", got)
+	}
+
+	// After approval, each host gets its own target: H1 -> 2.0-1, H2 -> 3.0-1.
+	admin.want("POST", "/plans/"+pid+"/approve", nil, http.StatusOK)
+	fh1 := e.fakeHost(t, cfg1, m1, "web-h1.example.test")
+	fh1.id = h1
+	fh2 := e.fakeHost(t, cfg2, m2, "web-h2.example.test")
+	fh2.id = h2
+
+	seenTarget := map[string]string{}
+	for step := 0; step < 6 && str(admin.getMap("/plans/"+pid), "state") != "done"; step++ {
+		for _, fh := range []*fakeHost{fh1, fh2} {
+			if items := e.withToken(fh.cfg.Token).getItems("/agent/jobs"); len(items) > 0 {
+				job := decodeSignedJob(t, items[0])
+				if len(job.Targets) != 1 || job.Targets[0].Name != "demo" {
+					t.Fatalf("%s job targets = %+v, want single demo target", fh.name, job.Targets)
+				}
+				seenTarget[fh.id] = job.Targets[0].Version
+				fh.poll(t)
 			}
-		case "3.0-1":
-			found3 = true
-			if str(pl, "priority") != "normal" || str(pl, "state") != "needs-approval" || strings.Join(idList(pl["hosts"]), ",") != h2 {
-				t.Errorf("3.0-1 plan = %v, want normal needs-approval with only H2", pl)
-			}
-		default:
-			t.Errorf("unexpected plan target_version: %v", pl)
 		}
 	}
-	if !found2 || !found3 {
-		t.Fatalf("expected both 2.0-1 and 3.0-1 plans, got %v", plans)
+	if st := str(admin.getMap("/plans/"+pid), "state"); st != "done" {
+		t.Fatalf("final plan state = %s, want done", st)
+	}
+	if seenTarget[h1] != "2.0-1" || seenTarget[h2] != "3.0-1" {
+		t.Fatalf("per-host signed targets = %v, want h1=2.0-1 h2=3.0-1", seenTarget)
 	}
 }
 
