@@ -40,3 +40,25 @@ func TestModuleStreamAdvisoriesApplyOnlyToModuleBuilds(t *testing.T) {
 		t.Fatalf("module stream: %v, want only ALSA-MOD", got)
 	}
 }
+
+// Found in the AlmaLinux 8 container: the nginx:1.14 module stream matched an
+// advisory fixed only in the nginx:1.22 stream.
+func TestModuleAdvisoriesApplyOnlyToTheirStream(t *testing.T) {
+	db := vulndb.New()
+	for _, rec := range []string{
+		`{"id":"ALSA-122","affected":[{"package":{"ecosystem":"AlmaLinux:8","name":"nginx"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1:1.22.1-1.module_el8.8.0+3623+f96e6422.1.alma.1"}]}]}]}`,
+		`{"id":"ALSA-114","affected":[{"package":{"ecosystem":"AlmaLinux:8","name":"nginx"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1:1.14.1-9.module_el8.4.0+2221+af250afe.alma"}]}]}]}`,
+	} {
+		if err := db.AddOSV(strings.NewReader(rec)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := match.Match(inventory.OS{ID: "almalinux", VersionID: "8.10"},
+		[]inventory.Package{{Name: "nginx", Version: "1:1.14.1-9.module_el8.3.0+2165+af250afe.alma", Arch: "x86_64", Manager: "rpm"}}, db, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "ALSA-114" {
+		t.Fatalf("stream 1.14 findings: %+v, want only ALSA-114", got)
+	}
+}
