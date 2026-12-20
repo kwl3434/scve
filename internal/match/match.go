@@ -151,6 +151,9 @@ func evaluate(v vulndb.Vuln, release string, t target) (hit bool, fix string, sc
 		if m, known := entryModular(a); known && m != modular(t.version) {
 			continue
 		}
+		if modular(t.version) && !sameStream(a, t.version) {
+			continue
+		}
 		ok, candidate, err := affected(a, t.version)
 		if err != nil {
 			return false, "", 0, err
@@ -259,4 +262,49 @@ func entryModular(a vulndb.Affected) (isModule, known bool) {
 		}
 	}
 	return isModule, known
+}
+
+// streamKey is the upstream major.minor of an rpm version ("1:1.14.1-9.module_el8..."
+// -> "1.14"). RHEL-family module streams follow it (nginx:1.14, nginx:1.22).
+func streamKey(version string) string {
+	if _, v, ok := strings.Cut(version, ":"); ok {
+		version = v
+	}
+	version, _, _ = strings.Cut(version, "-")
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return version
+	}
+	return parts[0] + "." + parts[1]
+}
+
+// sameStream reports whether a module entry belongs to the installed module
+// stream. Seen on AlmaLinux 8: nginx 1:1.14.1-9.module_el8.3.0 (stream 1.14)
+// matched an advisory whose fix 1:1.22.1-1.module_el8.8.0 exists only in
+// stream 1.22, so every fix of the package looked missing. An entry whose
+// module versions are all of other streams does not apply; an entry without
+// module versions is left to the other rules.
+func sameStream(a vulndb.Affected, installed string) bool {
+	want := streamKey(installed)
+	seen := false
+	check := func(v string) bool {
+		if v == "" || v == "0" || !modular(v) {
+			return false
+		}
+		seen = true
+		return streamKey(v) == want
+	}
+	for _, v := range a.Versions {
+		if check(v) {
+			return true
+		}
+	}
+	for _, r := range a.Ranges {
+		for _, e := range r.Events {
+			if check(e.Introduced) || check(e.Fixed) || check(e.LastAffected) {
+				return true
+			}
+		}
+	}
+	return !seen
 }
