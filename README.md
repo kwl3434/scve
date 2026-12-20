@@ -6,7 +6,7 @@
 
 scve finds vulnerable packages on Linux servers, ranks how urgent each one is, installs the fix from the repositories your servers already use, and rolls back on its own when a service stops working after the patch.
 
-> **Status: early development.** Finding vulnerabilities (M1) and the manager server (M2) work. Automatic patching with rollback (M3a) works on Ubuntu 24.04 and AlmaLinux 9 test machines but has **not yet been used on production servers**. Do not use it on production systems yet.
+> **Status: early development.** Finding vulnerabilities, the manager server, single-server patching with rollback, and staged rollouts work and were tried on Ubuntu 24.04 and AlmaLinux 9 test servers, but have **not yet been used on production servers**. Do not use scve on production systems yet.
 
 ## Demo
 
@@ -33,6 +33,7 @@ Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](http
 - **Patch** — installs fixed versions with apt or dnf/yum. Internal repositories come first; official repositories are used only when the server can reach them and you allow it.
 - **Roll back** — checks your services before and after the patch (systemd state, ports, HTTP, your own commands) and restores the previous versions when a check fails. Database and other stateful hosts are never rolled back automatically; they are flagged for a person.
 - **Manage** — a web manager for the security team (English, Korean, Japanese) and an agent on each server. The server can never make a host run arbitrary commands.
+- **Roll out in stages** — define patch policies per priority and host group, review and approve plans (or schedule a start time), roll out signed jobs in rings (canary → 10% → 50% → all) inside maintenance windows, halt automatically with rollback and a hold on any failure, and stop all new jobs with an emergency stop. Patching is opt-in per host.
 - **Air-gapped networks** — vulnerability data can be imported from a file instead of downloaded.
 
 Supported: Debian, Ubuntu, RHEL, Rocky Linux, AlmaLinux.
@@ -73,8 +74,10 @@ Manager and agents:
 ```sh
 scve serve init-admin
 scve serve --listen :8443
-scve agent enroll --server https://manager:8443 --token TOKEN
-scve agent run
+sudo scve agent enroll --server https://manager:8443 --token TOKEN --allow-patch
+# Or enable or disable patching later on an enrolled host:
+# sudo scve agent allow-patch on
+sudo scve agent run
 ```
 
 Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` for Korean or Japanese output.
@@ -92,7 +95,7 @@ Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` fo
 
 ## Documents
 
-- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, manager and agents, troubleshooting.
+- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, manager and agents, staged rollouts, troubleshooting.
 
 ## License
 

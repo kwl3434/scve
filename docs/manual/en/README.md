@@ -13,11 +13,11 @@ What scve does today:
 - **Checks repository availability.** Inspects the server's configured `apt` or `dnf`/`yum` repositories and local package caches to show whether a fix is already in an internal repository, only in an external repository, or needs to be imported.
 - **Patches and rolls back on one server.** Previews changes, saves previous package versions, installs updates from allowed repositories, restarts affected services, checks service health over a soak period, and automatically rolls back when a check fails.
 - **Provides a manager server and agents.** Collects host inventories over HTTPS into a central web manager (English, Korean, and Japanese) with role-based access, team ownership, exceptions, notifications, and an audit log.
+- **Rolls out patches in stages from the manager.** Uses patch policies per priority and group, approval workflows, maintenance windows, and rings (`canary → 10% → 50% → all`) with signed jobs, opt-in per host, automatic halt/rollback/hold on failure, and a global emergency stop.
 - **Works in air-gapped networks.** Vulnerability data can be imported from offline archives instead of downloaded from the internet.
 
 ### Planned
 
-- **Ringed rollouts from the manager server:** Planned.
 - **Network relay (`scve relay`):** Planned.
 - **Windows host support:** Planned.
 
@@ -168,6 +168,7 @@ scve doctor --offline
 `scve doctor` prints `OK`, `WARN`, or `FAIL` for:
 
 - Supported Linux distribution
+- Active automatic updaters (`unattended-upgrades`, `apt-daily-upgrade.timer`, `dnf-automatic.timer`, `dnf-automatic-install.timer`, `yum-cron`; prints `WARN` when detected)
 - Readable installed package inventory
 - Writable data directory
 - Present and up-to-date vulnerability database (`WARN` if older than 48 hours)
@@ -478,7 +479,7 @@ scve serve --listen :8443 --data /var/lib/scve-server \
   --public-url https://scve.corp.internal:8443
 ```
 
-The server stores its SQLite database in `<data>/scve.db` and its vulnerability data in `<data>/vulndb`. Update or import vulnerability data in the web manager (**Administration → Vulnerability data**) to automatically re-match all hosts, or populate `<data>/vulndb` directly with the CLI:
+The server stores its SQLite database in `<data>/scve.db`, its Ed25519 job-signing key in `<data>/signing.key` (created automatically on first start with mode `0600`; wider permissions are refused), and its vulnerability data in `<data>/vulndb`. Update or import vulnerability data in the web manager (**Administration → Vulnerability data**) to automatically re-match all hosts, or populate `<data>/vulndb` directly with the CLI:
 
 ```sh
 scve db update --data /var/lib/scve-server/vulndb --ecosystem Ubuntu:24.04:LTS --ecosystem AlmaLinux:9
@@ -505,7 +506,7 @@ sudo scve agent enroll \
   --group web
 ```
 
-This saves the server URL, per-host token, and pinned fingerprint to `/etc/scve/agent.json` (mode `0600`).
+This saves the server URL, per-host token, pinned TLS fingerprint, pinned Ed25519 signing public key (`server_key`), and local `allow_patch` setting (default `false`) to `/etc/scve/agent.json` (mode `0600`). To allow staged rollouts from the manager on this host, add `--allow-patch` during enrollment or run `sudo scve agent allow-patch on` afterward (see Section 8).
 
 4. Verify enrollment and run the agent:
 
@@ -516,7 +517,7 @@ sudo scve agent status
 # Send one inventory report and exit
 sudo scve agent run --once
 
-# Run continuously (default interval: 6h, with jitter and retry backoff)
+# Run continuously (inventory default: 6h; polls for signed patch jobs every 5m)
 sudo scve agent run --interval 6h
 ```
 
@@ -530,25 +531,206 @@ sudo scve agent run --interval 6h
 
 | Page | Purpose |
 |---|---|
-| **Today** | Daily overview of open urgent findings, past-due findings, packages waiting for import, exceptions expiring within 24 hours, and the urgent queue grouped by package upgrade. |
+| **Today** | Daily overview of open urgent findings, past-due findings, packages waiting for import, **Pending approvals**, **Rollbacks and holds**, exceptions expiring within 24 hours, and the urgent queue grouped by package upgrade (with **View plan** or why no plan exists). |
 | **Risk overview** | 30-day open findings trend by priority, average time to fix versus policy targets, past-due hosts list, and CSV/JSON export of findings. |
 | **CVE detail** | Search and inspect a single CVE: affected package, fixed version, earliest due date, vendor advisories, list of affected hosts, and recording a policy exception. |
-| **Upgrades** | All open findings grouped by package upgrade (ecosystem, package, fixed version) so teams can see which upgrades fix the most CVEs and hosts at once. |
-| **Assets** | Managed hosts list with summary counts and filters. Selecting a host opens a side panel with host details, vulnerable packages, configured repositories, installed packages, group/owner team settings, and host removal. |
+| **Approvals** | Review plans waiting for approval, inspect affected hosts and target versions, and approve, schedule a start time, or reject with a reason. |
+| **Rollouts** | Track active and finished staged rollouts by ring, pause/resume/stop plans, and open **Rollout detail** for per-host timelines. |
+| **Rollbacks** | Inspect rollbacks, failures, and active holds; clear holds (admin), schedule retries, record exceptions, or draft a ticket note. |
+| **Assets** | Managed hosts list with summary counts and filters. Selecting a host opens a side panel with host details, patching status (`allow_patch`, `stateful`, `reboot_required`, package manager, automatic updaters, holds), vulnerable packages, repositories, installed packages, group/owner team settings, and host removal. |
 | **Repositories & import** | Repositories reported by hosts and a list of fixed packages missing from internal repositories, with CSV download for internal repository import. |
+| **Patch policy** | View (all roles) or configure (admin) staged rollout rules by priority, canary count, ring percentages, monitoring duration, external repositories, server health checks, and per-group overrides. |
+| **Upgrades** | All open findings grouped by package upgrade (ecosystem, package, fixed version), showing **View plan** or why no plan exists. |
 | **Exceptions** | Manage time-limited CVE exceptions (per host or all hosts) with a required expiry date and audit reason. Active exceptions stop matching findings from counting as open. |
 | **Administration** | Manage **Users**, **Teams**, **Tokens** (enrollment and `read`/`act` API tokens), **Policy** (High EPSS threshold and priority deadlines), **Notifications** (Webhook, Slack, SMTP email targets and delivery failures), and **Vulnerability data** (online update or `.zip` archive upload). |
 | **Audit log** | Reverse-chronological log of every change (time, actor, Web/API channel, action, target, and detail). |
 
 ---
 
-## 8. Troubleshooting
+## 8. Staged rollouts from the manager
+
+The manager server can roll out package upgrades across groups of Linux hosts in rings, while each host still applies and verifies changes locally through the same engine used by `scve fix`.
+
+### Enable patching on a host (`allow-patch`)
+
+Server-initiated patching is **off by default** (`allow_patch: false`). Only `/etc/scve/agent.json` on the host itself can enable it — the manager server can never turn patching on remotely.
+
+Enable patching at enrollment (requires `root`):
+
+```sh
+sudo scve agent enroll \
+  --server https://scve.corp.internal:8443 \
+  --token <ENROLLMENT_TOKEN> \
+  --fingerprint <SHA256_FINGERPRINT> \
+  --group web \
+  --allow-patch
+```
+
+Or turn it on or off later on an already enrolled host (requires `root`):
+
+```sh
+sudo scve agent allow-patch on
+sudo scve agent allow-patch off
+```
+
+How agents receive and verify jobs:
+
+- **Signed jobs and key pinning:** The manager signs every job (`scve.job/v1`) with its Ed25519 key (`<data>/signing.key`). During enrollment, the agent pins the server's public key (`server_key`) in `/etc/scve/agent.json`. Agents enrolled without a pinned `server_key` keep sending inventory but never accept jobs until re-enrolled with a new admin-issued enrollment token (re-enrolling the same machine keeps its history and holds and revokes the old agent token).
+- **Polling interval:** While `scve agent run` is running, the agent checks `GET /api/v1/agent/jobs` every **5 minutes** (±30 seconds jitter), every **60 seconds** while a job is open, and after every inventory report.
+- **Verification and execution:** The agent verifies the Ed25519 signature over the exact received bytes before parsing, checks `machine_id`, validity times (`issued_at` within 5 minutes of clock skew; `not_after` = issue time + soak + 1 hour, at most 24 hours), and its replay list (`/var/lib/scve/jobs-seen.json`, retained for 7 days after `not_after`). Jobs run one at a time, oldest first. Right before applying, the agent confirms with `GET /api/v1/agent/jobs/{id}` (if the server replies `cancelled`, it does not start) and re-checks local `allow_patch` and `/etc/scve/checks.json`. Server checks are combined with local checks; `command` checks and `pre_patch`/`post_rollback` hooks still come **only** from `/etc/scve/checks.json`. After reporting a final state, the agent immediately sends a fresh inventory.
+- **Automatic updaters and reboot status:** The agent detects active automatic updaters (`unattended-upgrades`, `apt-daily-upgrade.timer`, `dnf-automatic.timer`, `dnf-automatic-install.timer`, `yum-cron`, or `unknown` if it cannot determine) and reports them in inventory (`auto_updates`). `scve doctor` warns when one is active, host details display them, and plans containing such hosts display a warning note because another updater may change packages outside scve. When a patch requires a reboot (for example a kernel update), scve never reboots the host; the agent reports `reboot_required` and the manager shows it on the host and in Approvals.
+
+### Patch policy
+
+The patch policy controls which priorities create plans, whether approval is required, ring sizes, monitoring duration (`soak`), repository rules, server health checks, and per-group settings.
+
+Administrators edit the policy on the **Patch policy** screen (other roles have read-only access) or through `GET /api/v1/policy` and `PUT /api/v1/policy` (requires an admin web session). Invalid JSON, unknown or duplicate fields, or invalid values are rejected with HTTP `400` and nothing changes.
+
+Full example policy JSON accepted by the server:
+
+```json
+{
+  "by_priority": {
+    "urgent": "approval",
+    "high": "approval",
+    "normal": "off"
+  },
+  "canary": 1,
+  "soak": "15m",
+  "rings": [10, 50, 100],
+  "external": false,
+  "checks": [
+    { "kind": "unit", "unit": "nginx.service" },
+    { "kind": "http", "url": "http://127.0.0.1/healthz" }
+  ],
+  "groups": {
+    "web": {
+      "window": {
+        "days": ["mon", "tue", "wed", "thu"],
+        "start": "22:00",
+        "end": "05:00",
+        "tz": "Asia/Seoul"
+      },
+      "max_parallel": 5,
+      "canary_hosts": ["web-01"],
+      "by_priority": {
+        "urgent": "auto"
+      },
+      "checks": [
+        { "kind": "port", "addr": "127.0.0.1:443" },
+        { "kind": "error_rate", "url": "http://127.0.0.1:8080/health", "max_pct": 1.0 }
+      ]
+    }
+  }
+}
+```
+
+#### Policy fields and validation
+
+| Field | Allowed values | Default | Notes |
+|---|---|---|---|
+| `by_priority` | Map of `urgent`, `high`, `normal` → `auto`, `approval`, or `off` | `urgent`: `approval`, `high`: `approval`, `normal`: `off` | Nothing is approved automatically until an admin sets `auto`. `off` creates no plan. |
+| `canary` | Non-negative integer | `1` | Number of hosts in ring 0 (Canary). `0` uses the default `1`. |
+| `soak` | Non-negative Go duration (e.g., `"15m"`) up to `23h` | `""` (host default `5m`) | Monitoring duration on each host after install and restart. |
+| `rings` | 1 to 10 integers in `1`–`100`, ending with `100` | `[10, 50, 100]` | Percentage of plan hosts per stage after Canary; the last ring (`100`) takes all remaining hosts. |
+| `external` | `true` or `false` | `false` | When `false`, only internal repositories are used and findings fixable only in external/official repositories get no plan. |
+| `checks` | Array of `unit`, `port`, `http`, `error_rate` checks | `[]` | Applied to all groups. `port`, `http`, and `error_rate` must target loopback (`localhost`, `127.0.0.1`, `::1`). `command` checks are rejected (`400`). |
+| `groups.<name>.window` | `{ "days": [...], "start": "HH:MM", "end": "HH:MM", "tz": "<IANA TZ>" }` | None (any time) | `days` uses `mon`–`sun` (non-empty); `tz` must be a valid IANA time zone (not empty or `"Local"`). |
+| `groups.<name>.max_parallel` | Non-negative integer | `0` (unlimited) | Max distinct hosts in this group with open (`sent` or `running`) jobs across all plans. `0` = no limit within the current ring. |
+| `groups.<name>.canary_hosts` | Array of hostnames | `[]` | Named hosts are placed first in ring 0. |
+| `groups.<name>.by_priority` | Same as top-level `by_priority` | Inherited | Overrides the global mode for specific priorities in this group. |
+| `groups.<name>.checks` | Same as top-level `checks` | `[]` | Added after the top-level `checks` for hosts in this group. |
+
+### What a plan is
+
+The server keeps at most **one unfinished plan** per `(group, ecosystem, package)`, using the source package name when one exists (or the binary name otherwise).
+
+- **Per-host targets:** Each host in a plan receives its own exact binary targets — the lowest eligible version offered by its allowed repositories that fixes all open findings for that package whose priority mode is not `off`. On Debian and Ubuntu, all installed binaries built from the same source move together to a common source version.
+- **Plan priority:** The highest priority among the included findings. Findings whose priority mode is `off` are excluded.
+- **Plan states:** `needs-approval` → `approved` → `running` → `done`. Other states: `paused`, `halted` (a host failed), `stopped` (stopped permanently by a person), `rejected` (rejected with a reason), `superseded` (replaced before starting), `expired` (hosts no longer need the upgrade).
+- **Host states inside a plan:** `pending` → `sent` → `running` → `done` | `rolled-back` | `failed` (`rollback-failed` or `failed-needs-human`) | `refused` (refused before changing anything) | `lost` (job expired without a final report) | `skipped` (host no longer needs the upgrade, cannot take jobs, or needs import).
+- **Membership updates:** Before any job is sent, targets and ring splits are recomputed whenever inventories or vulnerability data change. After the first job is sent, hosts joining later enter the last ring that has not started (or a new ring after it), and hosts that no longer need the upgrade become `skipped`.
+
+### Approval flow
+
+Plans start in `needs-approval` whenever the policy mode is `approval`. Even when the mode is `auto`, the server **always** requires human approval (`needs-approval`) if:
+
+- Any host in the plan reports `stateful: true`
+- Any host in the plan has `allow_patch: false`
+- An active **hold** exists for a host and package in the plan
+- Any host's own highest included priority requires `approval`
+
+Actions on a plan in `needs-approval`:
+
+- **Approve** (`POST /api/v1/plans/{id}/approve`): marks the plan `approved` so jobs can start as soon as the maintenance window and policy allow.
+- **Approve with start time** (`POST /api/v1/plans/{id}/approve` with `{"start_after": "<RFC3339 UTC>"}`, using **Change schedule** → **Approve with schedule** in the UI): starts in the first open maintenance window at or after the chosen UTC time.
+- **Reject** (`POST /api/v1/plans/{id}/reject` with `{"reason": "..."}`): marks the plan `rejected` and records the required reason in the audit log.
+
+Role permissions:
+
+- **Security Officer (`admin`):** Can approve, schedule, reject, pause, resume, or stop any plan.
+- **Remediator (`remediator`):** Sees plans containing at least one host owned by their teams (with host lists filtered to their own hosts), and can approve, reject, pause, resume, or stop a plan **only if their teams own every host in the plan**. If a host outside that remediator's teams later joins an approved plan, the plan returns to `needs-approval`.
+- **Auditor (`auditor`):** Read-only access.
+
+### Rings, failure handling, and holds
+
+Hosts are ordered by: group `canary_hosts` first, then fewest open urgent findings, then host ID. Ring 0 (**Canary**) takes `canary` hosts (default `1`), followed by each configured ring percentage (`10%`, `50%`, `100%` by default — rounded up, at least 1 host per non-empty ring).
+
+Ring progression:
+
+- Ring `n+1` begins **only when every host in ring `n` is `done` or `skipped`**.
+- `done` means the host finished installing, restarting affected services, and passing all health checks for the entire soak duration.
+
+What happens when any host fails (`rolled-back`, `failed`, `refused`, or `lost`):
+
+1. **Automatic rollback on the host:** Unless the host is marked `stateful: true`, the host engine automatically restores the previous package versions, restarts services, and re-runs health checks.
+2. **Plan halt:** The server sets the plan to `halted`, stops sending further jobs, cancels jobs that are still `sent` (not yet started), and queues notifications (`rollout-halted`, plus `host-rolled-back` when rolled back). Jobs already `running` on other hosts are never killed mid-flight; their host engines finish them safely.
+3. **Hold recorded:** The server records a **hold** for `(host, package)`. While a hold is active, every later plan containing that host and package requires manual approval (`needs-approval`), even if the policy is `auto`.
+
+How to release a hold:
+
+1. Investigate the failed step and output in **Rollbacks** or **Rollout detail** (**Host timeline**) and fix the underlying issue.
+2. As an administrator, open **Rollbacks** and click **Clear hold** on the item (or call `DELETE /api/v1/holds/{id}` with an admin web session). Clearing a hold is audited and preserves the rollback history.
+3. A `halted` plan itself cannot be resumed; stop it if needed. Once holds are cleared (or a newer target version is published), the server creates a new plan.
+
+### Maintenance windows and parallel hosts
+
+- **Maintenance windows:** Configured per group under `groups.<name>.window`. Rings only dispatch and start jobs while the current time in `tz` is inside the window and at or after `start_after`. If `end` is earlier than or equal to `start`, the window crosses midnight (for example `22:00` to `05:00` starting on `mon`–`thu`). If a group has no window, jobs can start at any time.
+- **Parallel hosts (`max_parallel`):** Limits how many distinct hosts in a group can have open (`sent` or `running`) jobs at the same time across **all** plans. `0` (or omitted) means **unlimited** within the current ring. Even with unlimited parallel hosts, Canary and every ring still finish before the next ring begins.
+
+### Emergency stop
+
+Administrators can stop all new patching across the fleet at any time:
+
+- Click **Emergency stop** in the top bar and confirm with an optional reason (or call `POST /api/v1/emergency-stop` with `{"on": true, "reason": "..."}` using an admin web session).
+- While active, a red alert banner appears on every page showing who activated it, when (UTC), and why.
+- No new jobs are sent to any host, and unstarted (`sent`) jobs are cancelled (agents checking `GET /api/v1/agent/jobs/{id}` receive `cancelled` and do not start). Jobs already `running` on hosts finish cleanly through the host engine.
+- Click **Lift emergency stop** in the top bar (or send `{"on": false, "reason": "..."}`) to allow new jobs again. Both turning it on and lifting it are audited and send an `emergency-stop` notification.
+
+### What the officer sees on each manager screen
+
+| Screen | What is shown and what you can do |
+|---|---|
+| **Today** | Adds two action cards: **Pending approvals** (count, opens **Approvals**) and **Rollbacks and holds** (open holds count, opens **Rollbacks**). Each urgent upgrade row shows **View plan** or why no plan exists (`No plan · Disabled by policy`, `No plan · Import required`, `No plan · External repositories disabled`, `No plan · Patching disabled on hosts`, or `No active plan · Check policy and available packages`). |
+| **Upgrades** | Each package upgrade row also shows **View plan** (linking to the active plan) or the exact reason no plan exists. |
+| **Approvals** | Filter pills (**Needs approval**, **Urgent**, **Reboot required**, **Decided**) and approval cards displaying priority, KEV/fix badges, group, ecosystem, package manager, reboot-required badge, the policy reason why approval is needed, maintenance window, owner team, related CVEs, affected packages, ring preview, expandable per-host target versions, and **Approve**, **Change schedule** (approve with UTC start time), and **Reject** (reason required) actions. |
+| **Rollouts** | Active and historical plans with state and group filters, per-ring progress bars (`Canary`, `Ring 1`, `Ring 2`, …), host counts and check pass summaries, a failure alert box naming the failed ring/host/check when halted, **Pause** / **Resume** / **Stop** controls, and links to **Host timelines**. |
+| **Rollout detail** | Plan summary plus a ring-filtered host table and **Host timeline** listing every step reported by the host (`checking-before`, `snapshot`, `fetching`, `installing`, `restarting`, `checking`, rollback steps) with timestamps, target versions, automatic-updater notes, holds, and the plan's audit trail. |
+| **Rollbacks** | Table of rollbacks, failures, and active holds (with an **Active holds only** filter) showing host, package version chain (`from → failed target → restored`), failed step and output, hold state, and actions: **Clear hold** (admin), **Schedule retry** (when a new pending plan exists), **Mark exception**, **Draft ticket** (local text only; nothing is sent), and link to the host timeline. |
+| **Patch policy** | Live plain-language **Policy summary** updated as you edit, priority rules (`Approval required`, `Automatic`, `Off`), canary count, ring percentages, monitoring duration (`soak`), external repository toggle, server health checks (`Service running`, `Port open`, `HTTP check`, `Error rate`), and a per-group rules table (maintenance window, max hosts at once, canary hostnames, priority overrides, group health checks). Editable by admins; read-only for other roles. |
+| **Assets** (host detail panel) | **Patching** section showing **Patching allowed** (`allow_patch`), **Stateful host** (`stateful`), **Reboot required** (`reboot_required`), **Package manager** (`engine`), **Automatic updaters** (`auto_updates`, with a warning note when active), and active holds for that host. |
+| **Top bar** | Admin-only **Emergency stop** / **Lift emergency stop** button, and a red alert banner on every page while emergency stop is active. |
+
+---
+
+## 9. Troubleshooting
 
 Common `scve doctor` failures and warnings, and how to fix them:
 
 | Check output | Cause | What to do |
 |---|---|---|
 | `FAIL Operating system · -` | Unsupported distribution or unreadable `os-release` | Check `/etc/os-release` (or `--root`). Confirm the host runs Debian, Ubuntu, RHEL, Rocky Linux, or AlmaLinux. |
+| `WARN Automatic updaters (...) may change packages outside scve.` | Another automatic updater (`unattended-upgrades`, `apt-daily-upgrade.timer`, `dnf-automatic.timer`, `dnf-automatic-install.timer`, or `yum-cron`) is active | Disable the other updater if you want scve to manage patching exclusively, or coordinate schedules so packages are not changed outside scve. |
 | `FAIL Installed packages · 0` (dpkg) | Cannot read `/var/lib/dpkg/status` | Check file path and read permissions on `/var/lib/dpkg/status` (or `--root`). |
 | `FAIL Installed packages · 0` (RPM) | Scanning a non-`/` `--root` without an RPM list | Export the list with `rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n'` and save it as `rpm-qa.txt` under `--root` (for `doctor`), or pass `--rpm-list FILE` to `scve scan`. |
 | `FAIL Data directory · ...` | Data directory is not writable | Run with write access to `/var/lib/scve`, or specify a writable directory with `--data DIR` or `SCVE_DATA`. |
@@ -559,15 +741,34 @@ Common `scve doctor` failures and warnings, and how to fix them:
 | `WARN Skipped ...primary.xml.zst` | RPM cache uses Zstandard compression | Unpack the `.zst` file if you need `scve scan` to read that index locally. |
 | `FAIL https://...` (network check) | No outbound HTTPS access or proxy misconfiguration | Check firewall and proxy settings (`HTTPS_PROXY`), or run `scve doctor --offline` on air-gapped hosts and use `scve db import`. |
 
+### Staged rollouts
+
+- **No plan appears:**
+  - **Policy is `off` for that priority:** By default, `normal` is `off`. Check global `by_priority` and the host group's override on **Patch policy**.
+  - **Fix is only in external/official repositories while `external` is `false`:** Either import the fixed package into an internal repository (see **Repositories & import**) or enable **Allow external repositories** (`"external": true`) in **Patch policy**.
+  - **No host allows patching:** Enable patching on the target hosts (`sudo scve agent allow-patch on`) and make sure they have reported inventory.
+  - **Previous plan rejected or stopped for the same target:** A rejected or stopped plan stands until a newer fixed version appears (or, after a halt, until its holds are cleared).
+- **Host skipped (`skipped`):**
+  - **`allow_patch` is off:** The host shows `Patching is not enabled on this host.` Run `sudo scve agent allow-patch on` on that server.
+  - **Agent is too old or has no pinned `server_key`:** Agents enrolled before signed jobs were supported (or reporting `engine: none`) cannot take jobs. Upgrade `scve` on the host and re-enroll it with a new enrollment token (`--allow-patch`).
+  - **Already fixed by another updater (or manually):** After the next inventory report, the host no longer needs the target version and is marked `skipped`.
+  - **Package missing from allowed repositories (`needs-import`):** Import the fixed version into the host's internal repository (or allow external repositories if appropriate) and refresh the host's package cache (`apt-get update` / `dnf makecache`).
+- **Plan stays waiting (`approved` or hosts stay `pending`):**
+  - **Maintenance window is closed (or `start_after` is in the future):** Check the group's `window` (`days`, `start`, `end`, `tz`) on **Patch policy** and any scheduled UTC start time on the plan.
+  - **`max_parallel` is reached:** Other hosts in the same group already have `sent` or `running` jobs across this or other plans. Jobs dispatch as soon as a slot frees up (or set `max_parallel` to `0` for unlimited).
+  - **Previous ring is not done yet:** Ring `n+1` waits until every host in ring `n` (including Canary) finishes its full soak period (`done`) or is `skipped`.
+  - **Emergency stop is active or host is busy:** Check whether the top red **Emergency stop is active** banner is shown, or whether the host is currently running a job from another plan.
+
 ### Other common issues
 
 - **`scve fix` refuses with `/etc/scve/checks.json` error:** Ensure the file is valid JSON with only supported keys, owned by `root`, and not writable by group or others (`sudo chown root:root /etc/scve/checks.json && sudo chmod 600 /etc/scve/checks.json`).
 - **`scve fix` refuses because of an unfinished transaction:** Run `scve tx list` to see the interrupted transaction, then run `sudo scve rollback <tx-id>` (or `sudo scve rollback --last`) to complete recovery before starting a new patch.
 - **`scve agent enroll` fails on self-signed server TLS:** Pass `--fingerprint <SHA256>` using the fingerprint printed by `scve serve` at startup.
+- **`scve serve` refuses to start because of `signing.key` permissions:** Restrict permissions on `<data>/signing.key` with `chmod 0600 signing.key` in the server data directory.
 
 ---
 
-## 9. Licence
+## 10. Licence
 
 scve is licensed under the **PolyForm Internal Use License 1.0.0** (`https://polyformproject.org/licenses/internal-use/1.0.0`).
 
