@@ -42,7 +42,7 @@ esac
 
 # Applications to test, in this order. Override with SCVE_APPS for a
 # local run, e.g. SCVE_APPS="nginx curl".
-read -ra apps <<< "${SCVE_APPS:-nginx apache openssl curl java}"
+read -ra apps <<< "${SCVE_APPS:-nginx apache openssl curl java node}"
 failed=()
 
 # Debian packages start their services on install. Keep them stopped until

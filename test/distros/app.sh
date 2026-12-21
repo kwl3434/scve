@@ -2,7 +2,7 @@
 # app.sh install APP   install the oldest version the repositories offer
 # app.sh patch APP     plan, fix, manual rollback, automatic rollback
 #
-# APP is one of nginx, apache, openssl, curl, java. Run only inside the
+# APP is one of nginx, apache, openssl, curl, java, node. Run only inside the
 # disposable systemd container (see e2e.sh). install saves what patch needs
 # in /results/apps/APP.env.
 set -euo pipefail
@@ -67,6 +67,9 @@ case $app in
       pkg=$(pick java-21-openjdk-headless java-17-openjdk-headless java-25-openjdk-headless)
     fi
     cmd=(/usr/bin/java -version) ;;
+  node)
+    # Each release's own nodejs: the default module stream on RHEL 8 and 9.
+    pkg=nodejs cmd=(/usr/bin/node -e 'process.exit(0)') ;;
   *) echo "Unknown app $app" >&2; exit 1 ;;
 esac
 
