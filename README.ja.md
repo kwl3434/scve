@@ -26,22 +26,35 @@ Ubuntu 24.04 での実際の実行画面です（時間は短縮）。scve が�
 
 ## インストール
 
+scve には 2 つのリリースチャネルがあります（[バージョンとチャネル](#バージョンとチャネル)を参照）。**まだ stable（正式）版がないため**、以下のコマンドは **edge** チャネルを使います。最初の正式版が出たら、`edge` の代わりに `stable`、`scve-edge.repo` の代わりに `scve.repo` を使ってください。
+
 Debian / Ubuntu：
 
 ```sh
 curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt edge main" | sudo tee /etc/apt/sources.list.d/scve.list
 sudo apt update && sudo apt install scve
 ```
 
 RHEL / Rocky Linux / AlmaLinux：
 
 ```sh
-sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
+sudo curl -fsSL -o /etc/yum.repos.d/scve-edge.repo https://kwl3434.github.io/scve/scve-edge.repo
 sudo dnf install scve
 ```
 
 パッケージは `/usr/bin/scve` と systemd ユニット `scve-agent.service`、`scve-server.service` をインストールします。ユニットはエージェントの登録または最初の管理者の作成まで有効になりません。社内リポジトリに `.deb`/`.rpm` を置けば、scve 自体も他のパッケージと同じように配布・更新できます。
+
+## バージョンとチャネル
+
+[![stable](https://img.shields.io/endpoint?url=https%3A%2F%2Fkwl3434.github.io%2Fscve%2Fbadges%2Fstable.json)](https://github.com/kwl3434/scve/releases/latest) [![edge](https://img.shields.io/endpoint?url=https%3A%2F%2Fkwl3434.github.io%2Fscve%2Fbadges%2Fedge.json)](https://github.com/kwl3434/scve/releases)
+
+| チャネル | バージョンタグ | 含まれるもの | apt | dnf |
+|---|---|---|---|---|
+| **stable**（正式） | `vX.Y.Z`（例：`v1.0.0`） | 正式版。同じ正式版の系列には、修正だけをパッチバージョン（`v1.0.1`）として追加します。 | `stable` | `scve.repo` |
+| **edge**（新機能） | `vX.Y.Z-beta.N`、`vX.Y.Z-rc.N`（以前は `-alpha.N`） | 新機能を準備でき次第いち早く提供します。正式版に入る前に変わることがあります。 | `edge` | `scve-edge.repo` |
+
+バージョン番号は[セマンティック バージョニング](https://semver.org/lang/ja/)に従います：互換性のない変更は MAJOR、新機能は MINOR、修正は PATCH。1.0.0 より前は MINOR バージョンでも動作が変わることがあり、その場合はリリースノートに記載します。[Releases](https://github.com/kwl3434/scve/releases) では正式版が *Latest*、edge 版が *Pre-release* と表示されます。上のバッジは各チャネルの最新バージョンを常に表示します。
 
 ## ダウンロード
 
@@ -69,24 +82,11 @@ Linux（amd64、arm64）と Windows（amd64）向けの実行ファイルは [Re
 - **パッケージ：** `.deb` をビルドし、GitHub Actions のランナーにインストールして削除
 - **コンテナ内の実際のディストリビューション：** 以下の各ディストリビューションを、新しい GitHub Actions ランナー（Ubuntu、amd64）上の特権 Docker コンテナで systemd とともに起動します。6 つのアプリを**そのディストリビューションのリポジトリにある最も古いバージョン**でインストールします：nginx、Apache（`apache2`/`httpd`）、OpenSSL、curl、Java（Debian 12 は OpenJDK 17、それ以外は 21）、Node.js（RHEL 系 8・9 は最新のモジュールストリーム nodejs:26）。続いて `scve doctor`、`scve db update`（そのディストリビューションの実際の OSV データ）、`scve scan` を実行し、アプリごとに `scve fix --plan`、ヘルスチェック付きの `scve fix`（nginx・Apache はサービスと Web ページ、それ以外はコマンド実行）、手動の `scve rollback --last`、インストール後にわざと失敗するヘルスチェックで起こす**自動ロールバック**をテストします。どちらのロールバックも古いバージョンと正常に動くアプリを復元できれば合格です。
 
-最新の結果：
+最新の結果です。`main` が変わるたび、そして週に 1 回（scve が変わらなくてもリポジトリは変わるため）自動で更新されます。セルにマウスを重ねるとバージョンが表示され、[バージョン付きの表](https://github.com/kwl3434/scve/blob/test-results/distros/results.md)と[テストの実行記録](https://github.com/kwl3434/scve/actions/workflows/distros.yml?query=branch%3Amain)も見られます。
 
-| ディストリビューション | nginx | Apache | OpenSSL | curl | Java | Node.js |
-|---|---|---|---|---|---|---|
-| Debian 12 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Debian 13 | ✅ | ✅ | ✅ | – | ✅ | – |
-| Ubuntu 22.04 | ✅ | ✅ | ✅ | ✅ | – | ✅ |
-| Ubuntu 24.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
-| Ubuntu 26.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
-| AlmaLinux 8 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| AlmaLinux 9 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| AlmaLinux 10 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Rocky Linux 8 | – | ✅ | ✅ | ✅ | ✅ | ○ |
-| Rocky Linux 9 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
-| Rocky Linux 10 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
-| RHEL (UBI 9) | – | – | – | – | – | – |
+[![最新のディストリビューションテスト結果](https://raw.githubusercontent.com/kwl3434/scve/test-results/distros/results.svg)](https://github.com/kwl3434/scve/blob/test-results/distros/results.md)
 
-✅ 計画・パッチ・手動ロールバック・自動ロールバックに合格 · – リポジトリにバージョンが 1 つしかなく、パッチ対象なし · ○ 新しいバージョンはあるが、OSV データにインストール済みバージョンのアドバイザリがないため、scve は正しく「修正対象なし」と判断
+✓ 計画・パッチ・手動ロールバック・自動ロールバックに合格 · – リポジトリにバージョンが 1 つしかなく、パッチ対象なし · ○ 新しいバージョンはあるが、OSV データにインストール済みバージョンのアドバイザリがないため、scve は正しく「修正対象なし」と判断 · ✗ 失敗
 
 このテストで実際のバグを見つけて修正しました：AlmaLinux 8 のモジュールストリーム（nginx:1.14 と 1.22）、RHEL 系の Node.js ストリーム（nodejs:26）、8 系で dnf のロールバックが新しい推奨パッケージ（openssl-pkcs11）を入れてしまう問題。詳細：[ディストリビューションテスト](test/distros/README.md)
 
