@@ -645,6 +645,12 @@ func (d *dnf) Restore(ctx context.Context, files []string, remove []Pkg) (result
 		return err
 	}
 	opts = append(opts, d.lockOpts(ctx)...)
+	if !d.yum {
+		// Restore only. Downgrading openssl-libs on AlmaLinux and Rocky Linux 8
+		// otherwise installs its weak dependency openssl-pkcs11, which was not
+		// there before the patch, and the rollback check fails.
+		opts = append(opts, "--setopt=install_weak_deps=False")
+	}
 	var abs []string
 	for _, f := range files {
 		if strings.ContainsAny(f, "\r\n\x00") || filepath.Ext(f) != ".rpm" {

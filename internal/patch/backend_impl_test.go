@@ -369,8 +369,38 @@ func TestDnfRestoreOneTransaction(t *testing.T) {
 			shell = &run.calls[i]
 		}
 	}
-	if shell == nil || len(shell.args) != 4 || shell.args[1] != "-y" || shell.args[2] != "--setopt=exit_on_lock=True" {
+	if shell == nil || len(shell.args) != 5 || shell.args[1] != "-y" || shell.args[2] != "--setopt=exit_on_lock=True" {
 		t.Fatalf("no dnf shell call: %+v", run.calls)
+	}
+	// A rollback restores, it never adds weak dependencies (openssl-pkcs11 on
+	// AlmaLinux 8 when openssl-libs is downgraded).
+	if shell.args[3] != "--setopt=install_weak_deps=False" {
+		t.Fatalf("dnf shell args %q, want install_weak_deps=False", shell.args)
+	}
+}
+
+func TestDnf5RestoreSkipsWeakDeps(t *testing.T) {
+	run := &stubRunner{out: map[string][]byte{
+		"rpm -qp": []byte("curl\t0:7.76.1-26.el9\tx86_64\n"),
+		"rpm -qa": fixture(t, "rpm-qa.txt"),
+		"dnf":     []byte("dnf5 version 5.2.6.2\n"),
+	}}
+	d := &dnf{run: run, root: t.TempDir()}
+	files := []string{filepath.Join(t.TempDir(), "curl-7.76.1-26.el9.x86_64.rpm")}
+	if err := d.Restore(context.Background(), files, nil); err != nil {
+		t.Fatal(err)
+	}
+	var do *stubCall
+	for i, c := range run.calls {
+		if c.name == "dnf" && len(c.args) > 0 && c.args[0] == "do" {
+			do = &run.calls[i]
+		}
+	}
+	if do == nil {
+		t.Fatalf("no dnf do call: %+v", run.calls)
+	}
+	if !slices.Contains(do.args, "--setopt=install_weak_deps=False") {
+		t.Fatalf("dnf do args %q, want install_weak_deps=False", do.args)
 	}
 }
 
