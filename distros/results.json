@@ -1,0 +1,331 @@
+{
+ "updated": "2026-12-21 06:30 UTC",
+ "commit": "39c9597d9e973295a7e2c12d029fbac815771cb9",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/50739678838",
+ "apps": [
+  "nginx",
+  "apache",
+  "openssl",
+  "curl",
+  "java",
+  "node"
+ ],
+ "releases": {
+  "alma-10": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 2:1.26.3-16.el10_3.1.alma.1 → 2:1.26.3-16.el10_3.3.alma.1, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 0:2.4.63-13.el10_2.8 → 0:2.4.63-13.el10_3.9, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 1:3.5.9-1.el10_3.alma.1 → 1:3.5.10-1.el10_3.alma.1, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 0:8.12.1-6.el10 → 0:8.12.1-9.el10_3, manual and automatic rollback"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 1:21.0.13.0.9-1.2.el10.alma.1 → 1:21.0.13.1.2-1.2.el10.alma.1, manual and automatic rollback"
+   },
+   "node": {
+    "code": "P",
+    "detail": "passed: 1:22.23.4-1.el10_2 → 1:22.24.0-1.el10_3, manual and automatic rollback"
+   }
+  },
+  "alma-8": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 1:1.14.1-9.module_el8.3.0+2165+af250afe.alma → 1:1.14.1-9.module_el8.10.0+4171+d7eec01b.alma.1, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 0:2.4.37-64.module_el8.10.0+3761+75f8c656 → 0:2.4.37-65.module_el8.10.0+4409+62f892d0.14, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 1:1.1.1k-12.el8_9 → 1:1.1.1k-19.el8_10, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 0:7.61.1-34.el8 → 0:7.61.1-34.el8_10.21, manual and automatic rollback"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 1:21.0.3.0.9-1.el8.alma.1 → 1:21.0.13.1.2-1.1.el8, manual and automatic rollback"
+   },
+   "node": {
+    "code": "P",
+    "detail": "passed: 1:26.12.1-1.module_el8.10.0+4394+94ef1078 → 1:26.13.1-1.module_el8.10.0+4401+d0946b35, manual and automatic rollback"
+   }
+  },
+  "alma-9": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 2:1.20.1-32.el9_9.1.alma.2 → 2:1.20.1-32.el9_9.2.alma.2, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 0:2.4.62-13.el9_8.9 → 0:2.4.62-13.el9_9.10, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 1:3.5.9-1.el9_9 → 1:3.5.10-1.el9_9, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 0:7.76.1-43.el9 → 0:7.76.1-44.el9_9.1, manual and automatic rollback"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 1:21.0.13.0.9-1.2.el9.alma.1 → 1:21.0.13.1.2-1.2.el9.alma.1, manual and automatic rollback"
+   },
+   "node": {
+    "code": "P",
+    "detail": "passed: 1:26.8.2-1.module_el9.9.0+341+2184cc7b → 1:26.13.1-1.module_el9.9.0+376+d00310a3, manual and automatic rollback"
+   }
+  },
+  "debian-12": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 1.22.1-9+deb12u9 → 1.22.1-9+deb12u12, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 2.4.68-1~deb12u1 → 2.4.72-1~deb12u1, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 3.0.17-1~deb12u2 → 3.0.22-1~deb12u2, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 7.88.1-10+deb12u5 → 7.88.1-10+deb12u15, manual and automatic rollback"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 17.0.19+10-1~deb12u2 → 17.0.21.1+2-1~deb12u1, manual and automatic rollback"
+   },
+   "node": {
+    "code": "P",
+    "detail": "passed: 18.20.4+dfsg-1~deb12u2 → 18.20.4+dfsg-1~deb12u3, manual and automatic rollback"
+   }
+  },
+  "debian-13": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 1.26.3-3+deb13u10 → 1.26.3-3+deb13u12, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 2.4.71-1~deb13u1 → 2.4.72-1~deb13u1, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 3.5.9-1~deb13u1 → 3.5.10-1~deb13u1, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "S",
+    "detail": "skipped (only curl 8.14.1-2+deb13u7 available)"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 21.0.13+9-1~deb13u2 → 21.0.13.1+2-1~deb13u1, manual and automatic rollback"
+   },
+   "node": {
+    "code": "S",
+    "detail": "skipped (only nodejs 20.19.2+dfsg-1+deb13u3 available)"
+   }
+  },
+  "rocky-10": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 2:1.26.3-16.el10_3.1 → 2:1.26.3-16.el10_3.3, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 0:2.4.63-13.el10_2.8 → 0:2.4.63-13.el10_3.9, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 1:3.5.9-1.el10_3 → 1:3.5.10-1.el10_3, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 0:8.12.1-6.el10 → 0:8.12.1-9.el10_3, manual and automatic rollback"
+   },
+   "java": {
+    "code": "N",
+    "detail": "nothing to fix in 1:21.0.13.0.9-1.2.el10 (exit 2, see java-plan.log)"
+   },
+   "node": {
+    "code": "N",
+    "detail": "nothing to fix in 1:22.23.4-1.el10_2 (exit 2, see node-plan.log)"
+   }
+  },
+  "rocky-8": {
+   "nginx": {
+    "code": "S",
+    "detail": "skipped (only nginx 1:1.14.1-9.module+el8.4.0+542+81547229 available)"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 0:2.4.37-64.module+el8.10.0+1717+030a9fed → 0:2.4.37-65.module+el8.10.0+40532+8cc3a30c.14, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 1:1.1.1k-12.el8_9 → 1:1.1.1k-19.el8_10, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 0:7.61.1-34.el8 → 0:7.61.1-34.el8_10.21, manual and automatic rollback"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 1:21.0.3.0.9-1.el8 → 1:21.0.13.1.2-1.1.el8_10, manual and automatic rollback"
+   },
+   "node": {
+    "code": "N",
+    "detail": "nothing to fix in 1:26.12.1-1.module+el8.10.0+40468+7c6d81a0 (exit 2, see node-plan.log)"
+   }
+  },
+  "rocky-9": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 2:1.20.1-32.el9_9.1.rocky.0.1 → 2:1.20.1-32.el9_9.2.rocky.0.1, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 0:2.4.62-13.el9_8.9 → 0:2.4.62-13.el9_9.10, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 1:3.5.9-1.el9_9 → 1:3.5.10-1.el9_9, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 0:7.76.1-43.el9 → 0:7.76.1-44.el9_9.1, manual and automatic rollback"
+   },
+   "java": {
+    "code": "N",
+    "detail": "nothing to fix in 1:21.0.13.0.9-1.2.el9 (exit 2, see java-plan.log)"
+   },
+   "node": {
+    "code": "N",
+    "detail": "nothing to fix in 1:26.12.1-2.module+el9.9.0+40425+093712cc (exit 2, see node-plan.log)"
+   }
+  },
+  "ubi-9": {
+   "nginx": {
+    "code": "S",
+    "detail": "skipped (only nginx 2:1.20.1-32.el9_9.2 available)"
+   },
+   "apache": {
+    "code": "S",
+    "detail": "skipped (only httpd 0:2.4.62-13.el9_9.10 available)"
+   },
+   "openssl": {
+    "code": "S",
+    "detail": "skipped (only openssl 1:3.5.10-1.el9_9 available)"
+   },
+   "curl": {
+    "code": "S",
+    "detail": "skipped (only curl 0:7.76.1-44.el9_9.1 available)"
+   },
+   "java": {
+    "code": "S",
+    "detail": "skipped (only java-21-openjdk-headless 1:21.0.13.1.2-1.2.el9 available)"
+   },
+   "node": {
+    "code": "S",
+    "detail": "skipped (only nodejs 1:26.15.0-1.module+el9.9.0+25579+99f564d0 available)"
+   }
+  },
+  "ubuntu-22.04": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 1.18.0-6ubuntu14 → 1.18.0-6ubuntu14.25, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 2.4.52-1ubuntu4 → 2.4.52-1ubuntu4.29, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 3.0.2-0ubuntu1 → 3.0.2-0ubuntu1.31, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 7.81.0-1 → 7.81.0-1ubuntu1.32, manual and automatic rollback"
+   },
+   "java": {
+    "code": "S",
+    "detail": "skipped (only openjdk-21-jre-headless 21.0.13.1+2-1~22.04.1 available)"
+   },
+   "node": {
+    "code": "P",
+    "detail": "passed: 12.22.9~dfsg-1ubuntu3 → 12.22.9~dfsg-1ubuntu3.6, manual and automatic rollback"
+   }
+  },
+  "ubuntu-24.04": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 1.24.0-2ubuntu7 → 1.24.0-2ubuntu7.23, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 2.4.58-1ubuntu8 → 2.4.58-1ubuntu8.21, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 3.0.13-0ubuntu3 → 3.0.13-0ubuntu3.18, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 8.5.0-2ubuntu10 → 8.5.0-2ubuntu10.17, manual and automatic rollback"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 21.0.3+9-1ubuntu1 → 21.0.13.1+2-1~24.04.1, manual and automatic rollback"
+   },
+   "node": {
+    "code": "S",
+    "detail": "skipped (only nodejs 18.19.1+dfsg-6ubuntu5 available)"
+   }
+  },
+  "ubuntu-26.04": {
+   "nginx": {
+    "code": "P",
+    "detail": "passed: 1.28.3-2ubuntu1 → 1.28.3-2ubuntu1.16, manual and automatic rollback"
+   },
+   "apache": {
+    "code": "P",
+    "detail": "passed: 2.4.66-2ubuntu2 → 2.4.66-2ubuntu2.10, manual and automatic rollback"
+   },
+   "openssl": {
+    "code": "P",
+    "detail": "passed: 3.5.5-1ubuntu3 → 3.5.5-1ubuntu3.8, manual and automatic rollback"
+   },
+   "curl": {
+    "code": "P",
+    "detail": "passed: 8.18.0-1ubuntu2 → 8.18.0-1ubuntu2.9, manual and automatic rollback"
+   },
+   "java": {
+    "code": "P",
+    "detail": "passed: 21.0.11~8ea-1 → 21.0.13.1+2-1~26.04.1, manual and automatic rollback"
+   },
+   "node": {
+    "code": "S",
+    "detail": "skipped (only nodejs 22.22.1+dfsg+~cs22.19.15-1ubuntu1 available)"
+   }
+  }
+ },
+ "unsupported": {
+  "fedora-44": "refused",
+  "oracle-9": "refused"
+ }
+}
