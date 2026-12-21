@@ -105,6 +105,13 @@ export function rank(p: string): number {
 
 export function errorText(err: unknown, t: T): string {
   if (err instanceof ApiError) {
+    switch (err.message) {
+      case 'invalid_email': return t('invalidEmail');
+      case 'email_target_required': return t('emailTargetRequired');
+      case 'public_url_required': return t('publicUrlRequired');
+      case 'certificate_required': return t('certificateRequired');
+      case 'email_failed': return t('enrollEmailFailed');
+    }
     const key = ERROR_KEYS[err.status];
     if (key) return t(key);
     return t('errServer', { status: err.status });

@@ -398,6 +398,7 @@ function TeamsTab({ writable }: { writable: boolean }) {
   const { t } = useI18n();
   const toast = useToast();
   const teams = useApi<Team[]>('/teams');
+  const settings = useApi<Settings>('/settings');
   const users = useApi<User[]>('/users');
   const [editing, setEditing] = useState<Team | 'new' | null>(null);
   const [removing, setRemoving] = useState<Team | null>(null);
@@ -433,6 +434,11 @@ function TeamsTab({ writable }: { writable: boolean }) {
           </button>
         </div>
       ) : null}
+      {settings.data && !settings.data.notification_targets?.some((target) => target.kind === 'email') ? (
+        <div className="card-body">
+          <p className="status-banner is-warn" role="status">{t('emailTargetRequired')}</p>
+        </div>
+      ) : null}
       {teams.error ? (
         <div className="card-body">
           <ErrorState error={teams.error} onRetry={teams.reload} />
@@ -447,6 +453,7 @@ function TeamsTab({ writable }: { writable: boolean }) {
               <tr>
                 <th scope="col">{t('colName')}</th>
                 <th scope="col">{t('colMembers')}</th>
+                <th scope="col">{t('teamEmail')}</th>
                 {writable ? <th scope="col">{t('colAction')}</th> : null}
               </tr>
             </thead>
@@ -460,6 +467,7 @@ function TeamsTab({ writable }: { writable: boolean }) {
                       <span className="tabular">{list.length}</span>
                       {list.length > 0 ? <span className="muted small"> · {list.map((u) => u.name).join(', ')}</span> : null}
                     </td>
+                    <td className="break">{team.email || t('dash')}</td>
                     {writable ? (
                       <td>
                         <div className="cell-actions">
@@ -509,11 +517,38 @@ function TeamsTab({ writable }: { writable: boolean }) {
   );
 }
 
+function OwnerEmailField({ label, hint, value, onChange, disabled }: {
+  label: string;
+  hint: string;
+  value: string;
+  onChange: (email: string) => void;
+  disabled: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="form-field">
+      <label className="form-label" htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        className="input-field full"
+        type="email"
+        autoComplete="off"
+        disabled={disabled}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-describedby={`${id}-hint`}
+      />
+      <span id={`${id}-hint`} className="muted small">{hint}</span>
+    </div>
+  );
+}
+
 function TeamForm({ team, onClose, onSaved }: { team: Team | null; onClose: () => void; onSaved: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const id = useId();
   const [name, setName] = useState(team?.name ?? '');
+  const [email, setEmail] = useState(team?.email ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -524,8 +559,9 @@ function TeamForm({ team, onClose, onSaved }: { team: Team | null; onClose: () =
     setBusy(true);
     setError('');
     try {
-      if (team) await api.patch(`/teams/${team.id}`, { name: n });
-      else await api.post('/teams', { name: n });
+      const body = { name: n, email: email.trim() };
+      if (team) await api.patch(`/teams/${team.id}`, body);
+      else await api.post('/teams', body);
       toast.show(t('toastTeamSaved', { name: n }));
       onSaved();
     } catch (err) {
@@ -563,6 +599,7 @@ function TeamForm({ team, onClose, onSaved }: { team: Team | null; onClose: () =
             required
           />
         </div>
+        <OwnerEmailField label={t('teamEmail')} hint={t('teamEmailHint')} value={email} onChange={setEmail} disabled={busy} />
         <FormError message={error} />
       </form>
     </Modal>
@@ -721,6 +758,7 @@ function TokenForm({
   const { t } = useI18n();
   const id = useId();
   const [group, setGroup] = useState('');
+  const [email, setEmail] = useState('');
   const [scope, setScope] = useState<'read' | 'act'>('read');
   const [expiry, setExpiry] = useState('');
   const [busy, setBusy] = useState(false);
@@ -732,6 +770,7 @@ function TokenForm({
     const body: Record<string, string> = { kind };
     if (kind === 'enroll') {
       if (group.trim()) body.group = group.trim();
+      if (email.trim()) body.email = email.trim();
     } else {
       body.scope = scope;
       if (expiry) body.expires_at = `${expiry}T23:59:59Z`;
@@ -750,14 +789,14 @@ function TokenForm({
   return (
     <Modal
       title={kind === 'enroll' ? t('enrollFormTitle') : t('apiFormTitle')}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose(); }}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             {t('modalCancel')}
           </button>
           <button type="submit" form={id} className="btn btn-primary" disabled={busy}>
-            {t('create')}
+            {busy && kind === 'enroll' && email.trim() ? t('sendingEmail') : t('create')}
           </button>
         </>
       }
@@ -765,18 +804,22 @@ function TokenForm({
       <form id={id} className="modal-body-form" onSubmit={submit} noValidate>
         <p className="modal-text">{kind === 'enroll' ? t('enrollFormBody') : t('apiFormBody')}</p>
         {kind === 'enroll' ? (
-          <div className="form-field">
-            <label className="form-label" htmlFor={`${id}-group`}>
-              {t('fieldGroupOptional')}
-            </label>
-            <input
-              id={`${id}-group`}
-              className="input-field full"
-              value={group}
-              onChange={(e) => setGroup(e.target.value)}
-              autoComplete="off"
-            />
-          </div>
+          <>
+            <div className="form-field">
+              <label className="form-label" htmlFor={`${id}-group`}>
+                {t('fieldGroupOptional')}
+              </label>
+              <input
+                id={`${id}-group`}
+                className="input-field full"
+                value={group}
+                disabled={busy}
+                onChange={(e) => setGroup(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <OwnerEmailField label={t('sendToEmail')} hint={t('sendToEmailHint')} value={email} onChange={setEmail} disabled={busy} />
+          </>
         ) : (
           <div className="form-grid">
             <div className="form-field">
@@ -827,6 +870,9 @@ function IssuedModal({ kind, issued, onClose }: { kind: 'enroll' | 'api'; issued
         </button>
       }
     >
+      {issued.emailed_to ? (
+        <p className="status-banner is-ok break" role="status">{t('enrollEmailed', { email: issued.emailed_to })}</p>
+      ) : null}
       <p className="modal-text">{t('issuedBody')}</p>
       <div className="secret-box">
         <span className="secret-value">{issued.token}</span>

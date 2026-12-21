@@ -402,6 +402,7 @@ func (q *request) save(f finding, r row) {
 	if f.Status == "open" {
 		if f.Priority == "urgent" && !urgent {
 			q.queue("new_urgent", f)
+			q.newUrgent = append(q.newUrgent, urgentKey{f.Host, f.Package, f.CVE, stamp(f.First)})
 			urgent = true
 		}
 		if q.now.After(f.Due) && !late {
@@ -428,10 +429,13 @@ func (s *Server) RematchAll(ctx context.Context) error {
 	// Read the most recent inventory within each write transaction. This also
 	// lets unrelated API requests run between hosts and bounds memory usage.
 	var firstErr error
+	var urgent []urgentKey
 	for _, host := range hosts {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			firstErr = ctx.Err()
+			break
 		}
+		var pending []urgentKey
 		err := s.transaction(ctx, func(q *request) {
 			r := q.one("SELECT id,last_inventory FROM hosts WHERE id=?", host["id"])
 			if r == nil {
@@ -440,19 +444,29 @@ func (s *Server) RematchAll(ctx context.Context) error {
 			var p agent.Payload
 			check(json.Unmarshal([]byte(r["last_inventory"]), &p))
 			q.match(number(r["id"]), p)
+			// Defer the team notification to the end of this rematch.
+			pending, q.newUrgent = q.newUrgent, nil
 			q.audit("system", "api", "rematch", "hosts/"+r["id"])
 		})
+		if err == nil {
+			urgent = append(urgent, pending...)
+		}
 		if firstErr == nil {
 			firstErr = err
 		}
 	}
-	if firstErr != nil {
-		return firstErr
+	if firstErr == nil {
+		firstErr = s.transaction(ctx, func(q *request) {
+			q.set("matched_version", version)
+			q.set("rematch_error", "")
+			q.daily()
+			q.rollout()
+			q.newUrgent = urgent
+		})
 	}
-	return s.transaction(ctx, func(q *request) {
-		q.set("matched_version", version)
-		q.set("rematch_error", "")
-		q.daily()
-		q.rollout()
-	})
+	// Even an interrupted run may have committed urgent_sent for some hosts.
+	if firstErr != nil && len(urgent) > 0 {
+		s.transaction(s.ctx, func(q *request) { q.newUrgent = urgent })
+	}
+	return firstErr
 }

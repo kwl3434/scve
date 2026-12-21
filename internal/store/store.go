@@ -164,6 +164,15 @@ CREATE UNIQUE INDEX unfinished_package ON plans(group_name,ecosystem,package)
 	// report other updaters, so that is "unknown" until the next inventory.
 	`ALTER TABLE hosts ADD COLUMN recorded TEXT NOT NULL DEFAULT '[]';
 UPDATE hosts SET auto_updates='["unknown"]' WHERE auto_updates='[]';`,
+	// Some legacy databases contain only the host tables.
+	`CREATE TABLE IF NOT EXISTS teams(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE NOT NULL);
+ALTER TABLE teams ADD COLUMN email TEXT NOT NULL DEFAULT '';
+CREATE TABLE owner_urgent(
+ delivery_id INTEGER REFERENCES deliveries ON DELETE CASCADE,
+ host_id INTEGER REFERENCES hosts ON DELETE CASCADE,
+ package TEXT, cve_id TEXT, first_seen TEXT,
+ PRIMARY KEY(delivery_id,host_id,package,cve_id)
+);`,
 }
 
 func Open(dir string) (*sql.DB, error) {

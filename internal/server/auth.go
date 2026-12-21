@@ -129,7 +129,7 @@ func (q *request) authenticate() {
 	}
 }
 
-func (q *request) issue(kind, scope, group string, expiry any) any {
+func (q *request) issue(kind, scope, group string, expiry any) object {
 	v := auth.Token()
 	id := q.exec("INSERT INTO tokens(kind,scope,group_name,hash,created_by,expires_at) VALUES(?,?,?,?,?,?)", kind, scope, group, auth.Hash(v), q.uid, expiry)
 	q.status = 201
@@ -154,7 +154,7 @@ func (q *request) enroll() any {
 		b.Group = t["group_name"]
 	}
 	q.exec("DELETE FROM tokens WHERE id=?", t["id"])
-	issued := q.issue("agent", "agent", b.Group, nil).(object)
+	issued := q.issue("agent", "agent", b.Group, nil)
 	// The agent pins this key and accepts only jobs signed with it.
 	issued["server_key"] = q.PublicKey()
 	return issued

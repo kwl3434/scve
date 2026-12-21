@@ -149,6 +149,7 @@ export interface User {
 export interface Team {
   id: number;
   name: string;
+  email?: string;
 }
 
 export interface TokenInfo {
@@ -165,6 +166,7 @@ export interface TokenInfo {
 export interface Issued {
   id: number;
   token: string;
+  emailed_to?: string;
   expires_at: string | null;
 }
 

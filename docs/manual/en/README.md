@@ -488,7 +488,9 @@ scve db update --data /var/lib/scve-server/vulndb --ecosystem Ubuntu:24.04:LTS -
 ### Enroll and run an agent
 
 1. Sign in to the web manager (`https://<server>:8443`) as an administrator.
-2. Open **Administration → Tokens** and click **New enrollment token** (valid for 24 hours, single use, optional host group). Copy the token immediately; it is shown only once.
+2. Open **Administration → Tokens → New enrollment token**. You can specify a host group. The token works once, expires in 24 hours and appears on screen only once.
+   - To email the command, enter the host owner's address in **Send to (email)**. Leave it blank to copy the token yourself. Email requires the manager's `--public-url` and an email target under **Administration → Notifications**.
+   - Check the recipient shown after creation. The message includes the manager URL, SHA-256 certificate fingerprint, token, group if set, UTC expiry, and commands to enroll, start and check the agent. Do not forward it. Delete it after use. If sending fails, the manager deletes the token without retrying. Check the settings and create a new token.
 3. On each Linux server, enroll the agent:
 
 ```sh
@@ -544,6 +546,14 @@ sudo scve agent run --interval 6h
 | **Exceptions** | Manage time-limited CVE exceptions (per host or all hosts) with a required expiry date and audit reason. Active exceptions stop matching findings from counting as open. |
 | **Administration** | Manage **Users**, **Teams**, **Tokens** (enrollment and `read`/`act` API tokens), **Policy** (High EPSS threshold and priority deadlines), **Notifications** (Webhook, Slack, SMTP email targets and delivery failures), and **Vulnerability data** (online update or `.zip` archive upload). |
 | **Audit log** | Reverse-chronological log of every change (time, actor, Web/API channel, action, target, and detail). |
+
+### Urgent email for host owners
+
+1. In **Administration → Notifications**, configure an email target. Enrollment and team messages use the SMTP settings, sender and language of the first email target. Only the recipient changes.
+2. In **Administration → Teams**, add or edit a team and enter one shared address in **Team email**. Use a plain address of up to 254 characters without a display name. Clear it to stop team messages. Assign hosts to the team in **Assets**.
+3. When an inventory or a full recheck finds new urgent issues, each affected team receives one message for that run. It lists all open urgent issues on its hosts, grouped by host, package and fixed version. **NEW** marks new CVEs. Fixed issues and active exceptions are excluded. There is no daily team digest.
+
+Check the earliest deadline and the recommended action for each upgrade. You may need to approve a plan, import a package, patch manually, enable the policy or consider mitigation. A rollout in progress needs no action. Failed team messages are retried. Check **Administration → Notifications** for delivery failures.
 
 ---
 
