@@ -150,8 +150,20 @@ install_app() {
   else
     dnf -y --setopt=install_weak_deps=False install "$pkg"
     src=$(rpm -q --qf '%{SOURCERPM}' "$pkg" | sed -E 's/-[^-]+-[^-]+\.src\.rpm$//')
+    # Packages of one source can have their own versions (npm 6.14.11 and
+    # nodejs 10.24.0 on RHEL 8), so each one moves to its build from the
+    # source RPM of the oldest $pkg.
+    local old_srpm want
+    old_srpm=$(dnf -q repoquery --qf '%{sourcerpm}' "$pkg-${old#0:}" | awk 'NR == 1')
+    [[ -n $old_srpm ]]
     while read -r name ver; do
-      if [[ $ver != "$old" ]]; then moves+=("$name-${old#0:}"); fi
+      want=$(dnf -q repoquery --available --qf '%{epoch}:%{version}-%{release} %{sourcerpm}' "$name" |
+        awk -v s="$old_srpm" '!found && $2 == s {sub(/^\(none\):/, "0:", $1); print $1; found = 1}')
+      if [[ -z $want ]]; then
+        echo "No build of $name from $old_srpm" >&2
+        exit 1
+      fi
+      if [[ $ver != "$want" ]]; then moves+=("$name-${want#0:}"); fi
     done < <(rpm -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE} %{SOURCERPM}\n' |
       awk -v s="$src" '{x=$3; sub(/-[^-]+-[^-]+\.src\.rpm$/, "", x)} x == s {print $1, $2}')
     if ((${#moves[@]})); then
