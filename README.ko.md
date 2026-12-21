@@ -26,22 +26,35 @@ Ubuntu 24.04에서 실제로 돌린 화면입니다(시간은 줄였습니다). 
 
 ## 설치
 
+scve는 배포 채널이 두 개입니다([버전과 채널](#버전과-채널) 참고). **아직 stable(정식) 버전이 없어서** 아래 명령은 **edge** 채널을 씁니다. 첫 정식 버전이 나오면 `edge` 대신 `stable`, `scve-edge.repo` 대신 `scve.repo`를 쓰세요.
+
 Debian / Ubuntu:
 
 ```sh
 curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt edge main" | sudo tee /etc/apt/sources.list.d/scve.list
 sudo apt update && sudo apt install scve
 ```
 
 RHEL / Rocky Linux / AlmaLinux:
 
 ```sh
-sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
+sudo curl -fsSL -o /etc/yum.repos.d/scve-edge.repo https://kwl3434.github.io/scve/scve-edge.repo
 sudo dnf install scve
 ```
 
 패키지는 `/usr/bin/scve`와 서비스 `scve-agent.service`, `scve-server.service`를 설치합니다. 서비스는 에이전트를 등록하거나 첫 관리자를 만들기 전까지 켜지지 않습니다. 회사에서는 `.deb`/`.rpm` 파일을 내부 저장소에 올려 두고, scve 자체도 다른 패키지처럼 배포·업데이트할 수 있습니다.
+
+## 버전과 채널
+
+[![stable](https://img.shields.io/endpoint?url=https%3A%2F%2Fkwl3434.github.io%2Fscve%2Fbadges%2Fstable.json)](https://github.com/kwl3434/scve/releases/latest) [![edge](https://img.shields.io/endpoint?url=https%3A%2F%2Fkwl3434.github.io%2Fscve%2Fbadges%2Fedge.json)](https://github.com/kwl3434/scve/releases)
+
+| 채널 | 버전 태그 | 들어가는 것 | apt | dnf |
+|---|---|---|---|---|
+| **stable**(정식) | `vX.Y.Z` (예: `v1.0.0`) | 정식 버전. 같은 정식 버전 줄에는 수정만 패치 버전(`v1.0.1`)으로 추가합니다. | `stable` | `scve.repo` |
+| **edge**(신규 기능) | `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` (예전 `-alpha.N`) | 새 기능을 준비되는 대로 먼저 냅니다. 정식 버전에 들어가기 전에 바뀔 수 있습니다. | `edge` | `scve-edge.repo` |
+
+버전 번호는 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다: 호환되지 않는 변경은 MAJOR, 새 기능은 MINOR, 수정은 PATCH. 1.0.0 전에는 MINOR 버전에서도 동작이 바뀔 수 있고, 그때는 릴리스 노트에 적습니다. [Releases](https://github.com/kwl3434/scve/releases)에서 정식 버전은 *Latest*, edge 버전은 *Pre-release*로 표시됩니다. 위 배지는 각 채널의 최신 버전을 항상 보여 줍니다.
 
 ## 내려받기
 
@@ -69,24 +82,11 @@ sudo dnf install scve
 - **패키지:** `.deb`를 만들어 GitHub Actions 실행 서버에 설치하고 제거
 - **컨테이너 안의 실제 배포판:** 아래 각 배포판을 새 GitHub Actions 실행 서버(Ubuntu, amd64)의 권한 있는 Docker 컨테이너에서 systemd와 함께 띄웁니다. 앱 6개를 **그 배포판 저장소에 있는 가장 옛 버전**으로 설치합니다: nginx, Apache(`apache2`/`httpd`), OpenSSL, curl, Java(Debian 12는 OpenJDK 17, 나머지는 21), Node.js(RHEL 계열 8·9는 가장 새 모듈 묶음 nodejs:26). 그다음 `scve doctor`, `scve db update`(그 배포판의 실제 OSV 자료), `scve scan`을 돌리고, 앱마다 `scve fix --plan`, 상태 검사를 건 `scve fix`(nginx·Apache는 서비스와 웹 페이지, 나머지는 명령 실행), 수동 `scve rollback --last`, 설치 뒤 일부러 실패하는 상태 검사로 일으킨 **자동 되돌리기**를 시험합니다. 두 되돌리기 모두 옛 버전과 정상 동작하는 앱을 되살려야 통과입니다.
 
-최근 결과:
+최근 결과입니다. `main`이 바뀔 때마다, 그리고 매주 한 번(scve가 그대로여도 저장소는 바뀌므로) 자동으로 갱신됩니다. 칸에 마우스를 올리면 버전이 보이고, [버전이 적힌 표](https://github.com/kwl3434/scve/blob/test-results/distros/results.md)와 [시험 실행 기록](https://github.com/kwl3434/scve/actions/workflows/distros.yml?query=branch%3Amain)도 볼 수 있습니다.
 
-| 배포판 | nginx | Apache | OpenSSL | curl | Java | Node.js |
-|---|---|---|---|---|---|---|
-| Debian 12 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Debian 13 | ✅ | ✅ | ✅ | – | ✅ | – |
-| Ubuntu 22.04 | ✅ | ✅ | ✅ | ✅ | – | ✅ |
-| Ubuntu 24.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
-| Ubuntu 26.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
-| AlmaLinux 8 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| AlmaLinux 9 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| AlmaLinux 10 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Rocky Linux 8 | – | ✅ | ✅ | ✅ | ✅ | ○ |
-| Rocky Linux 9 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
-| Rocky Linux 10 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
-| RHEL (UBI 9) | – | – | – | – | – | – |
+[![최근 배포판 시험 결과](https://raw.githubusercontent.com/kwl3434/scve/test-results/distros/results.svg)](https://github.com/kwl3434/scve/blob/test-results/distros/results.md)
 
-✅ 계획·패치·수동 되돌리기·자동 되돌리기 통과 · – 저장소에 버전이 하나뿐이라 패치할 것 없음 · ○ 새 버전은 있지만 OSV 자료에 설치된 버전의 보안 공지가 없어서, scve가 바르게 "고칠 것 없음"으로 판단
+✓ 계획·패치·수동 되돌리기·자동 되돌리기 통과 · – 저장소에 버전이 하나뿐이라 패치할 것 없음 · ○ 새 버전은 있지만 OSV 자료에 설치된 버전의 보안 공지가 없어서, scve가 바르게 "고칠 것 없음"으로 판단 · ✗ 실패
 
 이 시험으로 실제 버그를 찾아 고쳤습니다: AlmaLinux 8의 모듈 묶음(nginx:1.14와 1.22), RHEL 계열 Node.js 묶음(nodejs:26), 8 버전에서 dnf 되돌리기가 새 추천 패키지(openssl-pkcs11)를 깔던 문제. 자세한 내용: [배포판 시험](test/distros/README.md)
 

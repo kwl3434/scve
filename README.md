@@ -26,22 +26,35 @@ Dark theme: turning on the emergency stop (a banner appears on every page), a ro
 
 ## Install
 
+scve has two release channels (see [Versions and channels](#versions-and-channels)). **There is no stable release yet**, so the commands below use the **edge** channel. When the first stable version is out, use `stable` instead of `edge` and `scve.repo` instead of `scve-edge.repo`.
+
 Debian / Ubuntu:
 
 ```sh
 curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt edge main" | sudo tee /etc/apt/sources.list.d/scve.list
 sudo apt update && sudo apt install scve
 ```
 
 RHEL / Rocky Linux / AlmaLinux:
 
 ```sh
-sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
+sudo curl -fsSL -o /etc/yum.repos.d/scve-edge.repo https://kwl3434.github.io/scve/scve-edge.repo
 sudo dnf install scve
 ```
 
 The package installs `/usr/bin/scve` and the systemd units `scve-agent.service` and `scve-server.service` (not enabled until you enroll the agent or create the first admin). Companies can copy the `.deb`/`.rpm` into their own internal repository and let scve update itself like any other package.
+
+## Versions and channels
+
+[![stable](https://img.shields.io/endpoint?url=https%3A%2F%2Fkwl3434.github.io%2Fscve%2Fbadges%2Fstable.json)](https://github.com/kwl3434/scve/releases/latest) [![edge](https://img.shields.io/endpoint?url=https%3A%2F%2Fkwl3434.github.io%2Fscve%2Fbadges%2Fedge.json)](https://github.com/kwl3434/scve/releases)
+
+| Channel | Version tags | What it gets | apt | dnf |
+|---|---|---|---|---|
+| **stable** | `vX.Y.Z` (e.g. `v1.0.0`) | Official releases. Within a stable line only fixes are added, as patch versions (`v1.0.1`). | `stable` | `scve.repo` |
+| **edge** | `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` (earlier `-alpha.N`) | New features as soon as they are ready. They may still change before they reach stable. | `edge` | `scve-edge.repo` |
+
+Version numbers follow [Semantic Versioning](https://semver.org/): MAJOR for incompatible changes, MINOR for new features, PATCH for fixes. Before 1.0.0 a minor version may still change behavior; the release notes say so. On the [Releases](https://github.com/kwl3434/scve/releases) page, stable versions are marked *Latest* and edge versions *Pre-release*. The badges above always show the newest version of each channel.
 
 ## Download
 
@@ -69,24 +82,11 @@ Every pull request and every change to `main` runs:
 - **Packages:** the `.deb` is built, installed and removed on a GitHub Actions runner.
 - **Real distributions in containers:** each release below boots systemd in a privileged Docker container on a fresh GitHub Actions runner (Ubuntu, amd64). Six applications are installed at the **oldest version the release's repositories offer**: nginx, Apache (`apache2`/`httpd`), OpenSSL, curl, Java (OpenJDK 17 on Debian 12, 21 elsewhere) and Node.js (the newest module stream on RHEL-family 8 and 9, nodejs:26). Then `scve doctor`, `scve db update` (real OSV data for the release) and `scve scan` run, and for each application: `scve fix --plan`, `scve fix` with health checks (the service and its web page for nginx and Apache, a command for the others), a manual `scve rollback --last`, and an **automatic rollback** forced by a health check that fails after the install. Both rollbacks must restore the old version and a working application.
 
-Latest results:
+Latest results, updated automatically after every change to `main` and once a week (repositories change even when scve does not). Hover a cell for versions, or open the [table with versions](https://github.com/kwl3434/scve/blob/test-results/distros/results.md) and the [test runs](https://github.com/kwl3434/scve/actions/workflows/distros.yml?query=branch%3Amain):
 
-| Release | nginx | Apache | OpenSSL | curl | Java | Node.js |
-|---|---|---|---|---|---|---|
-| Debian 12 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Debian 13 | ✅ | ✅ | ✅ | – | ✅ | – |
-| Ubuntu 22.04 | ✅ | ✅ | ✅ | ✅ | – | ✅ |
-| Ubuntu 24.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
-| Ubuntu 26.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
-| AlmaLinux 8 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| AlmaLinux 9 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| AlmaLinux 10 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Rocky Linux 8 | – | ✅ | ✅ | ✅ | ✅ | ○ |
-| Rocky Linux 9 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
-| Rocky Linux 10 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
-| RHEL (UBI 9) | – | – | – | – | – | – |
+[![Latest distribution test results](https://raw.githubusercontent.com/kwl3434/scve/test-results/distros/results.svg)](https://github.com/kwl3434/scve/blob/test-results/distros/results.md)
 
-✅ planned, patched, rolled back by hand and rolled back automatically · – the repositories offer only one version, nothing to patch · ○ newer versions exist, but the OSV data has no advisory for the installed version, so scve correctly has nothing to fix.
+✓ planned, patched, rolled back by hand and rolled back automatically · – the repositories offer only one version, nothing to patch · ○ newer versions exist, but the OSV data has no advisory for the installed version, so scve correctly has nothing to fix · ✗ failed.
 
 These tests have already found and fixed real bugs: module streams on AlmaLinux 8 (nginx:1.14 vs 1.22) and RHEL-family Node.js (nodejs:26), and a dnf rollback that pulled in a new weak dependency (openssl-pkcs11 on 8). Details: [distribution tests](test/distros/README.md).
 
