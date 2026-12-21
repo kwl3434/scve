@@ -95,4 +95,15 @@ sudo apt update && sudo apt install scve</pre>
 sudo dnf install scve</pre>
 <p>Key fingerprint: <code>$fpr</code> · <a href="https://github.com/kwl3434/scve">github.com/kwl3434/scve</a></p>
 HTML
+# Badges for the README: the newest version in each channel
+# (https://shields.io/badges/endpoint-badge).
+mkdir -p "$repo/badges"
+for ch in stable edge; do
+  latest=$(for f in "$repo/apt/pool/$ch"/*_amd64.deb; do
+    [ -e "$f" ] && dpkg-deb -f "$f" Version
+  done | sort -V | tail -n1 | tr '~' '-')
+  if [ -n "$latest" ]; then message="v$latest"; color=$([ "$ch" = stable ] && echo 2ea043 || echo orange)
+  else message="none yet"; color=lightgrey; fi
+  printf '{"schemaVersion":1,"label":"%s","message":"%s","color":"%s"}\n' "$ch" "$message" "$color" > "$repo/badges/$ch.json"
+done
 touch "$repo/.nojekyll"
