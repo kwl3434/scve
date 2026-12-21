@@ -1,0 +1,57 @@
+name: edge
+
+# Every merge to main that changes scve itself publishes the next edge
+# version (vX.Y.Z-beta.N, packaging/next-edge.sh). Changes to documents and
+# tests only do not. Stable versions stay manual: push a tag vX.Y.Z.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cmd/**'
+      - 'internal/**'
+      - 'api/**'
+      - 'web/**'
+      - 'packaging/**'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: edge-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Next edge version
+        id: next
+        run: |
+          set -eu
+          if git tag --points-at HEAD | grep -q '^v'; then
+            echo "This commit is already released: $(git tag --points-at HEAD | tr '\n' ' ')"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag=$(sh packaging/next-edge.sh)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Next edge version: $tag" >> "$GITHUB_STEP_SUMMARY"
+      # A tag pushed with the workflow token does not start other workflows,
+      # so start the release workflow for the tag explicitly.
+      - name: Tag and release
+        if: steps.next.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          set -eu
+          git tag "$TAG"
+          git push -q origin "$TAG"
+          gh workflow run release.yml --ref "$TAG"
