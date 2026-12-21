@@ -2,11 +2,13 @@
 
 [English](README.md) · **한국어** · [日本語](README.ja.md)
 
+[![ci](https://github.com/kwl3434/scve/actions/workflows/ci.yml/badge.svg)](https://github.com/kwl3434/scve/actions/workflows/ci.yml) [![Linux distributions](https://github.com/kwl3434/scve/actions/workflows/distros.yml/badge.svg)](https://github.com/kwl3434/scve/actions/workflows/distros.yml)
+
 # scve
 
 scve는 리눅스 서버에서 취약한 패키지를 찾아 얼마나 급한지 순서를 매기고, 서버가 이미 쓰는 저장소에서 고친 버전을 설치합니다. 패치 뒤 서비스가 멈추면 스스로 이전 버전으로 되돌립니다.
 
-> **상태: 개발 초기.** 취약점 찾기, 관리 서버, 단일 서버 패치와 되돌리기, 단계별 배포는 동작하며 Ubuntu 24.04와 AlmaLinux 9 시험용 서버에서 확인했지만 **운영 서버에서는 아직 써 보지 않았습니다.** 아직 운영 서버에는 쓰지 마세요.
+> **상태: 개발 초기.** 취약점 찾기, 관리 서버, 단일 서버 패치와 되돌리기, 단계별 배포가 동작합니다. 패치와 두 가지 되돌리기(수동·자동)는 변경이 있을 때마다 아래 지원 배포판의 컨테이너에서 자동으로 시험하고, 실제 Ubuntu 24.04·AlmaLinux 9 시험용 서버에서도 확인했습니다(서버 3대 단계별 배포 포함). **운영 서버에서는 아직 써 보지 않았습니다.** 아직 운영 서버에는 쓰지 마세요.
 
 ## 데모
 
@@ -49,13 +51,55 @@ sudo dnf install scve
 
 - **찾기** — 설치된 패키지(dpkg, rpm, CycloneDX SBOM)를 읽어 OSV 취약점 정보와 맞춰 봅니다.
 - **순위 매기기** — CISA KEV(실제 공격에 쓰이는지)와 FIRST EPSS(공격될 확률)로 *긴급*, *높음*, *보통*과 조치 기한을 정합니다.
-- **패치** — apt나 dnf/yum으로 고친 버전을 설치합니다. 내부 저장소를 먼저 쓰고, 외부 공식 저장소는 서버가 닿을 수 있고 허용한 경우에만 씁니다.
+- **패치** — apt나 dnf/yum으로 고친 버전을 설치합니다. 내부 저장소를 먼저 쓰고, 외부 공식 저장소는 서버가 닿을 수 있고 허용한 경우에만 씁니다. 취약점을 고치는 가장 낮은 버전을 고릅니다. 저장소에 모든 수정 버전이 없으면 닿을 수 있는 가장 높은 수정 버전까지 설치하고, 나머지는 저장소에 들여와야 한다고 알려 줍니다.
 - **되돌리기** — 패치 전후로 서비스를 검사합니다(systemd 상태, 포트, HTTP, 직접 정한 명령). 검사에 실패하면 이전 버전으로 되돌립니다. 데이터베이스처럼 데이터를 가진 서버는 자동으로 되돌리지 않고 사람이 보도록 표시합니다.
 - **관리** — 보안 담당자용 웹 관리 화면(한국어, 영어, 일본어)과 서버마다 설치하는 에이전트. 관리 서버가 각 서버에 임의 명령을 실행시킬 수는 없습니다.
 - **단계별 배포와 승인** — 우선순위와 그룹별로 패치 정책을 정하고, 계획을 승인하거나 시작 시각을 예약한 뒤 작업 허용 시간 안에서 서명된 작업을 단계별(카나리 → 10% → 50% → 전체)로 배포합니다. 한 대라도 실패하면 배포를 멈추고 자동 롤백 후 보류하며, 긴급 중지로 새 작업을 즉시 멈출 수 있습니다. 서버마다 패치 허용을 직접 켜야 동작합니다.
 - **폐쇄망** — 취약점 정보를 내려받는 대신 파일로 가져올 수 있습니다.
 
-지원: Debian, Ubuntu, RHEL, Rocky Linux, AlmaLinux
+## 지원 배포판과 검증 환경
+
+지원: Debian 12·13, Ubuntu 22.04·24.04·26.04, RHEL·AlmaLinux·Rocky Linux 8·9·10 (amd64·arm64 바이너리 제공, 시험은 amd64). Fedora, Oracle Linux 같은 다른 배포판은 `scve doctor`와 `scve scan`이 이유를 알려 주고 거부합니다.
+
+### 변경마다 자동으로 하는 시험
+
+모든 풀 리퀘스트와 `main` 변경마다 다음을 실행합니다.
+
+- **단위 테스트**(`go vet`, `go test`)와 관리 화면 테스트, 리눅스 arm64 빌드
+- **패키지:** `.deb`를 만들어 GitHub Actions 실행 서버에 설치하고 제거
+- **컨테이너 안의 실제 배포판:** 아래 각 배포판을 새 GitHub Actions 실행 서버(Ubuntu, amd64)의 권한 있는 Docker 컨테이너에서 systemd와 함께 띄웁니다. 앱 6개를 **그 배포판 저장소에 있는 가장 옛 버전**으로 설치합니다: nginx, Apache(`apache2`/`httpd`), OpenSSL, curl, Java(Debian 12는 OpenJDK 17, 나머지는 21), Node.js(RHEL 계열 8·9는 가장 새 모듈 묶음 nodejs:26). 그다음 `scve doctor`, `scve db update`(그 배포판의 실제 OSV 자료), `scve scan`을 돌리고, 앱마다 `scve fix --plan`, 상태 검사를 건 `scve fix`(nginx·Apache는 서비스와 웹 페이지, 나머지는 명령 실행), 수동 `scve rollback --last`, 설치 뒤 일부러 실패하는 상태 검사로 일으킨 **자동 되돌리기**를 시험합니다. 두 되돌리기 모두 옛 버전과 정상 동작하는 앱을 되살려야 통과입니다.
+
+최근 결과:
+
+| 배포판 | nginx | Apache | OpenSSL | curl | Java | Node.js |
+|---|---|---|---|---|---|---|
+| Debian 12 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Debian 13 | ✅ | ✅ | ✅ | – | ✅ | – |
+| Ubuntu 22.04 | ✅ | ✅ | ✅ | ✅ | – | ✅ |
+| Ubuntu 24.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
+| Ubuntu 26.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
+| AlmaLinux 8 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| AlmaLinux 9 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| AlmaLinux 10 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Rocky Linux 8 | – | ✅ | ✅ | ✅ | ✅ | ○ |
+| Rocky Linux 9 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
+| Rocky Linux 10 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
+| RHEL (UBI 9) | – | – | – | – | – | – |
+
+✅ 계획·패치·수동 되돌리기·자동 되돌리기 통과 · – 저장소에 버전이 하나뿐이라 패치할 것 없음 · ○ 새 버전은 있지만 OSV 자료에 설치된 버전의 보안 공지가 없어서, scve가 바르게 "고칠 것 없음"으로 판단
+
+이 시험으로 실제 버그를 찾아 고쳤습니다: AlmaLinux 8의 모듈 묶음(nginx:1.14와 1.22), RHEL 계열 Node.js 묶음(nodejs:26), 8 버전에서 dnf 되돌리기가 새 추천 패키지(openssl-pkcs11)를 깔던 문제. 자세한 내용: [배포판 시험](test/distros/README.md)
+
+### 실제 서버 시험
+
+WSL 2 리눅스 서버(Windows 11)에서:
+
+- Ubuntu 24.04·AlmaLinux 9: nginx 패치, 수동 되돌리기, 상태 검사 실패 뒤 자동 되돌리기
+- 관리 서버로 3대 단계별 배포(Ubuntu 24.04 2대, AlmaLinux 9 1대): 카나리 단계 뒤 다음 단계, 여러 대 동시 진행, 상태 검사 실패 시 그 서버 되돌림·배포 멈춤·보류
+- nginx 수정 버전이 대부분 빠진 저장소를 쓰는 Rocky Linux 9.8: 닿을 수 있는 가장 높은 수정 버전까지 패치하고 나머지는 저장소 반입 필요로 알림, 수동·자동 되돌리기
+- 서명된 apt·dnf 저장소에서 Ubuntu·AlmaLinux에 scve 설치
+
+아직 시험하지 않은 것: 운영 서버, 구독한 RHEL 서버, arm64 서버, SUSE, Windows 서버(패치는 리눅스에서만 동작)
 
 ## 빌드
 
