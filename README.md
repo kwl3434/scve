@@ -10,7 +10,7 @@ scve finds vulnerable packages on Linux servers, ranks how urgent each one is, i
 
 > **Status:** finding vulnerabilities, the manager server, patching with automatic rollback, and staged rollouts are complete and **thoroughly tested**. Every change is tested on 12 Linux releases with 6 real applications (nginx, Apache, OpenSSL, curl, Java, Node.js): patch, manual rollback and automatic rollback after a failed health check. Staged rollouts across several hosts were tested on real Linux hosts. See [how scve is tested](#supported-linux-releases-and-how-scve-is-tested).
 >
-> **Installing scve on production servers? We can help** with installation, health checks and the first rollouts: [open an issue](https://github.com/kwl3434/scve/issues/new).
+> **Installing scve on production servers? We can help** with installation, health checks and the first rollouts: [open an issue](https://github.com/kwl3434/scve/issues/new?template=1-install-support.yml).
 
 ## Demo
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability in scve
+    url: https://github.com/kwl3434/scve/security/advisories/new
+    about: Please report security problems privately here, not in a public issue. / 보안 취약점은 공개 이슈 대신 여기로 비공개 신고해 주세요. / セキュリティ上の問題は公開 Issue ではなくこちらから非公開で報告してください。
+  - name: User manual
+    url: https://github.com/kwl3434/scve/blob/main/docs/manual/en/README.md
+    about: Install, manager, staged rollouts and troubleshooting. / 사용 설명서 / 利用マニュアル
