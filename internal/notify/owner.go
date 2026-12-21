@@ -62,45 +62,55 @@ func argument(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// minute shows a stored timestamp the way the manager screens do.
+func minute(s string) string {
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC().Format(minuteLayout)
+	}
+	return s
+}
+
+const minuteLayout = "2006-01-02 15:04 UTC"
+
 func (p Enrollment) compose(lang string) string {
-	warning, patch := "Single use. Expires at %s (UTC). Do not forward this email. Delete it after use.",
+	warning, patch := "Single use. Expires at %s. Do not forward this email. Delete it after use.",
 		"Patching stays off unless root on the host adds --allow-patch to the enrollment command."
 	switch lang {
 	case "ko":
-		warning = "한 번만 사용할 수 있으며 %s (UTC)에 만료됩니다. 이 메일을 전달하지 말고 사용 후 삭제하세요."
+		warning = "한 번만 사용할 수 있으며 %s에 만료됩니다. 이 메일을 전달하지 말고 사용 후 삭제하세요."
 		patch = "서버의 root 사용자가 등록 명령에 --allow-patch를 추가해야 패치를 허용합니다."
 	case "ja":
-		warning = "使用は1回限りで、%s（UTC）に失効します。このメールは転送せず、使用後に削除してください。"
+		warning = "使用は1回限りで、%s に失効します。このメールは転送せず、使用後に削除してください。"
 		patch = "ホストの root が登録コマンドに --allow-patch を追加した場合のみ、パッチ適用を許可します。"
 	}
 	cmd := "sudo scve agent enroll --server " + argument(p.Server) + " --token " + argument(p.Token) + " --fingerprint " + p.Fingerprint
 	if p.Group != "" {
 		cmd += " --group " + argument(p.Group)
 	}
-	return fmt.Sprintf(warning, p.Expires) + "\n\n" + cmd +
+	return fmt.Sprintf(warning, minute(p.Expires)) + "\n\n" + cmd +
 		"\nsudo systemctl enable --now scve-agent\nsudo scve agent status\n\n" + patch
 }
 
 type reportText struct {
-	counts, group, due, yes, no                string
+	counts, group, due, todo, yes, no          string
 	approve, running, importFix, noFix, manual string
 }
 
 var reportTexts = map[string]reportText{
 	"en": {
-		"Hosts: %d · Urgent rows: %d · New rows: %d", "Group", "Due", "yes", "no",
+		"Hosts: %d · Urgent rows: %d · New rows: %d", "Group", "Due", "To do", "yes", "no",
 		"approve plan #%s in Approvals", "rollout in progress (plan #%s), no action needed",
 		"import %s %s into the internal repository", "no fix yet: consider an exception or mitigation",
 		"patch manually or enable the policy",
 	},
 	"ko": {
-		"서버 %d대 · 긴급 조치 %d건 · 신규 %d건", "그룹", "기한", "예", "아니요",
+		"서버 %d대 · 긴급 조치 %d건 · 신규 %d건", "그룹", "기한", "할 일", "예", "아니요",
 		"승인 화면에서 #%s 계획을 승인하세요", "계획 #%s 배포 중입니다. 추가 조치는 필요 없습니다",
 		"%s %s 버전을 내부 저장소로 반입하세요", "수정 버전이 아직 없습니다. 예외 등록이나 완화 조치를 검토하세요",
 		"직접 패치하거나 패치 정책을 켜세요",
 	},
 	"ja": {
-		"ホスト %d台 · 緊急対応 %d件 · 新規 %d件", "グループ", "期限", "はい", "いいえ",
+		"ホスト %d台 · 緊急対応 %d件 · 新規 %d件", "グループ", "期限", "対応", "はい", "いいえ",
 		"承認画面で計画 #%s を承認してください", "計画 #%s を展開中です。追加の対応は不要です",
 		"%s %s を内部リポジトリに取り込んでください", "修正版がありません。例外登録または緩和策を検討してください",
 		"手動でパッチを適用するか、ポリシーを有効にしてください",
@@ -136,11 +146,18 @@ func (p UrgentReport) compose(lang string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, t.counts, len(hosts), len(p.Rows), fresh)
 	if p.Server != "" {
-		fmt.Fprintf(&b, "\n%s/#/today", strings.TrimRight(p.Server, "/"))
+		fmt.Fprintf(&b, "\n%s/today", strings.TrimRight(p.Server, "/"))
 	}
-	// Inventory fields are supplied by agents. Keep each item on one line.
+	// Inventory fields are supplied by agents. Keep each on its own line.
 	clean := strings.NewReplacer("\r", " ", "\n", " ", "\t", " ")
-	for _, r := range p.Rows {
+	line := func(prefix, format string, args ...any) {
+		b.WriteString("\n" + prefix + clean.Replace(fmt.Sprintf(format, args...)))
+	}
+	for i, r := range p.Rows {
+		if i == 0 || r.HostID != p.Rows[i-1].HostID {
+			b.WriteString("\n")
+			line("", "[%s] %s: %s", r.Host, t.group, cmp.Or(r.Group, "—"))
+		}
 		kev := t.no
 		if r.KEV {
 			kev = t.yes
@@ -152,10 +169,9 @@ func (p UrgentReport) compose(lang string) string {
 			}
 			ids = "NEW " + strings.Join(r.NewCVEs, ", NEW ") + ids
 		}
-		line := fmt.Sprintf("%s (%s: %s) · %s %s → %s · %s · KEV: %s · %s: %s · %s",
-			r.Host, t.group, cmp.Or(r.Group, "—"), r.Package, r.Installed, cmp.Or(r.Fixed, "—"),
-			ids, kev, t.due, r.Due.UTC().Format(time.RFC3339), r.action(t))
-		b.WriteString("\n\n" + clean.Replace(line))
+		line("- ", "%s %s → %s", r.Package, r.Installed, cmp.Or(r.Fixed, "—"))
+		line("  ", "%s · KEV: %s · %s: %s", ids, kev, t.due, r.Due.UTC().Format(minuteLayout))
+		line("  ", "%s: %s", t.todo, r.action(t))
 	}
 	return b.String()
 }
