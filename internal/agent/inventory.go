@@ -66,16 +66,16 @@ type Offer struct {
 }
 
 type Payload struct {
-	Schema      string      `json:"schema"`
-	Host        Host        `json:"host"`
-	Packages    []Package   `json:"packages"`
-	Repos       []repo.Repo `json:"repos"`
-	Offers      []Offer     `json:"offers"`
-	Patch       *PatchInfo  `json:"patch,omitempty"`
+	Schema   string      `json:"schema"`
+	Host     Host        `json:"host"`
+	Packages []Package   `json:"packages"`
+	Repos    []repo.Repo `json:"repos"`
+	Offers   []Offer     `json:"offers"`
+	Patch    *PatchInfo  `json:"patch,omitempty"`
 	// AutoUpdates is always sent: [] means no other updater is active,
 	// ["unknown"] that it could not be determined. The server treats an
 	// omitted or null field (older agents) as unknown.
-	AutoUpdates []string    `json:"auto_updates"`
+	AutoUpdates []string `json:"auto_updates"`
 }
 
 // PatchInfo is the M3b "patch" part of the inventory. AllowPatch comes only

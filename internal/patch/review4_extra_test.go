@@ -233,7 +233,7 @@ func TestReview4Extra_74_EffectiveReposWorkEndToEnd(t *testing.T) {
 			version: "dnf5 version 5.2.6.2\n",
 			wantID:  "public",
 			files: map[string]string{
-				"etc/yum.repos.d/public.repo":              publicFile,
+				"etc/yum.repos.d/public.repo":               publicFile,
 				"etc/dnf/repos.override.d/50-internal.repo": "[public]\nbaseurl=" + corpURL + "\n",
 			},
 			dumpText: "======== \"public\" repository configuration: ========\nbaseurl = " + corpURL + "\nenabled = 1\ngpgcheck = 1\ngpgkey = file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9\n\n",
@@ -367,13 +367,13 @@ type partialFetchPM struct {
 	onFirstSave func(file string)
 }
 
-func (p *partialFetchPM) Name() string                                          { return "apt" }
-func (p *partialFetchPM) Installed(context.Context) ([]Pkg, error)              { return nil, nil }
-func (p *partialFetchPM) Holds(context.Context) ([]string, error)               { return nil, nil }
-func (p *partialFetchPM) Refresh(context.Context, Sources) error                { return nil }
+func (p *partialFetchPM) Name() string                                           { return "apt" }
+func (p *partialFetchPM) Installed(context.Context) ([]Pkg, error)               { return nil, nil }
+func (p *partialFetchPM) Holds(context.Context) ([]string, error)                { return nil, nil }
+func (p *partialFetchPM) Refresh(context.Context, Sources) error                 { return nil }
 func (p *partialFetchPM) Plan(context.Context, Sources, []Pkg) ([]Change, error) { return nil, nil }
-func (p *partialFetchPM) Install(context.Context, Sources, []Pkg) error         { return nil }
-func (p *partialFetchPM) Restore(context.Context, []string, []Pkg) error        { return nil }
+func (p *partialFetchPM) Install(context.Context, Sources, []Pkg) error          { return nil }
+func (p *partialFetchPM) Restore(context.Context, []string, []Pkg) error         { return nil }
 
 func (p *partialFetchPM) Fetch(ctx context.Context, dir string, pkgs []Pkg) ([]string, []Pkg, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {

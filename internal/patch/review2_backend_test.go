@@ -838,7 +838,9 @@ func repoOps() []repoOp {
 			_, err := pm.Plan(context.Background(), s, targets)
 			return err
 		}},
-		{"Install", func(pm patch.PackageManager, s patch.Sources) error { return pm.Install(context.Background(), s, targets) }},
+		{"Install", func(pm patch.PackageManager, s patch.Sources) error {
+			return pm.Install(context.Background(), s, targets)
+		}},
 	}
 }
 
@@ -883,7 +885,7 @@ func TestReview2_44_Dnf5ConfigManagerOverridesAreHonoured(t *testing.T) {
 			t.Run(c.name+"/"+op.name, func(t *testing.T) {
 				root := t.TempDir()
 				writeTree(t, root, map[string]string{
-					"etc/yum.repos.d/corp.repo":                          repoFile,
+					"etc/yum.repos.d/corp.repo":                       repoFile,
 					"etc/dnf/repos.override.d/99-config_manager.repo": c.override,
 				})
 				run := &r2Runner{dnfVersion: dnf5Version, root: root}
@@ -961,7 +963,9 @@ func TestReview2_46_InternalOnlyFollowsNoRedirectsOrMirrorLists(t *testing.T) {
 			do   func(pm patch.PackageManager, s patch.Sources) error
 		}{
 			{"Refresh", func(pm patch.PackageManager, s patch.Sources) error { return pm.Refresh(context.Background(), s) }},
-			{"Install", func(pm patch.PackageManager, s patch.Sources) error { return pm.Install(context.Background(), s, targets) }},
+			{"Install", func(pm patch.PackageManager, s patch.Sources) error {
+				return pm.Install(context.Background(), s, targets)
+			}},
 		} {
 			t.Run(op.name, func(t *testing.T) {
 				run := &reviewRunner{}
@@ -1021,9 +1025,9 @@ func TestReview2_47_AptUsesOnlyFilesAptReads(t *testing.T) {
 					text = "Types: deb\nURIs: http://mirror-old.corp/ubuntu\nSuites: jammy-security\nComponents: main\n"
 				}
 				writeTree(t, root, map[string]string{
-					"etc/apt/sources.list":              "deb http://security.ubuntu.com/ubuntu jammy-security main\n",
-					"etc/apt/sources.list.d/corp.list":  "deb http://mirror.corp/ubuntu jammy-security main\n",
-					"etc/apt/sources.list.d/" + file: text,
+					"etc/apt/sources.list":             "deb http://security.ubuntu.com/ubuntu jammy-security main\n",
+					"etc/apt/sources.list.d/corp.list": "deb http://mirror.corp/ubuntu jammy-security main\n",
+					"etc/apt/sources.list.d/" + file:   text,
 				})
 				old := repo.Repo{Kind: "apt", URL: "http://mirror-old.corp/ubuntu", Suite: "jammy-security", Components: []string{"main"},
 					Enabled: true, Location: "internal", File: "etc/apt/sources.list.d/" + file}
