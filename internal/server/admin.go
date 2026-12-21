@@ -94,7 +94,7 @@ func (q *request) admin(base string) any {
 		case "settings":
 			return q.preferences()
 		case "teams":
-			return objects(q.rows("SELECT id,name FROM teams ORDER BY id"), "id")
+			return objects(q.rows("SELECT id,name,email FROM teams ORDER BY id"), "id")
 		case "tokens":
 			return objects(q.rows("SELECT id,kind,scope,group_name AS 'group',host_id,created_by,expires_at,last_used FROM tokens ORDER BY id"), "id", "host_id", "created_by")
 		case "users":
@@ -147,13 +147,14 @@ func (q *request) admin(base string) any {
 				Kind    string     `json:"kind"`
 				Scope   string     `json:"scope"`
 				Group   string     `json:"group"`
+				Email   string     `json:"email"`
 				Expires *time.Time `json:"expires_at"`
 			}
 			q.decode(&b)
 			if b.Kind == "enroll" {
-				return q.issue("enroll", "agent", b.Group, stamp(q.now.Add(24*time.Hour)))
+				return q.newEnrollment(b.Group, q.ownerAddress(b.Email))
 			}
-			if b.Kind != "api" || !slices.Contains([]string{"read", "act"}, b.Scope) {
+			if b.Email != "" || b.Kind != "api" || !slices.Contains([]string{"read", "act"}, b.Scope) {
 				fail(400)
 			}
 			var exp any
@@ -166,23 +167,35 @@ func (q *request) admin(base string) any {
 			return q.issue("api", b.Scope, "", exp)
 		case "teams":
 			var b struct {
-				Name string `json:"name"`
+				Name  string `json:"name"`
+				Email string `json:"email"`
+			}
+			var old row
+			if id != "" {
+				old = q.one("SELECT name,email FROM teams WHERE id=?", id)
+				if old == nil {
+					fail(404)
+				}
+				b.Name, b.Email = old["name"], old["email"]
 			}
 			q.decode(&b)
+			b.Email = q.ownerAddress(b.Email)
 			if strings.TrimSpace(b.Name) == "" {
 				fail(400)
 			}
 			if q.one("SELECT id FROM teams WHERE name=? AND id<>?", b.Name, id) != nil {
 				fail(409)
 			}
+			teamID := number(id)
 			if id == "" {
-				return object{"id": q.exec("INSERT INTO teams(name) VALUES(?)", b.Name), "name": b.Name}
+				teamID = q.exec("INSERT INTO teams(name,email) VALUES(?,?)", b.Name, b.Email)
+			} else {
+				q.exec("UPDATE teams SET name=?,email=? WHERE id=?", b.Name, b.Email, id)
 			}
-			if q.one("SELECT id FROM teams WHERE id=?", id) == nil {
-				fail(404)
+			if old["email"] != b.Email {
+				q.auditDetail = object{"id": teamID, "email": b.Email}
 			}
-			q.exec("UPDATE teams SET name=? WHERE id=?", b.Name, id)
-			return object{"id": number(id), "name": b.Name}
+			return object{"id": teamID, "name": b.Name, "email": b.Email}
 		case "users":
 			return q.user()
 		}

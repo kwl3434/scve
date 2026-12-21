@@ -132,6 +132,9 @@ type request struct {
 	afterCommit                             func()
 	importEcosystems                        []string
 	auditDetail                             object
+	errorCode                               string
+	pendingMail                             *enrollmentMail
+	newUrgent                               []urgentKey
 }
 
 type failure int
@@ -181,6 +184,9 @@ func (s *Server) transaction(ctx context.Context, fn func(*request)) (err error)
 	}()
 	q := &request{Server: s, tx: tx, now: s.Now().UTC(), status: 200}
 	fn(q)
+	if len(q.newUrgent) != 0 {
+		q.queueOwnerMail()
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -354,6 +360,11 @@ func (s *Server) Handler() http.Handler {
 		}
 		req, result, err := s.dispatch(r, path, upload)
 		if err != nil {
+			if req != nil && req.errorCode != "" {
+				w.WriteHeader(statusCode(err))
+				json.NewEncoder(w).Encode(object{"error": req.errorCode})
+				return
+			}
 			apiError(w, statusCode(err))
 			return
 		}
@@ -399,6 +410,9 @@ func (s *Server) dispatch(r *http.Request, path, upload string) (*request, any, 
 	})
 	if err == nil && upload != "" {
 		err = req.importArchive(upload)
+	}
+	if err == nil && req.pendingMail != nil {
+		err = req.sendEnrollment()
 	}
 	return req, result, err
 }

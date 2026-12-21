@@ -11,9 +11,10 @@ import (
 	"github.com/kwl3434/scve/internal/notify"
 )
 
-func (q *request) enqueue(i int, e notify.Event) {
-	q.exec("INSERT INTO deliveries(target,event) VALUES(?,?)", i, jsonText(e))
+func (q *request) enqueue(i int, e notify.Event) int64 {
+	id := q.exec("INSERT INTO deliveries(target,event) VALUES(?,?)", i, jsonText(e))
 	q.queued = true
+	return id
 }
 
 func (q *request) queue(kind string, f finding) {
@@ -169,9 +170,16 @@ func (s *Server) deliver() {
 				attempts = number(r["attempts"])
 				target = q.settings().Targets[number(r["target"])]
 				check(json.Unmarshal([]byte(r["event"]), &event))
+				if event.Kind == notify.UrgentKind && !q.prepareOwnerMail(id, &target, &event) {
+					q.exec("DELETE FROM deliveries WHERE id=?", id)
+					target = notify.Target{}
+				}
 			})
 			if err != nil || id == "" {
 				break
+			}
+			if target.Kind == "" {
+				continue
 			}
 			ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 			deliveryErr := s.Notifier.Send(ctx, target, event)
