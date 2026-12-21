@@ -40,54 +40,23 @@ case "$1" in
   *) echo 'Expected supported or unsupported' >&2; exit 1 ;;
 esac
 
-step=nginx
-old='' new=''
+# Applications to test, in this order. Override with SCVE_APPS for a
+# local run, e.g. SCVE_APPS="nginx curl".
+read -ra apps <<< "${SCVE_APPS:-nginx apache openssl curl java}"
+failed=()
+
+# Debian packages start their services on install. Keep them stopped until
+# each app is configured, so nginx and apache do not race for port 80.
 if command -v apt-get >/dev/null; then
-  apt-cache madison nginx | awk -F'|' '/ Packages[[:space:]]*$/ {gsub(/ /,"",$2); print $2}' > /results/versions
-  # madison lists binary versions in descending Debian version order.
-  new=$(head -n1 /results/versions)
-  old=$(tail -n1 /results/versions)
-  if [[ -n $old ]]; then
-    # Discover the distro's split packages (e.g. nginx-core on Jammy).
-    apt-get install -y --no-install-recommends "nginx=$new"
-    dpkg-query -W -f='${binary:Package} ${source:Package}\n' |
-      awk '$2 == "nginx" {print $1}' > /results/nginx-packages
-    pins=()
-    while read -r pkg; do pins+=("$pkg=$old"); done < /results/nginx-packages
-    apt-get install -y --allow-downgrades --no-install-recommends "${pins[@]}"
-  fi
-else
-  # repoquery succeeds with no rows for an absent package. Repository
-  # errors must fail the job, including mirrors DNF would normally skip.
-  dnf -q --setopt='*.skip_if_unavailable=False' repoquery --available \
-    --arch=x86_64 --qf '%{name} %{epoch}:%{version}-%{release}' nginx |
-    awk '$1 == "nginx" {sub(/^\(none\):/, "0:", $2); print $2}' | sort -Vu > /results/versions
-  old=$(head -n1 /results/versions)
-  new=$(tail -n1 /results/versions)
-  if [[ -n $old ]]; then
-    if [[ $old != "$new" ]]; then
-      dnf -y install dnf-plugins-core  # scve uses dnf download for rollback
-    fi
-    dnf -y --setopt=install_weak_deps=False install "nginx-$old"
-  fi
+  if [[ -e /usr/sbin/policy-rc.d ]]; then mv /usr/sbin/policy-rc.d /run/policy-rc.d.image; fi
+  printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+  chmod 755 /usr/sbin/policy-rc.d
 fi
-
-check_nginx() {
-  local actual
-  actual=$(bash /src/test/distros/nginx-version.sh)
-  echo "nginx $actual (expected $1)"
-  [[ $actual == "$1" ]]
-  systemctl is-active --quiet nginx.service
-  curl -fsS --max-time 5 http://127.0.0.1/ -o /dev/null
-}
-
-if [[ -n $old ]]; then
-  systemctl restart nginx.service
-  check_nginx "$old"
-  result "installed $old (newest $new)"
-else
-  result 'not in enabled repositories'
-fi
+for app in "${apps[@]}"; do
+  bash /src/test/distros/app.sh install "$app" > "/results/$app-install.log" 2>&1 || failed+=("$app")
+done
+rm -f /usr/sbin/policy-rc.d
+if [[ -e /run/policy-rc.d.image ]]; then mv /run/policy-rc.d.image /usr/sbin/policy-rc.d; fi
 
 # The fresh container has no vulnerability data yet. Only this FAIL is
 # expected, and after db update even that failure must disappear.
@@ -110,43 +79,13 @@ step=scan
 run_scve 0 scan
 result passed
 
-step=patch
-if [[ -z $old ]]; then
-  result 'skipped (nginx unavailable in enabled repositories)'
-  exit 0
-elif [[ $old == "$new" ]]; then
-  result "skipped (only nginx $old available)"
-  exit 0
+for app in "${apps[@]}"; do
+  if [[ " ${failed[*]} " == *" $app "* ]]; then continue; fi
+  bash /src/test/distros/app.sh patch "$app" > "/results/$app-patch.log" 2>&1 || failed+=("$app")
+done
+
+step=apps
+if ((${#failed[@]})); then
+  echo "Failed: ${failed[*]}. See <app>-install.log, <app>-patch.log and the other <app>-*.log files." >&2
+  exit 1
 fi
-
-mkdir -p /etc/scve
-cat > /etc/scve/checks.json <<'JSON'
-{"checks":[{"kind":"unit","unit":"nginx.service"},{"kind":"http","url":"http://127.0.0.1/"}]}
-JSON
-step=plan
-run_scve 0 fix --plan --package nginx
-check_nginx "$old"
-result passed
-step=fix
-run_scve 0 fix --yes --package nginx --soak 20s
-check_nginx "$new"
-result "passed ($new)"
-
-# Successful manual rollback and successful automatic rollback both exit 4.
-step=rollback
-run_scve 4 rollback --last --yes
-check_nginx "$old"
-result "passed ($old)"
-
-# Pass before installation and after restoration. Record the version seen
-# by the command to distinguish this rollback from an installation error.
-step=automatic-rollback
-printf '%s\n' "$old" > /run/nginx-before
-cat > /etc/scve/checks.json <<'JSON'
-{"checks":[{"kind":"unit","unit":"nginx.service"},{"kind":"command","argv":["/bin/bash","/src/test/distros/nginx-version.sh","check"]}]}
-JSON
-run_scve 4 fix --yes --package nginx --soak 20s
-grep -Fxq "$new" /results/check-versions
-grep -Fq 'A health check failed after the install' /results/automatic-rollback.log
-check_nginx "$old"
-result "passed (exit 4, restored $old)"
