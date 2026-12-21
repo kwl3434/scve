@@ -2,11 +2,13 @@
 
 **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
+[![ci](https://github.com/kwl3434/scve/actions/workflows/ci.yml/badge.svg)](https://github.com/kwl3434/scve/actions/workflows/ci.yml) [![Linux distributions](https://github.com/kwl3434/scve/actions/workflows/distros.yml/badge.svg)](https://github.com/kwl3434/scve/actions/workflows/distros.yml)
+
 # scve
 
 scve finds vulnerable packages on Linux servers, ranks how urgent each one is, installs the fix from the repositories your servers already use, and rolls back on its own when a service stops working after the patch.
 
-> **Status: early development.** Finding vulnerabilities, the manager server, single-server patching with rollback, and staged rollouts work and were tried on Ubuntu 24.04 and AlmaLinux 9 test servers, but have **not yet been used on production servers**. Do not use scve on production systems yet.
+> **Status: early development.** Finding vulnerabilities, the manager server, single-server patching with rollback, and staged rollouts work. Patching and both kinds of rollback are tested automatically on every change in containers of the supported releases below, and were tried on real Ubuntu 24.04 and AlmaLinux 9 test servers, including a staged rollout across three servers. scve has **not yet been used on production servers**. Do not use scve on production systems yet.
 
 ## Demo
 
@@ -49,13 +51,25 @@ Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](http
 
 - **Find** — reads the installed packages (dpkg, rpm, or a CycloneDX SBOM) and matches them against OSV vulnerability data.
 - **Rank** — marks each finding *urgent*, *high* or *normal* with a due date, using CISA KEV (exploited in the wild) and FIRST EPSS (exploit probability).
-- **Patch** — installs fixed versions with apt or dnf/yum. Internal repositories come first; official repositories are used only when the server can reach them and you allow it.
+- **Patch** — installs fixed versions with apt or dnf/yum. Internal repositories come first; official repositories are used only when the server can reach them and you allow it. It picks the smallest version that fixes the findings. When the repositories cannot reach every fix, it installs the highest fix they can reach and lists the rest as needing an import into your repository.
 - **Roll back** — checks your services before and after the patch (systemd state, ports, HTTP, your own commands) and restores the previous versions when a check fails. Database and other stateful hosts are never rolled back automatically; they are flagged for a person.
 - **Manage** — a web manager for the security team (English, Korean, Japanese) and an agent on each server. The server can never make a host run arbitrary commands.
 - **Roll out in stages** — define patch policies per priority and host group, review and approve plans (or schedule a start time), roll out signed jobs in rings (canary → 10% → 50% → all) inside maintenance windows, halt automatically with rollback and a hold on any failure, and stop all new jobs with an emergency stop. Patching is opt-in per host.
 - **Air-gapped networks** — vulnerability data can be imported from a file instead of downloaded.
 
-Supported: Debian, Ubuntu, RHEL, Rocky Linux, AlmaLinux.
+## Supported Linux releases
+
+Every change is tested in containers with systemd on these releases: doctor, vulnerability data, scan, and — when the repositories offer more than one nginx version — a patch, a manual rollback and an automatic rollback after a failed health check.
+
+| Distribution | Releases | Tested in containers |
+|---|---|---|
+| Debian | 12, 13 | patch and both rollbacks |
+| Ubuntu | 22.04, 24.04, 26.04 | patch and both rollbacks |
+| AlmaLinux | 8, 9, 10 | patch and both rollbacks |
+| Rocky Linux | 8, 9, 10 | 9, 10: patch and both rollbacks · 8: scan only (one nginx version offered) |
+| RHEL | 8, 9, 10 | UBI 9 image: scan only (one nginx version offered); not yet tried on a subscribed RHEL host |
+
+Other distributions, such as Fedora and Oracle Linux, are refused with a clear message by `scve doctor` and `scve scan`. Details: [distribution tests](test/distros/README.md).
 
 ## Build
 
