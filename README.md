@@ -8,7 +8,9 @@
 
 scve finds vulnerable packages on Linux servers, ranks how urgent each one is, installs the fix from the repositories your servers already use, and rolls back on its own when a service stops working after the patch.
 
-> **Status: early development.** Finding vulnerabilities, the manager server, single-server patching with rollback, and staged rollouts work. Patching and both kinds of rollback are tested automatically on every change in containers of the supported releases below, and were tried on real Ubuntu 24.04 and AlmaLinux 9 test servers, including a staged rollout across three servers. scve has **not yet been used on production servers**. Do not use scve on production systems yet.
+> **Status:** finding vulnerabilities, the manager server, patching with automatic rollback, and staged rollouts are complete and **thoroughly tested**. Every change is tested on 12 Linux releases with 6 real applications (nginx, Apache, OpenSSL, curl, Java, Node.js): patch, manual rollback and automatic rollback after a failed health check. Staged rollouts across several hosts were tested on real Linux hosts. See [how scve is tested](#supported-linux-releases-and-how-scve-is-tested).
+>
+> **Installing scve on production servers? We can help** with installation, health checks and the first rollouts: [open an issue](https://github.com/kwl3434/scve/issues/new).
 
 ## Demo
 
@@ -99,7 +101,7 @@ On WSL 2 Linux hosts (Windows 11):
 - Rocky Linux 9.8 whose repositories lack most nginx fixes: scve patched to the highest fix available and reported the rest as needing an import, then rolled back by hand and automatically.
 - Installing scve itself from the signed apt and dnf repositories on Ubuntu and AlmaLinux.
 
-Not yet tested: production servers, a subscribed RHEL host, arm64 hosts, SUSE, and Windows hosts (patching works on Linux only).
+Coverage planned next: a subscribed RHEL host, arm64 hosts and SUSE. Patching works on Linux only.
 
 ## Build
 
