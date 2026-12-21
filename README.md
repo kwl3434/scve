@@ -57,19 +57,49 @@ Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](http
 - **Roll out in stages** — define patch policies per priority and host group, review and approve plans (or schedule a start time), roll out signed jobs in rings (canary → 10% → 50% → all) inside maintenance windows, halt automatically with rollback and a hold on any failure, and stop all new jobs with an emergency stop. Patching is opt-in per host.
 - **Air-gapped networks** — vulnerability data can be imported from a file instead of downloaded.
 
-## Supported Linux releases
+## Supported Linux releases and how scve is tested
 
-Every change is tested in containers with systemd on these releases: doctor, vulnerability data, scan, and — when the repositories offer more than one nginx version — a patch, a manual rollback and an automatic rollback after a failed health check.
+Supported: Debian 12 and 13; Ubuntu 22.04, 24.04 and 26.04; RHEL, AlmaLinux and Rocky Linux 8, 9 and 10 (amd64 and arm64 binaries; tests run on amd64). Other distributions, such as Fedora and Oracle Linux, are refused with a clear message by `scve doctor` and `scve scan`.
 
-| Distribution | Releases | Tested in containers |
-|---|---|---|
-| Debian | 12, 13 | patch and both rollbacks |
-| Ubuntu | 22.04, 24.04, 26.04 | patch and both rollbacks |
-| AlmaLinux | 8, 9, 10 | patch and both rollbacks |
-| Rocky Linux | 8, 9, 10 | 9, 10: patch and both rollbacks · 8: scan only (one nginx version offered) |
-| RHEL | 8, 9, 10 | UBI 9 image: scan only (one nginx version offered); not yet tried on a subscribed RHEL host |
+### Automatic tests on every change
 
-Other distributions, such as Fedora and Oracle Linux, are refused with a clear message by `scve doctor` and `scve scan`. Details: [distribution tests](test/distros/README.md).
+Every pull request and every change to `main` runs:
+
+- **Unit tests** (`go vet`, `go test`) and the web manager tests, plus a build for Linux arm64.
+- **Packages:** the `.deb` is built, installed and removed on a GitHub Actions runner.
+- **Real distributions in containers:** each release below boots systemd in a privileged Docker container on a fresh GitHub Actions runner (Ubuntu, amd64). Six applications are installed at the **oldest version the release's repositories offer**: nginx, Apache (`apache2`/`httpd`), OpenSSL, curl, Java (OpenJDK 17 on Debian 12, 21 elsewhere) and Node.js (the newest module stream on RHEL-family 8 and 9, nodejs:26). Then `scve doctor`, `scve db update` (real OSV data for the release) and `scve scan` run, and for each application: `scve fix --plan`, `scve fix` with health checks (the service and its web page for nginx and Apache, a command for the others), a manual `scve rollback --last`, and an **automatic rollback** forced by a health check that fails after the install. Both rollbacks must restore the old version and a working application.
+
+Latest results:
+
+| Release | nginx | Apache | OpenSSL | curl | Java | Node.js |
+|---|---|---|---|---|---|---|
+| Debian 12 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Debian 13 | ✅ | ✅ | ✅ | – | ✅ | – |
+| Ubuntu 22.04 | ✅ | ✅ | ✅ | ✅ | – | ✅ |
+| Ubuntu 24.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
+| Ubuntu 26.04 | ✅ | ✅ | ✅ | ✅ | ✅ | – |
+| AlmaLinux 8 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| AlmaLinux 9 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| AlmaLinux 10 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Rocky Linux 8 | – | ✅ | ✅ | ✅ | ✅ | ○ |
+| Rocky Linux 9 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
+| Rocky Linux 10 | ✅ | ✅ | ✅ | ✅ | ○ | ○ |
+| RHEL (UBI 9) | – | – | – | – | – | – |
+
+✅ planned, patched, rolled back by hand and rolled back automatically · – the repositories offer only one version, nothing to patch · ○ newer versions exist, but the OSV data has no advisory for the installed version, so scve correctly has nothing to fix.
+
+These tests have already found and fixed real bugs: module streams on AlmaLinux 8 (nginx:1.14 vs 1.22) and RHEL-family Node.js (nodejs:26), and a dnf rollback that pulled in a new weak dependency (openssl-pkcs11 on 8). Details: [distribution tests](test/distros/README.md).
+
+### Tests on real hosts
+
+On WSL 2 Linux hosts (Windows 11):
+
+- Ubuntu 24.04 and AlmaLinux 9: nginx patch, manual rollback, and automatic rollback after a failed health check.
+- Staged rollout through the manager on 3 hosts (2 × Ubuntu 24.04, 1 × AlmaLinux 9): canary ring, then the next ring, several hosts in parallel; a failed health check rolled the host back, halted the rollout and placed a hold.
+- Rocky Linux 9.8 whose repositories lack most nginx fixes: scve patched to the highest fix available and reported the rest as needing an import, then rolled back by hand and automatically.
+- Installing scve itself from the signed apt and dnf repositories on Ubuntu and AlmaLinux.
+
+Not yet tested: production servers, a subscribed RHEL host, arm64 hosts, SUSE, and Windows hosts (patching works on Linux only).
 
 ## Build
 
