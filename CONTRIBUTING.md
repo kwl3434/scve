@@ -13,13 +13,16 @@ Thank you for helping. scve installs packages and rolls them back on real server
 
 ## License of contributions
 
-scve is licensed under the [PolyForm Internal Use License 1.0.0](LICENSE), and the author also offers it under separate commercial licenses. To keep that possible, by submitting a contribution you agree that:
+scve belongs to its author (kwl3434), who offers it under the [PolyForm Internal Use License 1.0.0](LICENSE) and under separate commercial licenses. Contributions are accepted only on the following terms. By submitting a contribution (code, documentation, translations or anything else) you agree that:
 
-1. you wrote it, or otherwise have the right to submit it under these terms;
-2. you grant the author (kwl3434) a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, modify, sublicense and distribute your contribution as part of scve, under the PolyForm Internal Use License and under any other license, including commercial ones;
-3. you grant everyone who receives scve the same rights in your contribution as the PolyForm Internal Use License gives them in the rest of scve.
+1. You wrote it yourself, or otherwise have the right to submit it under these terms, and it contains no code under another license.
+2. You assign to the author all rights, title and interest in your contribution, including copyright, worldwide, perpetually and irrevocably, without compensation. You keep no rights in it.
+3. Where the law does not allow such an assignment, you instead grant the author an exclusive, perpetual, worldwide, royalty-free and irrevocable license, with the right to sublicense, to use, modify and distribute your contribution for any purpose, including under commercial licenses.
+4. As far as the law allows, you waive your moral rights in the contribution (such as attribution and integrity), or agree not to assert them against the author or anyone who receives scve from the author.
+5. The author has no obligation to use your contribution, to credit you, or to pay you.
+6. Contributing gives you no rights in scve beyond those the PolyForm Internal Use License gives everyone.
 
-Mark your agreement by adding a `Signed-off-by: Your Name <email>` line to every commit (`git commit -s`). Pull requests without it cannot be merged.
+Mark your agreement by adding a `Signed-off-by: Your Name <email>` line to every commit (`git commit -s`). Pull requests without it are not merged. For larger contributions the author may also ask for a signed written agreement.
 
 ## Development setup
 
@@ -113,7 +116,7 @@ Open an issue first. Expect to add: release detection, the OSV ecosystem name, v
 
 ## Reviews
 
-The maintainer reviews pull requests as time allows. Expect questions about failure cases; that is the normal review for code that changes servers. A pull request may be closed if it goes quiet for a long time; you can reopen it whenever you continue.
+Only the maintainer can approve and merge pull requests into `main`, after the required checks pass. The maintainer reviews pull requests as time allows. Expect questions about failure cases; that is the normal review for code that changes servers. A pull request may be closed if it goes quiet for a long time; you can reopen it whenever you continue.
 
 ## Code of conduct
 
