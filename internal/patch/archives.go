@@ -127,7 +127,7 @@ func saveArchive(ctx context.Context, r archiveReader, dir string, p Pkg, cache 
 		}
 		defer os.RemoveAll(stage)
 		if err := download(stage); err != nil {
-			if errors.Is(err, ErrDBLocked) || ctx.Err() != nil {
+			if errors.Is(err, ErrDBLocked) || errors.Is(err, errRebuildSpace) || ctx.Err() != nil {
 				return "", err
 			}
 			return "", nil

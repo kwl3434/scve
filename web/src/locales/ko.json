@@ -637,6 +637,7 @@
   "patch.event.targets": "패키지 {0}개 변경 예정",
   "patch.event.snapshot": "설치된 패키지 {0}개를 기록했습니다. 고정 항목 ({1})",
   "patch.event.files": "이전 버전 파일 {0}개를 저장했습니다.",
+  "patch.event.rebuilt": "설치된 파일로 {0}의 되돌리기용 패키지를 다시 만들었습니다.",
   "patch.event.held": "고정된 패키지는 {0}입니다.",
   "patch.event.space": "여유 공간은 {0} MiB이고 필요한 공간은 {1} MiB입니다.",
   "patch.event.check": "상태 검사에 실패했습니다 ({0}).",

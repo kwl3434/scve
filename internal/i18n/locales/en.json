@@ -160,6 +160,7 @@
   "patch.event.targets": "%s package changes",
   "patch.event.snapshot": "Recorded %s installed packages. Holds (%s)",
   "patch.event.files": "Saved %s previous package files.",
+  "patch.event.rebuilt": "Rebuilt rollback packages from installed files for %s.",
   "patch.event.held": "Held packages include %s.",
   "patch.event.space": "%s MiB free, %s MiB required.",
   "patch.event.check": "Health check failed (%s).",

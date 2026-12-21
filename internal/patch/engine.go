@@ -27,6 +27,28 @@ type downloadSizer interface {
 	DownloadSize(ctx context.Context, s Sources, targets []Pkg) (uint64, error)
 }
 
+// Backends can check a local fallback without fetching or writing an archive.
+type rollbackEstimator interface {
+	rollbackSize(context.Context, Sources, Pkg) (uint64, error)
+}
+
+// Fetch has a fixed signature. Keep the remaining space and the provenance
+// of successful saves local to this transaction, across lock retries.
+type rebuildKeyContext struct{}
+type rebuildReport struct {
+	remaining uint64
+	packages  []Pkg
+	files     []string
+}
+
+var errRebuildSpace = errors.New(ReasonSpace)
+
+func (r *rebuildReport) saved(p Pkg, file string, size uint64) {
+	r.remaining -= size
+	r.packages = append(r.packages, p)
+	r.files = append(r.files, file)
+}
+
 func (e *Engine) now() time.Time {
 	if e.Now != nil {
 		return e.Now()
@@ -325,7 +347,7 @@ func reverseChanges(cs []Change) []Change {
 
 // checkBefore runs step 1 and the dry run without changing anything. On
 // refusal it sets the state, the reason and a failed event and returns false.
-func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
+func (e *Engine) checkBefore(ctx context.Context, tx *Tx, report *rebuildReport) ([]string, bool) {
 	r := tx.Request
 	refuse := func(state, reason string, detail any) ([]string, bool) {
 		tx.State, tx.Reason = state, reason
@@ -484,6 +506,8 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx) ([]string, bool) {
 		e.message(tx, StateCheckingBefore, "failed", "patch.event.space", strconv.FormatUint(free>>20, 10), strconv.FormatUint(need>>20, 10))
 		return nil, false
 	}
+	// Like downloads, a rebuilt archive needs both a stage and a durable copy.
+	report.remaining = (free-spaceReserve)/2 - size
 
 	checks := r.Checks
 	if tx.ID == "" {
@@ -544,7 +568,7 @@ func (e *Engine) blocked(tx *Tx) bool {
 	return false
 }
 
-func (e *Engine) unavailable(ctx context.Context, s Sources, need []Pkg) ([]Pkg, error) {
+func (e *Engine) unavailable(ctx context.Context, s Sources, need []Pkg, remaining uint64) ([]Pkg, error) {
 	l, ok := e.PM.(Lister)
 	if !ok {
 		return need, nil
@@ -566,6 +590,24 @@ func (e *Engine) unavailable(ctx context.Context, s Sources, need []Pkg) ([]Pkg,
 			pn, pa := splitArch(p.Name, p.Arch)
 			return on == pn && offerArch(oa, pa) && o.Version == p.Version
 		}) {
+			if local, ok := e.PM.(rollbackEstimator); ok {
+				var size uint64
+				err := e.retryLocked(ctx, e.now().Add(e.lockWait()), func(ctx context.Context) error {
+					var err error
+					size, err = local.rollbackSize(ctx, s, p)
+					return err
+				})
+				if isLockError(err) || ctx.Err() != nil {
+					return nil, err
+				}
+				if err == nil {
+					if size > remaining {
+						return nil, errRebuildSpace
+					}
+					remaining -= size
+					continue
+				}
+			}
 			missing = append(missing, p)
 		}
 	}
@@ -588,12 +630,18 @@ func (e *Engine) Plan(ctx context.Context, r Request) (Tx, error) {
 	if e.blocked(&tx) {
 		return tx, nil
 	}
-	if _, ok := e.checkBefore(ctx, &tx); !ok {
+	var report rebuildReport
+	if _, ok := e.checkBefore(ctx, &tx, &report); !ok {
 		return tx, nil
 	}
 	if need := oldNeeded(tx.Plan); len(need) > 0 {
-		missing, ferr := e.unavailable(ctx, r.Sources, need)
+		missing, ferr := e.unavailable(ctx, r.Sources, need, report.remaining)
 		if ferr != nil {
+			if errors.Is(ferr, errRebuildSpace) {
+				tx.State, tx.Reason = StateRefused, ReasonSpace
+				e.reasonEvent(&tx, StateFetching, ReasonSpace, "")
+				return tx, nil
+			}
 			tx.State, tx.Reason = StateRefused, ReasonPackageManager
 			if isLockError(ferr) {
 				tx.Reason = ReasonDBLocked
@@ -646,7 +694,8 @@ func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
 		e.reasonEvent(&tx, StateCheckingBefore, ReasonJournal, err)
 		return tx, err
 	}
-	holds, ok := e.checkBefore(ctx, &tx)
+	var report rebuildReport
+	holds, ok := e.checkBefore(ctx, &tx, &report)
 	if !ok {
 		return e.finish(&tx)
 	}
@@ -665,7 +714,7 @@ func (e *Engine) Apply(ctx context.Context, r Request) (Tx, error) {
 		e.message(&tx, StateDone, "passed", "patch.nothing")
 		return e.finish(&tx)
 	}
-	return e.change(ctx, &tx, holds)
+	return e.change(context.WithValue(ctx, rebuildKeyContext{}, &report), &tx, holds)
 }
 
 func (e *Engine) refuseEarly(tx *Tx, reason string, detail any) (Tx, error) {
@@ -692,6 +741,7 @@ func (e *Engine) stop(tx *Tx, state, reason string, detail any) (Tx, error) {
 	tx.State, tx.Reason = state, reason
 	_ = os.RemoveAll(e.oldDir(tx.ID))
 	tx.OldFiles = nil
+	tx.RebuiltFiles = nil
 	return e.finish(tx)
 }
 
@@ -741,6 +791,9 @@ func (e *Engine) change(ctx context.Context, tx *Tx, holds []string) (Tx, error)
 		if err != nil {
 			if ctx.Err() != nil {
 				return e.stop(tx, StateAborted, ReasonInterrupted, tx.State)
+			}
+			if errors.Is(err, errRebuildSpace) {
+				return e.stop(tx, StateRefused, ReasonSpace, "")
 			}
 			return e.stop(tx, StateRefused, ReasonPackageManager, err)
 		}
@@ -943,6 +996,12 @@ func withPolicy(ctx context.Context, s Sources) context.Context {
 }
 func policy(ctx context.Context) Sources { s, _ := ctx.Value(policyKey{}).(Sources); return s }
 func (e *Engine) fetch(ctx context.Context, tx *Tx, need []Pkg) (files []string, missing []Pkg, err error) {
+	report, ok := ctx.Value(rebuildKeyContext{}).(*rebuildReport)
+	if !ok {
+		report = &rebuildReport{remaining: ^uint64(0)}
+		ctx = context.WithValue(ctx, rebuildKeyContext{}, report)
+	}
+	start := len(report.files)
 	var saved []string
 	var digestErr error
 	err = e.retryLocked(ctx, e.now().Add(e.lockWait()), func(ctx context.Context) error {
@@ -970,6 +1029,10 @@ func (e *Engine) fetch(ctx context.Context, tx *Tx, need []Pkg) (files []string,
 	})
 	if digestErr != nil {
 		return nil, need, digestErr
+	}
+	if len(report.files) > start && err == nil {
+		tx.RebuiltFiles = appendNew(tx.RebuiltFiles, report.files[start:]...)
+		e.message(tx, StateFetching, "passed", "patch.event.rebuilt", pkgsText(report.packages[start:]))
 	}
 	files = saved
 	return
@@ -1585,6 +1648,7 @@ func (e *Engine) Recover(ctx context.Context) ([]Tx, error) {
 			e.message(&tx, StateAborted, "passed", ReasonCrash)
 			_ = os.RemoveAll(e.oldDir(tx.ID))
 			tx.OldFiles = nil
+			tx.RebuiltFiles = nil
 		case StateRestartAfter, StateCheckAfter, StateHookAfter:
 			if err := e.reloadChecks(&tx); err != nil {
 				return out, err

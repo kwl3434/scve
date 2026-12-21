@@ -637,6 +637,7 @@
   "patch.event.targets": "{0} 件のパッケージを変更予定",
   "patch.event.snapshot": "インストール済みパッケージ {0} 件を記録しました。固定対象 ({1})",
   "patch.event.files": "旧バージョンのファイルを {0} 件保存しました。",
+  "patch.event.rebuilt": "インストール済みのファイルから {0} のロールバック用パッケージを再作成しました。",
   "patch.event.held": "固定されたパッケージは {0} です。",
   "patch.event.space": "空き容量は {0} MiB、必要な容量は {1} MiB です。",
   "patch.event.check": "状態確認に失敗しました ({0})。",
