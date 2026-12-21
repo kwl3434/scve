@@ -115,6 +115,7 @@ Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` fo
 ## Documents
 
 - [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, manager and agents, staged rollouts, troubleshooting.
+- [Contributing](CONTRIBUTING.md): reporting bugs and security problems, development setup, checks, and the rules for changes.
 
 ## License
 
