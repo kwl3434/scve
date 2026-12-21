@@ -54,7 +54,7 @@ sudo dnf install scve
 | **stable**(정식) | `vX.Y.Z` (예: `v1.0.0`) | 정식 버전. 같은 정식 버전 줄에는 수정만 패치 버전(`v1.0.1`)으로 추가합니다. | `stable` | `scve.repo` |
 | **edge**(신규 기능) | `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` (예전 `-alpha.N`) | 새 기능을 준비되는 대로 먼저 냅니다. 정식 버전에 들어가기 전에 바뀔 수 있습니다. | `edge` | `scve-edge.repo` |
 
-버전 번호는 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다: 호환되지 않는 변경은 MAJOR, 새 기능은 MINOR, 수정은 PATCH. 1.0.0 전에는 MINOR 버전에서도 동작이 바뀔 수 있고, 그때는 릴리스 노트에 적습니다. [Releases](https://github.com/kwl3434/scve/releases)에서 정식 버전은 *Latest*, edge 버전은 *Pre-release*로 표시됩니다. 위 배지는 각 채널의 최신 버전을 항상 보여 줍니다.
+버전 번호는 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다: 호환되지 않는 변경은 MAJOR, 새 기능은 MINOR, 수정은 PATCH. 1.0.0 전에는 MINOR 버전에서도 동작이 바뀔 수 있고, 그때는 릴리스 노트에 적습니다. [Releases](https://github.com/kwl3434/scve/releases)에서 정식 버전은 *Latest*, edge 버전은 *Pre-release*로 표시됩니다. 위 배지는 각 채널의 최신 버전을 항상 보여 줍니다. **edge는 자동으로 배포됩니다:** scve 자체가 바뀐 변경(문서나 시험만 바꾼 것 제외)이 `main`에 머지될 때마다 다음 edge 버전(`v0.4.0-beta.1`, `v0.4.0-beta.2`, …)과 패키지가 나옵니다. 정식(stable) 버전은 직접 배포합니다.
 
 ## 내려받기
 

@@ -54,7 +54,7 @@ sudo dnf install scve
 | **stable**（正式） | `vX.Y.Z`（例：`v1.0.0`） | 正式版。同じ正式版の系列には、修正だけをパッチバージョン（`v1.0.1`）として追加します。 | `stable` | `scve.repo` |
 | **edge**（新機能） | `vX.Y.Z-beta.N`、`vX.Y.Z-rc.N`（以前は `-alpha.N`） | 新機能を準備でき次第いち早く提供します。正式版に入る前に変わることがあります。 | `edge` | `scve-edge.repo` |
 
-バージョン番号は[セマンティック バージョニング](https://semver.org/lang/ja/)に従います：互換性のない変更は MAJOR、新機能は MINOR、修正は PATCH。1.0.0 より前は MINOR バージョンでも動作が変わることがあり、その場合はリリースノートに記載します。[Releases](https://github.com/kwl3434/scve/releases) では正式版が *Latest*、edge 版が *Pre-release* と表示されます。上のバッジは各チャネルの最新バージョンを常に表示します。
+バージョン番号は[セマンティック バージョニング](https://semver.org/lang/ja/)に従います：互換性のない変更は MAJOR、新機能は MINOR、修正は PATCH。1.0.0 より前は MINOR バージョンでも動作が変わることがあり、その場合はリリースノートに記載します。[Releases](https://github.com/kwl3434/scve/releases) では正式版が *Latest*、edge 版が *Pre-release* と表示されます。上のバッジは各チャネルの最新バージョンを常に表示します。 **edge は自動でリリースされます：** scve 自体の変更（ドキュメントやテストのみの変更を除く）が `main` にマージされるたびに、次の edge バージョン（`v0.4.0-beta.1`、`v0.4.0-beta.2`、…）とパッケージが公開されます。正式（stable）版は手動でリリースします。
 
 ## ダウンロード
 

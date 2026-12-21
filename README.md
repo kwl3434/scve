@@ -54,7 +54,7 @@ The package installs `/usr/bin/scve` and the systemd units `scve-agent.service` 
 | **stable** | `vX.Y.Z` (e.g. `v1.0.0`) | Official releases. Within a stable line only fixes are added, as patch versions (`v1.0.1`). | `stable` | `scve.repo` |
 | **edge** | `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` (earlier `-alpha.N`) | New features as soon as they are ready. They may still change before they reach stable. | `edge` | `scve-edge.repo` |
 
-Version numbers follow [Semantic Versioning](https://semver.org/): MAJOR for incompatible changes, MINOR for new features, PATCH for fixes. Before 1.0.0 a minor version may still change behavior; the release notes say so. On the [Releases](https://github.com/kwl3434/scve/releases) page, stable versions are marked *Latest* and edge versions *Pre-release*. The badges above always show the newest version of each channel.
+Version numbers follow [Semantic Versioning](https://semver.org/): MAJOR for incompatible changes, MINOR for new features, PATCH for fixes. Before 1.0.0 a minor version may still change behavior; the release notes say so. On the [Releases](https://github.com/kwl3434/scve/releases) page, stable versions are marked *Latest* and edge versions *Pre-release*. The badges above always show the newest version of each channel. **Edge is released automatically:** every merge to `main` that changes scve itself (not only documents or tests) publishes the next edge version (`v0.4.0-beta.1`, `v0.4.0-beta.2`, …) with its packages. Stable versions are released by hand.
 
 ## Download
 
