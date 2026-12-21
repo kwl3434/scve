@@ -28,20 +28,20 @@ Dark theme: turning on the emergency stop (a banner appears on every page), a ro
 
 ## Install
 
-scve has two release channels (see [Versions and channels](#versions-and-channels)). **There is no stable release yet**, so the commands below use the **edge** channel. When the first stable version is out, use `stable` instead of `edge` and `scve.repo` instead of `scve-edge.repo`.
+scve has two release channels (see [Versions and channels](#versions-and-channels)). The commands below install the **stable** channel. For new features first, use `edge` instead of `stable` and `scve-edge.repo` instead of `scve.repo`.
 
 Debian / Ubuntu:
 
 ```sh
 curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt edge main" | sudo tee /etc/apt/sources.list.d/scve.list
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
 sudo apt update && sudo apt install scve
 ```
 
 RHEL / Rocky Linux / AlmaLinux:
 
 ```sh
-sudo curl -fsSL -o /etc/yum.repos.d/scve-edge.repo https://kwl3434.github.io/scve/scve-edge.repo
+sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
 sudo dnf install scve
 ```
 
