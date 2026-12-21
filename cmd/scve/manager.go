@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -130,17 +131,37 @@ func manager(cmd string, args []string) int {
 		return failed("dataHint")
 	}
 	if cmd == "serve init-admin" {
+		exists, e := server.HasUsers(o.data)
+		if e != nil {
+			return failed("dataHint")
+		}
+		if exists {
+			return failed("adminExists")
+		}
 		fmt.Fprint(os.Stderr, o.t("adminName"))
 		name, e := bufio.NewReader(os.Stdin).ReadString('\n')
 		if e != nil {
-			return failed("adminFailed")
+			fmt.Fprintln(os.Stderr)
+			return failed("adminTerminal")
+		}
+		name = strings.TrimSpace(name)
+		if !server.ValidUserName(name) {
+			return failed("adminBadName")
 		}
 		fmt.Fprint(os.Stderr, o.t("adminPassword"))
 		pw, e := term.ReadPassword(int(os.Stdin.Fd()))
 		fmt.Fprintln(os.Stderr)
 		defer clear(pw)
-		if e != nil || server.InitAdmin(o.data, strings.TrimSpace(name), string(pw)) != nil {
-			return failed("adminFailed")
+		if e != nil {
+			return failed("adminTerminal")
+		}
+		switch e = server.InitAdmin(o.data, name, string(pw)); {
+		case errors.Is(e, server.ErrEmptyPassword):
+			return failed("adminNoPassword")
+		case errors.Is(e, server.ErrAdminExists):
+			return failed("adminExists")
+		case e != nil:
+			return failed("dataHint")
 		}
 		fmt.Println(o.t("adminReady"))
 		return 0

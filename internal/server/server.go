@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kwl3434/scve/internal/auth"
 	"github.com/kwl3434/scve/internal/notify"
@@ -73,6 +75,36 @@ func InitAdmin(dir, name, password string) error {
 	return s.CreateAdmin(name, password)
 }
 
+// HasUsers reports whether dir already has an account, in which case
+// InitAdmin cannot create another one.
+func HasUsers(dir string) (found bool, err error) {
+	s, err := open(Config{DataDir: dir})
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	err = s.transaction(context.Background(), func(q *request) { found = q.hasUsers() })
+	return found, err
+}
+
+func (q *request) hasUsers() bool { return q.one("SELECT id FROM users LIMIT 1") != nil }
+
+// Reasons CreateAdmin refuses its input.
+var (
+	ErrUserName      = errors.New("invalid user name")
+	ErrEmptyPassword = errors.New("empty password")
+	ErrAdminExists   = errors.New("an administrator already exists")
+)
+
+// ValidUserName reports whether a name can be shown and typed again to sign
+// in: not blank, valid UTF-8 and only printable characters. U+FFFD stands for
+// bytes that were already lost. The wide space is common in Japanese names.
+func ValidUserName(name string) bool {
+	return strings.TrimSpace(name) != "" && utf8.ValidString(name) && !strings.ContainsFunc(name, func(r rune) bool {
+		return r == utf8.RuneError || r != '\u3000' && !unicode.IsPrint(r)
+	})
+}
+
 func open(cfg Config) (*Server, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -105,16 +137,24 @@ func open(cfg Config) (*Server, error) {
 func (s *Server) Close() error { s.cancel(); s.wg.Wait(); return s.db.Close() }
 
 func (s *Server) CreateAdmin(name, password string) error {
-	if strings.TrimSpace(name) == "" || password == "" {
-		return errors.New("invalid credentials")
+	if !ValidUserName(name) {
+		return ErrUserName
 	}
-	return s.transaction(context.Background(), func(q *request) {
-		if q.one("SELECT id FROM users LIMIT 1") != nil {
+	if password == "" {
+		return ErrEmptyPassword
+	}
+	exists := false
+	err := s.transaction(context.Background(), func(q *request) {
+		if exists = q.hasUsers(); exists {
 			fail(409)
 		}
 		q.exec("INSERT INTO users(name,password_hash,role,language) VALUES(?,?,'admin','')", name, auth.Password(password))
 		q.audit("system", "api", "init-admin", "users")
 	})
+	if exists {
+		return ErrAdminExists
+	}
+	return err
 }
 
 type object = map[string]any
