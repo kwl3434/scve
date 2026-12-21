@@ -54,7 +54,9 @@ func TestReview4_72_AptInternalOnlyRejectsMirrorSchemes(t *testing.T) {
 			_, err := pm.Plan(context.Background(), s, targets)
 			return err
 		}},
-		{"Install", func(pm patch.PackageManager, s patch.Sources) error { return pm.Install(context.Background(), s, targets) }},
+		{"Install", func(pm patch.PackageManager, s patch.Sources) error {
+			return pm.Install(context.Background(), s, targets)
+		}},
 		{"Available", func(pm patch.PackageManager, s patch.Sources) error {
 			l, ok := pm.(patch.Lister)
 			if !ok {
@@ -537,7 +539,7 @@ func TestReview4_74_EffectiveRepositoriesDefaultsToInternalOnly(t *testing.T) {
 			five:    true,
 			version: dnf5Version,
 			files: map[string]string{
-				"etc/yum.repos.d/public.repo":              publicRepoFile,
+				"etc/yum.repos.d/public.repo":               publicRepoFile,
 				"etc/dnf/repos.override.d/50-internal.repo": "[public]\nbaseurl=" + corpBaseURL + "\n",
 			},
 			effective: []r4RepoDef{

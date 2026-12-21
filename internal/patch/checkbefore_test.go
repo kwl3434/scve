@@ -121,7 +121,9 @@ func TestCheckBeforeUnhealthy(t *testing.T) {
 		{"http 503", patch.Check{Kind: "http", URL: healthURL},
 			func(e *env) { e.probe.http = func(string, string, int) (int, error) { return 503, nil } }, ""},
 		{"port closed", patch.Check{Kind: "port", Addr: "127.0.0.1:5432"},
-			func(e *env) { e.probe.port = func(string, string, int) error { return errors.New("connection refused") } }, ""},
+			func(e *env) {
+				e.probe.port = func(string, string, int) error { return errors.New("connection refused") }
+			}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

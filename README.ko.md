@@ -115,6 +115,7 @@ sudo scve agent run
 ## 문서
 
 - [사용자 설명서](docs/manual/ko/README.md): 설치, 취약점 정보, 서버 점검, 패치와 되돌리기, 관리 서버와 에이전트, 단계별 배포, 문제 해결
+- [기여 안내](CONTRIBUTING.ko.md): 버그·보안 문제 신고, 개발 환경, 검사, 변경 규칙
 
 ## 라이선스
 

@@ -139,7 +139,7 @@ func reimportLabVulnDB(t *testing.T, e *env, extraDebian map[string]string, extr
 func installedVersions(t *testing.T, admin *apiClient, hostID string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, pk := range toItems(t, admin.getMap("/hosts/"+hostID)["packages"]) {
+	for _, pk := range toItems(t, admin.getMap("/hosts/" + hostID)["packages"]) {
 		out[str(pk, "name")] = str(pk, "version")
 	}
 	return out

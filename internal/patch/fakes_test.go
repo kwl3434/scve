@@ -147,17 +147,17 @@ type fakePM struct {
 	enabled        []repo.Repo                // what "empty Sources.Repos" means on this host
 	offers         map[string]map[string]bool // repo URL -> "name=version"
 	holds          []string
-	planExtra      []patch.Change                          // extra changes the dry run reports
+	planExtra      []patch.Change                           // extra changes the dry run reports
 	planOverride   func(targets []patch.Pkg) []patch.Change // replaces the dry run result
-	extra          []patch.Change                          // changes the "real" tool makes beyond the targets
-	missing        map[string]bool                         // "name=version" whose package file cannot be fetched
-	fetchErr       map[string]error                        // "name=version" -> error returned after earlier pkgs in the same Fetch are saved
-	files          map[string]patch.Pkg                    // base name of a known package file -> package it installs
-	lockedUntil    time.Time                               // package database locked while clock < lockedUntil
-	errs           map[string]error                        // injected error per method
-	installApplies int                                     // -1: all targets and extras; n >= 0: only the first n targets
-	restoreSkip    map[string]bool                         // packages Restore silently fails to put back
-	restoreErrOnly bool                                    // errs["Restore"] is returned before anything is applied
+	extra          []patch.Change                           // changes the "real" tool makes beyond the targets
+	missing        map[string]bool                          // "name=version" whose package file cannot be fetched
+	fetchErr       map[string]error                         // "name=version" -> error returned after earlier pkgs in the same Fetch are saved
+	files          map[string]patch.Pkg                     // base name of a known package file -> package it installs
+	lockedUntil    time.Time                                // package database locked while clock < lockedUntil
+	errs           map[string]error                         // injected error per method
+	installApplies int                                      // -1: all targets and extras; n >= 0: only the first n targets
+	restoreSkip    map[string]bool                          // packages Restore silently fails to put back
+	restoreErrOnly bool                                     // errs["Restore"] is returned before anything is applied
 	installs       int
 	restores       int
 	calls          []pmCall
@@ -676,7 +676,7 @@ type fakeSvc struct {
 	mu          sync.Mutex
 	needRestart func(changed []patch.Change) ([]string, error)
 	active      func(unit, phase string, n int) (bool, error) // nil: always active
-	reboot      func(phase string) (bool, error)             // nil: never
+	reboot      func(phase string) (bool, error)              // nil: never
 	restartErr  error
 	onRestart   func(unit, phase string)
 	counts      map[string]int

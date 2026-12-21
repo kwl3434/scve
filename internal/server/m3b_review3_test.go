@@ -181,7 +181,7 @@ func customAlma9Payload(machineID, hostname string, pkgs []agent.Package, offers
 func installedPackageVersions(t *testing.T, admin *apiClient, hostID string) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
-	for _, pk := range toItems(t, admin.getMap("/hosts/"+hostID)["packages"]) {
+	for _, pk := range toItems(t, admin.getMap("/hosts/" + hostID)["packages"]) {
 		name := str(pk, "name")
 		out[name] = append(out[name], str(pk, "version"))
 	}
@@ -294,7 +294,7 @@ func TestM3bReview3_01_RecordedVersionsPreserveFindingStateAndSideBySideKernels(
 				t.Fatalf("recorded %s versions after done = %v, want side-by-side %v", pkg, versAfterDone[pkg], wantBoth)
 			}
 		}
-		hostFindingsAfterDone := toItems(t, admin.getMap("/hosts/"+h1)["findings"])
+		hostFindingsAfterDone := toItems(t, admin.getMap("/hosts/" + h1)["findings"])
 		for _, pkg := range kernelPkgs {
 			f := findingByPkgCVE(t, hostFindingsAfterDone, pkg, cveID)
 			if got := tm(t, f, "first_seen"); !got.Equal(T0) {
