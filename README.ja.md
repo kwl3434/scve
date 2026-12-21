@@ -28,20 +28,20 @@ Ubuntu 24.04 での実際の実行画面です（時間は短縮）。scve が�
 
 ## インストール
 
-scve には 2 つのリリースチャネルがあります（[バージョンとチャネル](#バージョンとチャネル)を参照）。**まだ stable（正式）版がないため**、以下のコマンドは **edge** チャネルを使います。最初の正式版が出たら、`edge` の代わりに `stable`、`scve-edge.repo` の代わりに `scve.repo` を使ってください。
+scve には 2 つのリリースチャネルがあります（[バージョンとチャネル](#バージョンとチャネル)を参照）。以下のコマンドは **stable（正式）** チャネルをインストールします。新機能をいち早く使うには、`stable` の代わりに `edge`、`scve.repo` の代わりに `scve-edge.repo` を使ってください。
 
 Debian / Ubuntu：
 
 ```sh
 curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt edge main" | sudo tee /etc/apt/sources.list.d/scve.list
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
 sudo apt update && sudo apt install scve
 ```
 
 RHEL / Rocky Linux / AlmaLinux：
 
 ```sh
-sudo curl -fsSL -o /etc/yum.repos.d/scve-edge.repo https://kwl3434.github.io/scve/scve-edge.repo
+sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
 sudo dnf install scve
 ```
 
