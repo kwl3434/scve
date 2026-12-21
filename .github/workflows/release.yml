@@ -1,8 +1,12 @@
 name: release
 
+# Tags vX.Y.Z are stable releases; tags with a suffix (vX.Y.Z-beta.1,
+# -rc.1) are pre-releases for the edge channel. Run by hand (no tag) to
+# rebuild and re-sign the package repository without a new version.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -10,6 +14,7 @@ permissions:
 
 jobs:
   release:
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -41,6 +46,8 @@ jobs:
   # Pages. The tree is kept on the pkg-repo branch so older versions stay.
   repo:
     needs: release
+    # Also on a manual run from main, when release is skipped.
+    if: ${{ !failure() && !cancelled() && (github.ref_type == 'tag' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -51,6 +58,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q apt-utils createrepo-c rpm
           printf '%s\n' "$PKG_GPG_KEY" | gpg --batch --import
       - name: Release packages
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "$GITHUB_REF_NAME" -p '*.deb' -p '*.rpm' -D "$RUNNER_TEMP/pkgs"
@@ -65,13 +73,18 @@ jobs:
       - name: Add and sign
         env:
           PKG_GPG_FPR: ${{ secrets.PKG_GPG_FPR }}
-        run: sh packaging/update-repo.sh "$RUNNER_TEMP/pkgs" "$RUNNER_TEMP/site"
+        run: |
+          channel=stable
+          case "$GITHUB_REF_NAME" in *-*|main) channel=edge;; esac
+          sh packaging/update-repo.sh "$channel" "$RUNNER_TEMP/pkgs" "$RUNNER_TEMP/site"
       - name: Keep the tree
         run: |
           cd "$RUNNER_TEMP/site"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A && git commit -qm "Packages for $GITHUB_REF_NAME" && git push -q origin pkg-repo
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -qm "Packages for $GITHUB_REF_NAME" && git push -q origin pkg-repo
       # Pages may only deploy from main (environment rule): publish from there.
       - name: Publish the site
         env:
