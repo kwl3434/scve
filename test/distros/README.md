@@ -8,7 +8,8 @@ It runs the internal Go tests from their package directories, then runs
 Supported images test several applications on the same host: nginx,
 apache (`apache2` or `httpd`, moved to port 8080), openssl, curl, Java
 (the newest OpenJDK LTS the release offers, as `*-jre-headless`/`*-headless`)
-and Node.js (the release's own `nodejs`).
+and Node.js (`nodejs`; on RHEL-family 8 and 9 the newest module stream is
+enabled first, because the default streams offer one version).
 `app.sh install` puts each one at the oldest version the repositories offer,
 together with the other installed packages of the same source (`libssl3`
 with `openssl`, `apache2-bin` with `apache2`). Then doctor runs, the

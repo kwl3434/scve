@@ -45,7 +45,7 @@ pick() {
 
 # pkg: binary package whose version is checked. unit/url: a service and the
 # page it serves. cmd: a command that must keep working after the change.
-pkg='' unit='' url='' cmd=()
+pkg='' unit='' url='' cmd=() note=''
 case $app in
   nginx)
     pkg=nginx unit=nginx.service url=http://127.0.0.1/ ;;
@@ -68,7 +68,19 @@ case $app in
     fi
     cmd=(/usr/bin/java -version) ;;
   node)
-    # Each release's own nodejs: the default module stream on RHEL 8 and 9.
+    # RHEL 8 and 9 ship old default nodejs streams with one version each.
+    # Enable the newest stream instead: more versions to patch, and scve
+    # must stay inside the enabled stream. Releases without modules (DNF5,
+    # Debian, Ubuntu) use their own nodejs.
+    if [[ $action == install ]] && ! $apt; then
+      stream=$(dnf -q module list nodejs 2>/dev/null |
+        awk '$1 == "nodejs" && $2 ~ /^[0-9]+$/ {print $2}' | sort -n | tail -n1 || true)
+      if [[ -n $stream ]]; then
+        dnf -y module reset nodejs
+        dnf -y module enable "nodejs:$stream"
+        note=" (module stream nodejs:$stream)"
+      fi
+    fi
     pkg=nodejs cmd=(/usr/bin/node -e 'process.exit(0)') ;;
   *) echo "Unknown app $app" >&2; exit 1 ;;
 esac
@@ -192,7 +204,7 @@ install_app() {
   fi
   check_app "$old"
   printf 'pkg=%q\nsrc=%q\nold=%q\nnew=%q\n' "$pkg" "$src" "$old" "$new" > "$state"
-  result "$pkg $old (newest $new)"
+  result "$pkg $old (newest $new)$note"
 }
 
 patch_app() {
