@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a new feature or a change.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: You can write in English, Korean or Japanese. / 한국어로 쓰셔도 됩니다. / 日本語でも大丈夫です。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      placeholder: When I patch 200 servers, I cannot see...
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like scve to do?
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Your environment (optional)
+      placeholder: Linux releases, number of servers, manager or single servers

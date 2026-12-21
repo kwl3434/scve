@@ -1,0 +1,58 @@
+name: Production install help
+description: Planning to run scve on your servers? Tell us about your setup and we will help.
+title: "[Install] "
+labels: ["install-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        We can help with installation, health checks and your first rollouts.
+        You can write in English, Korean or Japanese. / 한국어로 쓰셔도 됩니다. / 日本語でも大丈夫です。
+
+        **This issue is public.** Do not post passwords, tokens, internal host names, IP addresses or company names you want to keep private.
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How do you want to use scve?
+      options:
+        - On single servers (scve scan / scve fix)
+        - With the manager server and agents
+        - Not sure yet
+    validations:
+      required: true
+  - type: textarea
+    id: hosts
+    attributes:
+      label: Linux releases and number of servers
+      placeholder: |
+        Ubuntu 22.04 × 30, Rocky Linux 9 × 12
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network access of the servers
+      options:
+        - Direct internet access
+        - Internal mirror / proxy only
+        - Air-gapped (no network to the outside)
+        - Mixed
+    validations:
+      required: true
+  - type: textarea
+    id: services
+    attributes:
+      label: What runs on the servers?
+      description: The services that must stay up while patching (for health checks), and whether any are databases or other stateful services.
+      placeholder: nginx + Java app on 8080, PostgreSQL on 2 hosts
+  - type: textarea
+    id: help
+    attributes:
+      label: What would you like help with?
+      placeholder: Health check setup, ring sizes for rollouts, approval flow, offline vulnerability data...
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: When do you plan to start? (optional)

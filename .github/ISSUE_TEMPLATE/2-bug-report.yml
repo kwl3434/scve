@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in scve does not work as expected.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You can write in English, Korean or Japanese. / 한국어로 쓰셔도 됩니다. / 日本語でも大丈夫です。
+
+        **This issue is public.** Remove passwords, tokens, internal host names and IP addresses from logs. Security problems: please use the private report link instead.
+  - type: input
+    id: version
+    attributes:
+      label: scve version
+      description: Output of `scve version`
+      placeholder: scve v0.4.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Linux release
+      description: PRETTY_NAME from /etc/os-release
+      placeholder: Ubuntu 24.04.3 LTS
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - scan
+        - fix / rollback
+        - doctor
+        - vulnerability data (db update / import)
+        - manager server or web screens
+        - agent
+        - packages / install
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. sudo scve fix --plan
+        2. ...
+  - type: textarea
+    id: output
+    attributes:
+      label: Command output and exit code
+      description: For fix and rollback, include the exit code (`echo $?`).
+      render: text
