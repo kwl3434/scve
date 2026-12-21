@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Repositories change every week: re-test and refresh the README results.
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -107,9 +110,62 @@ jobs:
             echo '| End to end | ${{ steps.e2e.outcome }} |'
             if [[ -f "$logs/steps.md" ]]; then cat "$logs/steps.md"; fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the result table
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/table"
+          cp "$RUNNER_TEMP/results/steps.md" "$RUNNER_TEMP/table/" 2>/dev/null || true
+          echo "$EXPECT" > "$RUNNER_TEMP/table/expect"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.name }}
+          path: ${{ runner.temp }}/table
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: scve-logs-${{ matrix.name }}
           path: ${{ runner.temp }}/results
           retention-days: 7
+
+  # The README shows results.svg from the test-results branch. Only runs of
+  # main (push, schedule, by hand) update it, never pull requests.
+  results:
+    needs: distro
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: test-results
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: ${{ runner.temp }}/in
+      - name: Render
+        run: |
+          python3 test/distros/render-results.py "$RUNNER_TEMP/in" "$RUNNER_TEMP/out" \
+            --commit "$GITHUB_SHA" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          cat "$RUNNER_TEMP/out/results.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish to the test-results branch
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch -q origin test-results:test-results 2>/dev/null; then
+            git worktree add "$RUNNER_TEMP/site" test-results
+          else
+            git worktree add --detach "$RUNNER_TEMP/site"
+            git -C "$RUNNER_TEMP/site" checkout -q --orphan test-results
+            git -C "$RUNNER_TEMP/site" rm -rqf .
+          fi
+          mkdir -p "$RUNNER_TEMP/site/distros"
+          cp "$RUNNER_TEMP"/out/* "$RUNNER_TEMP/site/distros/"
+          cd "$RUNNER_TEMP/site"
+          git add -A
+          git commit -qm "Distribution test results for ${GITHUB_SHA::7}" || { echo "No changes"; exit 0; }
+          git push -q origin test-results
