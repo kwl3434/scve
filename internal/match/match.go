@@ -151,7 +151,7 @@ func evaluate(v vulndb.Vuln, release string, t target) (hit bool, fix string, sc
 		if m, known := entryModular(a); known && m != modular(t.version) {
 			continue
 		}
-		if modular(t.version) && !sameStream(a, t.version) {
+		if modular(t.version) && !sameStream(a, t.version, StreamsInSummary(v.Summary)) {
 			continue
 		}
 		ok, candidate, err := affected(a, t.version)
@@ -278,13 +278,58 @@ func streamKey(version string) string {
 	return parts[0] + "." + parts[1]
 }
 
+// moduleStream matches "nodejs:26" or "nginx:1.22" in an advisory summary:
+// a lowercase module name and a stream that starts with a digit. Advisory IDs
+// ("ALSA-2026:104733") and named streams ("container-tools:rhel8") do not
+// match.
+var moduleStream = regexp.MustCompile(`(?:^|[\s(,])[a-z][a-z0-9_+.-]*:([0-9][0-9A-Za-z.]*)\b`)
+
+// StreamsInSummary returns the version-like module streams an advisory
+// summary names, such as "26" in "Important: nodejs:26 security update".
+func StreamsInSummary(summary string) []string {
+	var out []string
+	for _, m := range moduleStream.FindAllStringSubmatch(summary, -1) {
+		if s := strings.TrimRight(m[1], "."); !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// upstream is the upstream version of an rpm version ("1:26.8.2-1.module..." -> "26.8.2").
+func upstream(version string) string {
+	if _, v, ok := strings.Cut(version, ":"); ok {
+		version = v
+	}
+	version, _, _ = strings.Cut(version, "-")
+	return version
+}
+
 // sameStream reports whether a module entry belongs to the installed module
-// stream. Seen on AlmaLinux 8: nginx 1:1.14.1-9.module_el8.3.0 (stream 1.14)
-// matched an advisory whose fix 1:1.22.1-1.module_el8.8.0 exists only in
-// stream 1.22, so every fix of the package looked missing. An entry whose
-// module versions are all of other streams does not apply; an entry without
-// module versions is left to the other rules.
-func sameStream(a vulndb.Affected, installed string) bool {
+// stream.
+//
+// An entry applies when the installed version is in a version-like stream the
+// advisory summary names: nodejs streams are named by major version
+// (nodejs:26), so 26.8.2 and the fix 26.13.1 are the same stream (seen on
+// AlmaLinux 9 and Rocky Linux 8 and 9, where the major.minor rule below
+// dropped every nodejs:26 advisory). The summary only adds matches: packages
+// of a module can have their own versions (mod_http2 1.15 in httpd:2.4), so
+// a summary stream that the installed version does not start with is no
+// proof of another stream.
+//
+// Otherwise the upstream major.minor of the versions decides. Seen on
+// AlmaLinux 8: nginx 1:1.14.1-9.module_el8.3.0 (stream 1.14) matched an
+// advisory whose fix 1:1.22.1-1.module_el8.8.0 exists only in stream 1.22, so
+// every fix of the package looked missing. An entry whose module versions are
+// all of other streams does not apply; an entry without module versions is
+// left to the other rules.
+func sameStream(a vulndb.Affected, installed string, streams []string) bool {
+	v := upstream(installed)
+	for _, s := range streams {
+		if v == s || strings.HasPrefix(v, s+".") {
+			return true
+		}
+	}
 	want := streamKey(installed)
 	seen := false
 	check := func(v string) bool {

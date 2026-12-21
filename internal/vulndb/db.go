@@ -40,6 +40,7 @@ type Affected struct {
 }
 type Vuln struct {
 	ID               string         `json:"id"`
+	Summary          string         `json:"summary,omitempty"` // names RHEL-family module streams ("nodejs:26 security update")
 	Aliases          []string       `json:"aliases,omitempty"`
 	Upstream         []string       `json:"upstream,omitempty"`
 	Modified         time.Time      `json:"modified,omitzero"`
