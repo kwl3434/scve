@@ -1,7 +1,7 @@
 {
- "updated": "2026-12-21 07:23 UTC",
- "commit": "8269289e498dc1a861f2adcd9b09213ec484fd69",
- "run_url": "https://github.com/kwl3434/scve/actions/runs/50747003839",
+ "updated": "2026-12-21 08:53 UTC",
+ "commit": "2fde5f1833d7b435281b90302a81e50be3f489b8",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/50759431998",
  "apps": [
   "nginx",
   "apache",
@@ -247,28 +247,28 @@
   },
   "ubuntu-22.04": {
    "nginx": {
-    "code": "P",
-    "detail": "passed: 1.18.0-6ubuntu14 → 1.18.0-6ubuntu14.25, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "apache": {
-    "code": "P",
-    "detail": "passed: 2.4.52-1ubuntu4 → 2.4.52-1ubuntu4.29, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "openssl": {
-    "code": "P",
-    "detail": "passed: 3.0.2-0ubuntu1 → 3.0.2-0ubuntu1.31, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "curl": {
-    "code": "P",
-    "detail": "passed: 7.81.0-1 → 7.81.0-1ubuntu1.32, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "java": {
-    "code": "S",
-    "detail": "skipped (only openjdk-21-jre-headless 21.0.13.1+2-1~22.04.1 available)"
+    "code": "?",
+    "detail": ""
    },
    "node": {
-    "code": "P",
-    "detail": "passed: 12.22.9~dfsg-1ubuntu3 → 12.22.9~dfsg-1ubuntu3.6, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    }
   },
   "ubuntu-24.04": {
@@ -299,28 +299,28 @@
   },
   "ubuntu-26.04": {
    "nginx": {
-    "code": "P",
-    "detail": "passed: 1.28.3-2ubuntu1 → 1.28.3-2ubuntu1.16, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "apache": {
-    "code": "P",
-    "detail": "passed: 2.4.66-2ubuntu2 → 2.4.66-2ubuntu2.10, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "openssl": {
-    "code": "P",
-    "detail": "passed: 3.5.5-1ubuntu3 → 3.5.5-1ubuntu3.8, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "curl": {
-    "code": "P",
-    "detail": "passed: 8.18.0-1ubuntu2 → 8.18.0-1ubuntu2.9, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "java": {
-    "code": "P",
-    "detail": "passed: 21.0.11~8ea-1 → 21.0.13.1+2-1~26.04.1, manual and automatic rollback"
+    "code": "?",
+    "detail": ""
    },
    "node": {
-    "code": "S",
-    "detail": "skipped (only nodejs 22.22.1+dfsg+~cs22.19.15-1ubuntu1 available)"
+    "code": "?",
+    "detail": ""
    }
   }
  },
