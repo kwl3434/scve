@@ -97,6 +97,7 @@ jobs:
           mkdir -p "$logs"
           docker logs scve-test > "$logs/systemd.log" 2>&1 || true
           docker rm -f scve-test || true
+          if [[ -f "$logs/steps.md" ]]; then cat "$logs/steps.md"; fi
           {
             echo "### $IMAGE ($EXPECT)"
             echo '| Step | Result |'
