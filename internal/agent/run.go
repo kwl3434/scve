@@ -160,7 +160,7 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 			p.Patch = jobs.Status()
 			jobs.MachineID = p.Host.MachineID
 		}
-		err = Send(ctx, client, c, p)
+		err = send(ctx, client, c, p, logf)
 		inventoried = err == nil
 		return err
 	}

@@ -1939,6 +1939,18 @@ html[lang="ja"] .badge-kev {
   margin-top: 3px;
 }
 
+.data-notice .banner-text {
+  flex-basis: 320px;
+}
+
+.data-notice p {
+  margin: 4px 0 0;
+}
+
+.data-notice strong {
+  overflow-wrap: anywhere;
+}
+
 /* ==========================================================================
    Assets & repositories
    ========================================================================== */

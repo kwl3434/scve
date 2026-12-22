@@ -96,7 +96,12 @@ func (q *request) ingest() any {
 		h.Hostname, h.Pretty, eco, h.AgentVersion, stamp(q.now), jsonText(p), pi.AllowPatch, pi.Stateful, pi.Engine,
 		jsonText(p.AutoUpdates), id)
 	q.exec("UPDATE plan_hosts SET awaiting_inventory=0 WHERE host_id=? AND awaiting_inventory<>0", id)
-	q.match(id, p)
+	if !q.match(id, p) {
+		q.wait(h, eco)
+		q.errorCode = agent.NoVulnData
+		fail(503)
+	}
+	delete(q.noData, h.MachineID)
 	q.rollout()
 	return object{"host_id": id}
 }
@@ -322,7 +327,9 @@ func (q *request) stillMatching(p agent.Payload) (keys map[[2]string]bool, ok bo
 	return keys, true
 }
 
-func (q *request) match(id int64, p agent.Payload) {
+// match stores the findings of a host. It changes nothing and returns false
+// when the vulnerability data for the system of the host cannot be loaded.
+func (q *request) match(id int64, p agent.Payload) bool {
 	os := p.Host.OS()
 	eco, _ := os.Ecosystem()
 	pkgs := make([]inventory.Package, 0, len(p.Packages))
@@ -336,7 +343,7 @@ func (q *request) match(id int64, p agent.Payload) {
 	idx := indexes(p, names)
 	db, kev, epss, err := q.feeds.LoadFor([]string{eco}, names)
 	if err != nil {
-		fail(503)
+		return false
 	}
 	// Separate the CVSS-only signal from the configurable EPSS threshold.
 	matches, err := match.Match(os, pkgs, db, kev, nil)
@@ -388,6 +395,7 @@ func (q *request) match(id int64, p agent.Payload) {
 		f.Fixed = &q.now
 		q.save(f, r)
 	}
+	return true
 }
 
 func (q *request) save(f finding, r row) {
@@ -443,7 +451,9 @@ func (s *Server) RematchAll(ctx context.Context) error {
 			}
 			var p agent.Payload
 			check(json.Unmarshal([]byte(r["last_inventory"]), &p))
-			q.match(number(r["id"]), p)
+			if !q.match(number(r["id"]), p) {
+				fail(503)
+			}
 			// Defer the team notification to the end of this rematch.
 			pending, q.newUrgent = q.newUrgent, nil
 			q.audit("system", "api", "rematch", "hosts/"+r["id"])

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
@@ -46,6 +46,14 @@ export function AssetsScreen({ hostId }: { hostId: string }) {
 
   const counts = useMemo(() => countsByHost(open.data), [open.data]);
   const list = hosts.data ?? [];
+  // A host that appears while this screen is open must not read as "0 open".
+  const hostCount = hosts.data?.length;
+  const knownHosts = useRef(hostCount);
+  const reloadOpen = open.reload;
+  useEffect(() => {
+    if (knownHosts.current !== undefined && knownHosts.current !== hostCount) reloadOpen();
+    knownHosts.current = hostCount;
+  }, [hostCount, reloadOpen]);
   const now = Date.now();
   const enriched = list.map((h) => ({ host: h, c: counts.get(h.id) ?? emptyCounts(), stale: isStale(h.last_seen, now) }));
   const n = {

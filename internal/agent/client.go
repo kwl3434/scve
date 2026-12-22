@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -150,6 +151,26 @@ func call(ctx context.Context, c *http.Client, cfg Config, method, path string, 
 }
 
 func Send(ctx context.Context, client *http.Client, cfg Config, p Payload) error {
+	return send(ctx, client, cfg, p, func(string, ...any) {})
+}
+
+// NoVulnData is the error code of a manager that cannot take an inventory
+// because it has no vulnerability data for the system of the host.
+const NoVulnData = "no_vulnerability_data"
+
+func problem(res *http.Response) string {
+	var reply struct {
+		Error string `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&reply) == nil && reply.Error == NoVulnData {
+		return "the manager has no vulnerability data for this system yet; add it under Administration > Vulnerability data"
+	}
+	return "the manager answered HTTP " + strconv.Itoa(res.StatusCode)
+}
+
+// send retries until the manager takes the inventory. It logs why it waits,
+// once for each reason.
+func send(ctx context.Context, client *http.Client, cfg Config, p Payload, logf func(string, ...any)) error {
 	if cfg.Token == "" {
 		return errRequest
 	}
@@ -166,12 +187,20 @@ func Send(ctx context.Context, client *http.Client, cfg Config, p Payload) error
 	if err := z.Close(); err != nil {
 		return err
 	}
+	var logged string
 	for delay := 250 * time.Millisecond; ; delay = min(delay*2, time.Minute) {
+		reason := "cannot reach the manager"
 		res, err := post(ctx, client, cfg.Server, "inventory", cfg.Token, buf.Bytes())
 		var certErr *tls.CertificateVerificationError
 		if err == nil {
+			if res.StatusCode/100 != 2 {
+				reason = problem(res)
+			}
 			res.Body.Close()
 			if res.StatusCode/100 == 2 {
+				if logged != "" {
+					logf("inventory delivered")
+				}
 				return nil
 			}
 			if res.StatusCode < 500 && res.StatusCode != 429 {
@@ -179,6 +208,10 @@ func Send(ctx context.Context, client *http.Client, cfg Config, p Payload) error
 			}
 		} else if errors.Is(err, errPin) || errors.Is(err, errRequest) || errors.As(err, &certErr) {
 			return errRequest
+		}
+		if reason != logged && ctx.Err() == nil {
+			logf("inventory not delivered, trying again: %s", reason)
+			logged = reason
 		}
 		select {
 		case <-ctx.Done():

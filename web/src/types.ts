@@ -135,6 +135,9 @@ export interface VulnDB {
   kev_updated_at?: string;
   epss_updated_at?: string;
   files?: Record<string, FileMeta> | null;
+  update_status?: string;
+  /** Hosts refused in the last minutes for lack of data. Not sent to remediators. */
+  waiting?: { hostname: string; ecosystem: string }[];
 }
 
 export interface User {

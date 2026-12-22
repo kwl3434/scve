@@ -42,6 +42,7 @@ type Server struct {
 	feeds      vulndb.Store
 	sessions   map[string]session
 	attempts   map[string]limit
+	noData     map[string]waitingHost // by machine ID, guarded by serial
 	ctx        context.Context
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
@@ -126,7 +127,7 @@ func open(cfg Config) (*Server, error) {
 	}
 	s := &Server{
 		Config: cfg, db: db, feeds: vulndb.Store{Dir: cfg.VulnDB},
-		sessions: map[string]session{}, attempts: map[string]limit{},
+		sessions: map[string]session{}, attempts: map[string]limit{}, noData: map[string]waitingHost{},
 		jobs: make(chan struct{}, 1), send: make(chan struct{}, 1),
 		signer: key,
 	}
@@ -553,8 +554,7 @@ func (q *request) route() any {
 		return q.admin(base)
 	case "vulndb":
 		if method == "GET" && !has {
-			meta, _ := q.feeds.Status()
-			return meta
+			return q.feedStatus()
 		}
 		if q.role != "admin" || q.scope != "" {
 			fail(403)

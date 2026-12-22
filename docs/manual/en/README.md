@@ -804,6 +804,7 @@ Common `scve doctor` failures and warnings, and how to fix them:
 - **`scve fix` refuses with `/etc/scve/checks.json` error:** Ensure the file is valid JSON with only supported keys, owned by `root`, and not writable by group or others (`sudo chown root:root /etc/scve/checks.json && sudo chmod 600 /etc/scve/checks.json`).
 - **`scve fix` refuses because of an unfinished transaction:** Run `scve tx list` to see the interrupted transaction, then run `sudo scve rollback <tx-id>` (or `sudo scve rollback --last`) to complete recovery before starting a new patch.
 - **`scve agent enroll` fails on self-signed server TLS:** Pass `--fingerprint <SHA256>` using the fingerprint printed by `scve serve` at startup.
+- **An enrolled host does not appear in the manager:** A new manager has no vulnerability data and cannot check hosts yet. The manager shows **Hosts waiting for vulnerability data** at the top of every screen: press **Update from the internet**, or **Import an archive** in an air-gapped network. The host appears within about a minute after the data arrives. If there is no such notice, `journalctl -u scve-agent` on the host says why its inventory was not delivered.
 - **`scve serve` refuses to start because of `signing.key` permissions:** Restrict permissions on `<data>/signing.key` with `chmod 0600 signing.key` in the server data directory.
 
 ---

@@ -244,7 +244,7 @@ paths:
   /vulndb/update:
     post:
       summary: "Update feeds and queue matching as administrator"
-      description: Supply ecosystem values in the query or JSON body. The default uses all enrolled host ecosystems. Poll settings for update_status.
+      description: Supply ecosystem values in the query or JSON body. The default uses the ecosystems of all enrolled and waiting hosts. Poll settings for update_status.
       security: [{"cookie": [], "csrf": []}]
       parameters:
         - {"in": "query", "name": "ecosystem", "schema": {"type": "array", "items": {"type": "string"}}, "explode": true, "style": "form"}
@@ -690,6 +690,17 @@ components:
               fetched_at: {type: string, format: date-time}
               size: {type: integer}
               sha256: {type: string}
+        update_status: {type: string, enum: ["", queued, running, complete, failed]}
+        waiting:
+          description: |
+            Hosts whose inventory was refused in the last minutes because
+            vulnerability data for their system is missing. Omitted for remediators.
+          type: array
+          items:
+            type: object
+            properties:
+              hostname: {type: string}
+              ecosystem: {type: string}
     Login:
       type: "object"
       properties: {"name": {"type": "string"}, "password": {"type": "string", "writeOnly": true}}
