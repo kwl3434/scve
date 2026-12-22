@@ -57,9 +57,11 @@ for ch in stable edge; do
 done
 cd - >/dev/null
 
-# rpm: repository metadata per channel
+# rpm: repository metadata per channel. Newer createrepo_c defaults to zstd,
+# which scve doctor and scan cannot read. --update rewrites every file,
+# so metadata published as .zst turns into .gz on the next run.
 for ch in stable edge; do
-  createrepo_c --update -q "$repo/rpm/$ch"
+  createrepo_c --update --general-compress-type=gz -q "$repo/rpm/$ch"
   rm -f "$repo/rpm/$ch/repodata/repomd.xml.asc"
   gpg --batch --yes --local-user "$fpr" --armor --detach-sign \
     -o "$repo/rpm/$ch/repodata/repomd.xml.asc" "$repo/rpm/$ch/repodata/repomd.xml"

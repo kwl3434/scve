@@ -17,13 +17,14 @@ func (q *request) user() any {
 		Teams    []int64 `json:"team_ids"`
 	}
 	id := number(q.id)
-	var hash, previousRole string
+	var hash, previousName, previousRole string
 	if id != 0 {
 		u := q.one("SELECT * FROM users WHERE id=?", id)
 		if u == nil {
 			fail(404)
 		}
 		b.Name = u["name"]
+		previousName = b.Name
 		b.Role = u["role"]
 		previousRole = b.Role
 		b.Language = u["language"]
@@ -31,7 +32,8 @@ func (q *request) user() any {
 		hash = u["password_hash"]
 	}
 	q.decode(&b)
-	if strings.TrimSpace(b.Name) == "" || !slices.Contains([]string{"admin", "remediator", "auditor"}, b.Role) || !slices.Contains([]string{"", "en", "ko", "ja"}, b.Language) {
+	// An account stored with a bad name can still be disabled or renamed.
+	if b.Name != previousName && !ValidUserName(b.Name) || strings.TrimSpace(b.Name) == "" || !slices.Contains([]string{"admin", "remediator", "auditor"}, b.Role) || !slices.Contains([]string{"", "en", "ko", "ja"}, b.Language) {
 		fail(400)
 	}
 	if q.one("SELECT id FROM users WHERE name=? AND id<>?", b.Name, id) != nil {
