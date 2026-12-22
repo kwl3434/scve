@@ -19,6 +19,10 @@ func (q *request) enqueue(i int, e notify.Event) int64 {
 
 func (q *request) queue(kind string, f finding) {
 	for i, t := range q.settings().Targets {
+		if t.ForPeople() {
+			q.queueFinding(i, t.Lang, kind, f)
+			continue
+		}
 		q.enqueue(i, notify.Event{Kind: kind, Lang: t.Lang, Payload: f})
 	}
 }
@@ -171,9 +175,13 @@ func (s *Server) deliver() {
 				target = q.settings().Targets[number(r["target"])]
 				check(json.Unmarshal([]byte(r["event"]), &event))
 				if event.Kind == notify.UrgentKind && !q.prepareOwnerMail(id, &target, &event) ||
-					event.Kind == notify.ApprovalsKind && !q.prepareApprovals(&target, &event) {
+					event.Kind == notify.ApprovalsKind && !q.prepareApprovals(&target, &event) ||
+					(event.Kind == "new_urgent" || event.Kind == "past_due") && target.ForPeople() && !q.prepareFindings(id, &event) {
 					q.exec("DELETE FROM deliveries WHERE id=?", id)
 					target = notify.Target{}
+				}
+				if target.ForPeople() {
+					event.Server = q.PublicURL
 				}
 			})
 			if err != nil || id == "" {

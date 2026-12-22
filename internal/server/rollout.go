@@ -120,10 +120,14 @@ func (q *request) emergencyState() emergencyStop {
 // notifyAll queues one event per notification target.
 func (q *request) notifyAll(kind string, payload any) {
 	for i, t := range q.settings().Targets {
-		// One inventory can create dozens of plans. People get one mail for
-		// all of them; webhooks and Slack keep one event per plan.
-		if plan, ok := payload.(object); ok && kind == "plan-needs-approval" && t.Kind == "email" {
-			q.queueApproval(i, t.Lang, plan["plan_id"].(int64))
+		// One inventory can create dozens of plans. People get one message
+		// for all of them. Webhooks keep one event per plan.
+		if plan, ok := payload.(object); ok && t.ForPeople() {
+			if kind == "plan-needs-approval" {
+				q.queueApproval(i, t.Lang, plan["plan_id"].(int64))
+			} else {
+				q.queueIncident(i, t.Lang, kind, plan)
+			}
 			continue
 		}
 		q.enqueue(i, notify.Event{Kind: kind, Lang: t.Lang, Payload: payload})

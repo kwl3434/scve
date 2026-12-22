@@ -29,10 +29,8 @@ https://manager.example.test/approvals
 	if subject != "Patch plans to approve (2)" || body != want {
 		t.Errorf("subject %q\ngot:\n%s\nwant:\n%s", subject, body, want)
 	}
-	for _, target := range []string{"webhook", "slack"} {
-		if (notify.Delivery{}).Send(context.Background(), notify.Target{Kind: target, Lang: "en", URL: "https://127.0.0.1:1"}, e) == nil {
-			t.Errorf("%s accepted a mail-only event", target)
-		}
+	if (notify.Delivery{}).Send(context.Background(), notify.Target{Kind: "webhook", Lang: "en", URL: "https://127.0.0.1:1"}, e) == nil {
+		t.Error("webhook accepted a message for people")
 	}
 }
 

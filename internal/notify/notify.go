@@ -35,6 +35,9 @@ type Event struct {
 	Kind    string `json:"kind"`
 	Lang    string `json:"lang"`
 	Payload any    `json:"payload"`
+	// Server is the manager's address for links in messages to people.
+	// Webhook events do not carry it.
+	Server string `json:"server,omitempty"`
 }
 
 type Sender interface {
@@ -76,7 +79,7 @@ func (t Target) Valid() bool {
 var labels = map[string]map[string]string{
 	"ko": {"daily_summary": "일일 요약", "new_urgent": "새 긴급 취약점", "past_due": "조치 기한 지남",
 		EnrollmentKind: "에이전트 등록 안내", UrgentKind: "담당 서버의 긴급 조치 목록", ApprovalsKind: "승인할 패치 계획",
-		"plan-needs-approval": "패치 계획 승인 필요", "rollout-halted": "패치 배포 중단", "host-rolled-back": "호스트 자동 되돌림", "emergency-stop": "긴급 정지"},
+		"plan-needs-approval": "패치 계획 승인 필요", "rollout-halted": "패치 배포 중단", "host-rolled-back": "호스트 자동 되돌림", "emergency-stop": "긴급 중지"},
 	"ja": {"daily_summary": "日次概要", "new_urgent": "新しい緊急脆弱性", "past_due": "対応期限超過",
 		EnrollmentKind: "エージェントの登録手順", UrgentKind: "担当ホストの緊急対応一覧", ApprovalsKind: "承認待ちのパッチ計画",
 		"plan-needs-approval": "パッチ計画の承認が必要", "rollout-halted": "パッチ展開の停止", "host-rolled-back": "ホストの自動ロールバック", "emergency-stop": "緊急停止"},
@@ -94,7 +97,7 @@ func (Delivery) Send(ctx context.Context, t Target, e Event) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if t.Kind != "email" && (e.Kind == EnrollmentKind || e.Kind == UrgentKind || e.Kind == ApprovalsKind) {
+	if t.Kind != "email" && (e.Kind == EnrollmentKind || e.Kind == UrgentKind) || t.Kind == "webhook" && e.Kind == ApprovalsKind {
 		return failed
 	}
 	var b []byte
@@ -112,7 +115,7 @@ func (Delivery) Send(ctx context.Context, t Target, e Event) error {
 		if t.Kind == "email" {
 			return mail(ctx, t, title, msg)
 		}
-		b, _ = json.Marshal(map[string]string{"text": strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(msg)})
+		b, _ = json.Marshal(map[string]string{"text": strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(title + "\n" + msg)})
 	}
 	r, err := http.NewRequestWithContext(ctx, "POST", t.URL, bytes.NewReader(b))
 	if err != nil {

@@ -192,6 +192,13 @@ func (q *request) admin(base string) any {
 			} else {
 				q.exec("UPDATE teams SET name=?,email=? WHERE id=?", b.Name, b.Email, id)
 			}
+			// A first address makes this team reachable: tell it about the
+			// urgent work already waiting on its hosts.
+			if id != "" && old["email"] == "" && b.Email != "" {
+				for _, h := range q.rows("SELECT id FROM hosts WHERE owner_team_id=?", id) {
+					q.handOver(h["id"])
+				}
+			}
 			if old["email"] != b.Email {
 				q.auditDetail = object{"id": teamID, "email": b.Email}
 			}

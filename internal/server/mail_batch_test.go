@@ -148,3 +148,83 @@ func TestApprovalMailIsBatched(t *testing.T) {
 		t.Errorf("%d approval mails, want 1", n)
 	}
 }
+
+// One readable message for the officer, on email and Slack, and the webhook
+// still gets its separate events without the additions for people.
+func TestUrgentMessageForOfficerIsBatched(t *testing.T) {
+	e := newOwnerEnv(t, ownerPublicURL)
+	admin := e.admin()
+	setTargets(t, admin,
+		map[string]any{"kind": "webhook", "lang": "en", "url": "https://hooks.example.test"},
+		map[string]any{"kind": "slack", "lang": "ko", "url": "https://hooks.slack.example.test/x"},
+		map[string]any{"kind": "email", "lang": "en", "smtp": "smtp.example.test:587", "from": "scve@example.test", "to": "secteam@example.test"})
+	for _, n := range []string{"web-1", "web-2"} {
+		e.sendInventory(e.enroll(admin, "web"), debian12, machineOf(n), n+".example.test")
+	}
+	of := func(target, kind string) (out []sentEvent) {
+		for _, ev := range e.rec.ofKind(kind) {
+			if ev.Target.Kind == target {
+				out = append(out, ev)
+			}
+		}
+		return
+	}
+	arrives(t, "webhook events", func() bool { return mentions(of("webhook", "new_urgent"), "CVE-2026-90002") == 4 })
+	if n := len(of("email", "new_urgent")) + len(of("slack", "new_urgent")); n != 0 {
+		t.Fatalf("%d messages to people before the delay", n)
+	}
+	e.clock.Set(T0.Add(61 * time.Second))
+	arrives(t, "messages", func() bool { return len(of("email", "new_urgent")) == 1 && len(of("slack", "new_urgent")) == 1 })
+	_, body := notify.Compose(of("email", "new_urgent")[0].Event)
+	for _, want := range []string{"Upgrades: 1 · Hosts: 2\n" + ownerPublicURL + "/today", "- glibc 2.36-9+deb12u7 → 2.36-9+deb12u8 (Debian:12)", "web-1.example.test, web-2.example.test", "To do: "} {
+		if !strings.Contains(body, want) {
+			t.Errorf("mail lacks %q:\n%s", want, body)
+		}
+	}
+	// Overdue: again one message, and only once.
+	e.clock.Set(T0.Add(25 * time.Hour))
+	rematch(t, e)
+	e.clock.Set(T0.Add(25*time.Hour + 61*time.Second))
+	arrives(t, "past due message", func() bool { return len(of("email", "past_due")) == 1 })
+	if _, body = notify.Compose(of("email", "past_due")[0].Event); !strings.Contains(body, "CVE-2026-90002") {
+		t.Errorf("past due mail:\n%s", body)
+	}
+	for _, ev := range e.rec.events() {
+		if ev.Target.Kind == "webhook" && (ev.Event.Server != "" || ev.Event.Kind == notify.ApprovalsKind) {
+			t.Errorf("webhook got a message for people: %+v", ev.Event)
+		}
+	}
+	time.Sleep(6 * time.Second)
+	if a, b := len(of("email", "new_urgent")), len(of("email", "past_due")); a != 1 || b != 1 {
+		t.Errorf("mails: %d new urgent, %d past due; want 1 and 1", a, b)
+	}
+}
+
+// Fixed before the message leaves: nothing to tell.
+func TestUrgentMessageDropsFixedFindings(t *testing.T) {
+	e := newOwnerEnv(t, ownerPublicURL)
+	admin := e.admin()
+	mailTarget(t, admin, "en")
+	cfg := e.enroll(admin, "web")
+	e.sendInventory(cfg, debian12, mH1, nH1)
+	e.sendInventory(cfg, upgradedDebian12(t), mH1, nH1)
+	e.clock.Set(T0.Add(5 * time.Minute))
+	time.Sleep(6 * time.Second)
+	settle(e)
+	if n := len(e.rec.ofKind("new_urgent")); n != 0 {
+		t.Errorf("%d messages about fixed findings", n)
+	}
+}
+
+func TestFirstTeamAddressMailsBacklog(t *testing.T) {
+	e := newOwnerEnv(t, ownerPublicURL)
+	admin := e.admin()
+	mailTarget(t, admin, "en")
+	team := teamWith(t, admin, "web", "")
+	e.sendInventory(e.enroll(admin, "web"), debian12, mH1, nH1)
+	assign(admin, admin.hostIDByMachine(mH1), jsonID(team))
+	admin.want("PATCH", "/teams/"+team, map[string]any{"email": "web-ops@example.com"}, http.StatusOK)
+	admin.want("PATCH", "/teams/"+team, map[string]any{"name": "web2"}, http.StatusOK)
+	e.clock.Set(T0.Add(61 * time.Second))
+	arrives(t, "backlog mail", func() bool { return len(mailsTo(e, "web-ops@example.com")) == 1 })
+}

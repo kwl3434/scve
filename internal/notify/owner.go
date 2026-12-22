@@ -34,7 +34,11 @@ type UrgentRow struct {
 	Plan, State                            string
 }
 
-// Compose returns the email subject and plain text for an event.
+// ForPeople reports whether a target is read by a person. Those get readable,
+// batched messages. A webhook gets one JSON event at a time.
+func (t Target) ForPeople() bool { return t.Kind == "email" || t.Kind == "slack" }
+
+// Compose returns the subject and plain text of a message to a person.
 func Compose(e Event) (subject, body string) {
 	subject = Title(e.Lang, e.Kind)
 	switch e.Kind {
@@ -52,9 +56,14 @@ func Compose(e Event) (subject, body string) {
 			body = p.compose(e.Lang)
 		}
 	default:
-		if b, err := json.Marshal(e); err == nil {
-			body = subject + "\n" + string(b)
+		b, err := json.Marshal(e.Payload)
+		if err != nil {
+			break
 		}
+		if s, text, ok := readable(e, b); ok {
+			return s, text
+		}
+		body = string(b)
 	}
 	return
 }
@@ -123,6 +132,7 @@ var reportTexts = map[string]reportText{
 	},
 }
 
+// The words of a report also serve the messages for the security officer.
 func (r UrgentRow) action(t reportText) string {
 	switch r.State {
 	case "needs-approval":
