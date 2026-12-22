@@ -525,6 +525,24 @@ sudo scve agent run --once
 sudo scve agent run --interval 6h
 ```
 
+### 管理サーバーとエージェントのアップグレード
+
+管理サーバーのデータディレクトリをバックアップしてから、パッケージをアップグレードします。
+
+```sh
+sudo apt update && sudo apt install --only-upgrade scve   # Debian, Ubuntu
+sudo dnf upgrade scve                                     # RHEL, Rocky Linux, AlmaLinux
+```
+
+実行中のサービスは、再起動しなくても自動的に新しいバージョンへ切り替わります。
+
+- **管理サーバー:** 約10秒以内に切り替わります。処理中のリクエストを先に終え、新しい接続は失敗せずに少し待ち、サインインも維持されます。30秒を過ぎても終わらないリクエストは切断されます。
+- **エージェント:** そのホストで実行中のパッチがないときに、約1分以内に切り替わります。
+
+新しいプログラムがそのホストで動作しない場合は、古いバージョンが動き続けます。`journalctl -u scve-server -u scve-agent` に `continuing as the newly installed version` と表示されれば切り替え済みです。
+
+0.6.0-beta.1以前のバージョンにはこの機能がありません。これらのバージョン**から**アップグレードした後は、一度再起動してください: `sudo systemctl try-restart scve-server scve-agent`。実行中のパッチがないときに行ってください。ユニットファイルやそのオプションを変更した後も再起動が必要です。
+
 ### ユーザーロール
 
 - **セキュリティ責任者（`admin`）:** すべての画面、ホスト、ユーザー、チーム、トークン、ポリシー、通知、脆弱性データを管理できます。

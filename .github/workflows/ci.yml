@@ -58,6 +58,11 @@ jobs:
           systemctl cat scve-agent.service scve-server.service >/dev/null
           test -d /etc/scve
           sudo apt-get remove -y scve
+      - name: Upgrade a running manager and agent without a restart
+        run: |
+          GOFLAGS=-buildvcs=false sh packaging/build.sh 0.0.0-ci.0 "$RUNNER_TEMP/old"
+          sudo rm -rf /etc/scve /var/lib/scve
+          sudo bash test/upgrade/run.sh "$RUNNER_TEMP"/old/scve_*_amd64.deb "$RUNNER_TEMP"/dist/scve_*_amd64.deb
       - uses: actions/upload-artifact@v4
         with:
           name: packages

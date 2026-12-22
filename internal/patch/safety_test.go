@@ -360,3 +360,22 @@ func TestRestoreOperation(t *testing.T) {
 		}
 	}
 }
+
+func TestEngineBusy(t *testing.T) {
+	e := &Engine{StateDir: t.TempDir()}
+	if e.Busy() {
+		t.Fatal("no transaction runs")
+	}
+	release, err := e.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := &Engine{StateDir: e.StateDir}
+	if !other.Busy() {
+		t.Fatal("a running transaction was missed")
+	}
+	release()
+	if other.Busy() {
+		t.Fatal("the transaction has ended")
+	}
+}
