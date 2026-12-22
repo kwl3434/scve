@@ -1,7 +1,7 @@
 {
- "updated": "2026-12-22 02:56 UTC",
- "commit": "bdf9679286597fc13320490a29775edbee7e4a84",
- "run_url": "https://github.com/kwl3434/scve/actions/runs/50946838982",
+ "updated": "2026-12-22 04:29 UTC",
+ "commit": "e2f583e9819f5d4ef5d9a9432c9141470bdf1c7b",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/50968128029",
  "apps": [
   "nginx",
   "apache",
@@ -147,8 +147,8 @@
     "detail": "passed: 2:1.26.3-16.el10_3.1 → 2:1.26.3-16.el10_3.3, manual and automatic rollback"
    },
    "apache": {
-    "code": "P",
-    "detail": "passed: 0:2.4.63-13.el10_2.8 → 0:2.4.63-13.el10_3.9, manual and automatic rollback"
+    "code": "F",
+    "detail": "FAILED (exit 1)"
    },
    "openssl": {
     "code": "P",
