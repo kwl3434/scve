@@ -525,6 +525,24 @@ sudo scve agent run --once
 sudo scve agent run --interval 6h
 ```
 
+### Upgrade the manager and the agents
+
+Back up the manager's data directory, then upgrade the package:
+
+```sh
+sudo apt update && sudo apt install --only-upgrade scve   # Debian, Ubuntu
+sudo dnf upgrade scve                                     # RHEL, Rocky Linux, AlmaLinux
+```
+
+Running services continue as the new version on their own, without a restart:
+
+- **Manager:** within about 10 seconds. Open requests finish first, new connections wait a moment instead of failing, and people stay signed in. Requests still open after 30 seconds are cut off.
+- **Agent:** within about a minute, once no patch is running on the host.
+
+If the new program does not run on the host, the old version keeps working. `journalctl -u scve-server -u scve-agent` shows `continuing as the newly installed version`.
+
+Version 0.6.0-beta.1 and earlier cannot do this. After upgrading **from** one of them, restart once: `sudo systemctl try-restart scve-server scve-agent`. Do this when no patch is running. Also restart after changing the unit file or its options.
+
 ### User roles
 
 - **Security Officer (`admin`):** Full access to all screens, hosts, users, teams, tokens, policies, notifications, and vulnerability data.

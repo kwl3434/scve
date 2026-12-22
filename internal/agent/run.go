@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kwl3434/scve/internal/auth"
+	"github.com/kwl3434/scve/internal/handover"
 	"github.com/kwl3434/scve/internal/patch"
 )
 
@@ -62,22 +63,37 @@ func Load(path string) (Config, error) {
 	return c, nil
 }
 
+// upgradePoll is how often an idle agent looks for a newer installed version.
+const upgradePoll = time.Minute
+
 // RunOptions configures dependencies for RunWith (used by Run with zero values
 // in production, and with fakes in tests).
 type RunOptions struct {
-	Collector  *Collector                                       // nil = Collector{Root: "/"}
-	LoadLocal  func() (patch.LocalConfig, error)                // nil = patch.LoadLocalConfig(patch.LocalConfigPath)
-	Engine     Engine                                           // non-nil enables the job loop even off Linux
-	EngineName string                                           // "apt", "dnf" or "yum" when Engine != nil
-	Recover    func(context.Context) ([]patch.Tx, error)        // nil = eng.Recover when Engine is *patch.Engine (or production Linux), else no-op
-	SeenFile   string                                           // "" = SeenPath()
-	Now        func() time.Time                                 // nil = time.Now
-	Sleep      func(ctx context.Context, d time.Duration) error // nil = real timer
-	Logf       func(format string, args ...any)                 // nil = log.Printf
+	Collector  *Collector                                        // nil = Collector{Root: "/"}
+	LoadLocal  func() (patch.LocalConfig, error)                 // nil = patch.LoadLocalConfig(patch.LocalConfigPath)
+	Engine     Engine                                            // non-nil enables the job loop even off Linux
+	EngineName string                                            // "apt", "dnf" or "yum" when Engine != nil
+	Recover    func(context.Context) ([]patch.Tx, error)         // nil = eng.Recover when Engine is *patch.Engine (or production Linux), else no-op
+	SeenFile   string                                            // "" = SeenPath()
+	Now        func() time.Time                                  // nil = time.Now
+	Sleep      func(ctx context.Context, d time.Duration) error  // nil = real timer
+	Logf       func(format string, args ...any)                  // nil = log.Printf
+	Upgrade    func(ctx context.Context, busy func() bool) error // called between jobs, about every minute; continues as a newer installed version unless busy. nil = never
 }
 
 func Run(ctx context.Context, path string, once bool, interval time.Duration) error {
-	return RunWith(ctx, path, once, interval, RunOptions{})
+	opt := RunOptions{}
+	if bin := handover.Current(); bin != nil && !once {
+		opt.Upgrade = func(ctx context.Context, busy func() bool) error {
+			// Ask busy last: it takes the transaction lock for a moment.
+			if !bin.Replaced(ctx) || busy() {
+				return nil
+			}
+			log.Print("scve agent: continuing as the newly installed version")
+			return bin.Exec(nil, nil)
+		}
+	}
+	return RunWith(ctx, path, once, interval, opt)
 }
 
 func RunWith(ctx context.Context, path string, once bool, interval time.Duration, opt RunOptions) error {
@@ -290,6 +306,20 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 		delay := next.Sub(now())
 		if delay < 0 {
 			delay = 0
+		}
+		// No job of the manager runs here. A patch started by hand may: the
+		// new version could not take the transaction lock at its start.
+		for opt.Upgrade != nil && delay > 0 {
+			if err := opt.Upgrade(ctx, func() bool { return eng != nil && eng.Busy() }); err != nil {
+				return err
+			}
+			if delay <= upgradePoll {
+				break
+			}
+			if err := sleep(ctx, upgradePoll); err != nil {
+				return err
+			}
+			delay -= upgradePoll
 		}
 		if err := sleep(ctx, delay); err != nil {
 			return err

@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kwl3434/scve/internal/agent"
+	"github.com/kwl3434/scve/internal/handover"
 	"github.com/kwl3434/scve/internal/i18n"
 	"github.com/kwl3434/scve/internal/server"
 	"golang.org/x/term"
@@ -175,11 +178,68 @@ func manager(cmd string, args []string) int {
 	if e != nil {
 		return failed("tlsFailed")
 	}
-	srv := &http.Server{Addr: listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}}
-	fmt.Println(o.t("fingerprint", fp))
-	go func() { <-ctx.Done(); srv.Close() }()
-	if err := srv.ListenAndServeTLS("", ""); err != http.ErrServerClosed {
+	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}}
+	if f := handover.State(); f != nil {
+		if err := s.LoadSessions(f); err != nil {
+			log.Printf("scve server: sign-ins of the previous version are lost: %v", err)
+		}
+		f.Close()
+	}
+	ln, e := handover.Listen(listen)
+	if e != nil {
 		return failed("serveFailed")
 	}
+	fmt.Println(o.t("fingerprint", fp))
+	go func() { <-ctx.Done(); srv.Close() }()
+	upgraded := make(chan error, 1)
+	if bin := handover.Current(); bin != nil {
+		go func() {
+			for !bin.Replaced(ctx) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(10 * time.Second):
+				}
+			}
+			err := continueAs(bin, s, srv, ln)
+			log.Printf("scve server: cannot continue as the new version: %v", err)
+			upgraded <- err
+		}()
+	}
+	if err := srv.ServeTLS(ln, "", ""); err != http.ErrServerClosed {
+		return failed("serveFailed")
+	}
+	if ctx.Err() == nil {
+		<-upgraded
+		return failed("serveFailed") // systemd starts the new version
+	}
 	return 0
+}
+
+// continueAs hands the open socket and the sign-ins to the newly installed
+// version. Connections that arrive meanwhile wait in the socket's queue. It
+// returns only on failure.
+func continueAs(bin *handover.Binary, s *server.Server, srv *http.Server, ln net.Listener) error {
+	log.Print("scve server: continuing as the newly installed version")
+	tcp, ok := ln.(*net.TCPListener)
+	if !ok {
+		return os.ErrInvalid
+	}
+	socket, err := tcp.File() // stays open when srv closes ln
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if srv.Shutdown(ctx) != nil {
+		srv.Close()
+	}
+	state, err := s.SaveSessions()
+	if err != nil {
+		log.Printf("scve server: sign-ins are lost: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		return err
+	}
+	return bin.Exec(socket, state)
 }

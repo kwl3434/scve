@@ -525,6 +525,24 @@ sudo scve agent run --once
 sudo scve agent run --interval 6h
 ```
 
+### 관리 서버와 에이전트 올리기
+
+관리 서버의 데이터 폴더를 백업한 다음 패키지를 올립니다.
+
+```sh
+sudo apt update && sudo apt install --only-upgrade scve   # Debian, Ubuntu
+sudo dnf upgrade scve                                     # RHEL, Rocky Linux, AlmaLinux
+```
+
+실행 중인 서비스는 재시작하지 않아도 스스로 새 버전으로 이어서 동작합니다.
+
+- **관리 서버:** 약 10초 안에 바뀝니다. 처리 중인 요청을 먼저 끝내고, 새 접속은 실패하지 않고 잠깐 기다리며, 로그인도 유지됩니다. 30초가 지나도 끝나지 않은 요청은 끊습니다.
+- **에이전트:** 그 서버에서 진행 중인 패치가 없을 때 약 1분 안에 바뀝니다.
+
+새 프로그램이 그 서버에서 실행되지 않으면 옛 버전이 계속 동작합니다. `journalctl -u scve-server -u scve-agent`에 `continuing as the newly installed version`이 나오면 바뀐 것입니다.
+
+0.6.0-beta.1과 그 이전 버전에는 이 기능이 없습니다. 이 버전들**에서** 올린 뒤에는 한 번 재시작하세요: `sudo systemctl try-restart scve-server scve-agent`. 진행 중인 패치가 없을 때 실행하세요. 유닛 파일이나 그 옵션을 바꾼 뒤에도 재시작해야 합니다.
+
 ### 사용자 역할
 
 - **보안 담당자(`admin`):** 모든 화면과 서버, 사용자, 팀, 토큰, 정책, 알림, 취약점 데이터를 관리합니다.

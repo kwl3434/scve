@@ -300,6 +300,16 @@ func (e *Engine) lock() (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
+// Busy reports whether a transaction runs right now, also in another process.
+func (e *Engine) Busy() bool {
+	release, err := e.lock()
+	if err != nil {
+		return errors.Is(err, ErrBusy)
+	}
+	release()
+	return false
+}
+
 // Pending performs no recovery and creates no files.
 func (e *Engine) Pending() (string, error) {
 	list, err := e.List()
