@@ -170,7 +170,8 @@ func (s *Server) deliver() {
 				attempts = number(r["attempts"])
 				target = q.settings().Targets[number(r["target"])]
 				check(json.Unmarshal([]byte(r["event"]), &event))
-				if event.Kind == notify.UrgentKind && !q.prepareOwnerMail(id, &target, &event) {
+				if event.Kind == notify.UrgentKind && !q.prepareOwnerMail(id, &target, &event) ||
+					event.Kind == notify.ApprovalsKind && !q.prepareApprovals(&target, &event) {
 					q.exec("DELETE FROM deliveries WHERE id=?", id)
 					target = notify.Target{}
 				}

@@ -12,6 +12,7 @@ import (
 const (
 	EnrollmentKind = "enrollment"
 	UrgentKind     = "owner-urgent"
+	ApprovalsKind  = "approvals"
 )
 
 type Enrollment struct {
@@ -43,6 +44,11 @@ func Compose(e Event) (subject, body string) {
 		}
 	case UrgentKind:
 		if p, ok := e.Payload.(UrgentReport); ok {
+			body = p.compose(e.Lang)
+		}
+	case ApprovalsKind:
+		if p, ok := e.Payload.(ApprovalReport); ok {
+			subject = fmt.Sprintf("%s (%d)", subject, len(p.Rows))
 			body = p.compose(e.Lang)
 		}
 	default:

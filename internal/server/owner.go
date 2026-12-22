@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -122,6 +124,91 @@ type urgentKey struct {
 	pkg, cve, first string
 }
 
+// mailDelay collects what belongs in one mail: several servers given to a team
+// one after another, or the plans of several inventories. It counts from the
+// first item, so a steady stream cannot postpone the mail.
+const mailDelay = time.Minute
+
+// waiting finds a queued mail that can still take more items. Only one that is
+// not due yet qualifies: a due one may already be on its way.
+func (q *request) waiting(target int, kind string, team int64) row {
+	return q.one(`SELECT id,event,attempts FROM deliveries WHERE target=? AND retry_at>?
+		AND json_extract(event,'$.kind')=? AND coalesce(json_extract(event,'$.payload.team_id'),0)=? ORDER BY id LIMIT 1`,
+		target, q.now.Unix(), kind, team)
+}
+
+func (q *request) enqueueLater(target int, e notify.Event) int64 {
+	id := q.enqueue(target, e)
+	q.exec("UPDATE deliveries SET retry_at=? WHERE id=?", q.now.Add(mailDelay).Unix(), id)
+	return id
+}
+
+// handOver tells a host's new owner team about urgent findings that were
+// found, and announced, before the team was responsible for the host.
+func (q *request) handOver(host string) {
+	for _, r := range q.rows("SELECT data FROM findings WHERE host_id=? AND status='open' AND priority='urgent'", host) {
+		f := readFinding(r)
+		q.newUrgent = append(q.newUrgent, urgentKey{f.Host, f.Package, f.CVE, stamp(f.First)})
+	}
+	q.assigned = true
+}
+
+func (q *request) queueApproval(target int, lang string, plan int64) {
+	type payload struct {
+		Plans []int64 `json:"plan_ids"`
+	}
+	e := notify.Event{Kind: notify.ApprovalsKind, Lang: lang, Payload: payload{[]int64{plan}}}
+	r := q.waiting(target, e.Kind, 0)
+	if r == nil {
+		q.enqueueLater(target, e)
+		return
+	}
+	var queued struct {
+		Payload payload `json:"payload"`
+	}
+	check(json.Unmarshal([]byte(r["event"]), &queued))
+	if !slices.Contains(queued.Payload.Plans, plan) {
+		queued.Payload.Plans = append(queued.Payload.Plans, plan)
+	}
+	e.Payload = queued.Payload
+	q.exec("UPDATE deliveries SET event=? WHERE id=?", jsonText(e), r["id"])
+}
+
+// Read the plans again when the mail leaves: some may be decided by then.
+func (q *request) prepareApprovals(target *notify.Target, event *notify.Event) bool {
+	ids := map[int64]bool{}
+	if p, ok := event.Payload.(map[string]any); ok {
+		list, _ := p["plan_ids"].([]any)
+		for _, v := range list {
+			n, _ := v.(float64)
+			ids[int64(n)] = true
+		}
+	}
+	report := notify.ApprovalReport{Server: q.PublicURL}
+	for _, p := range q.rows(`SELECT id,group_name,package,target_version,priority FROM plans WHERE state='needs-approval'
+		ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,group_name,package,id`) {
+		report.Waiting++
+		if !ids[number(p["id"])] {
+			continue
+		}
+		plan := notify.ApprovalRow{Plan: p["id"], Priority: p["priority"], Group: p["group_name"], Package: p["package"], Target: p["target_version"]}
+		for _, h := range q.rows("SELECT h.hostname FROM plan_hosts ph JOIN hosts h ON h.id=ph.host_id WHERE ph.plan_id=? ORDER BY ph.ring,h.hostname", p["id"]) {
+			plan.Hosts = append(plan.Hosts, h["hostname"])
+		}
+		for _, r := range q.rows(`SELECT f.data FROM findings f JOIN plan_hosts ph ON ph.host_id=f.host_id
+			WHERE ph.plan_id=? AND f.status='open' AND coalesce(nullif(f.source,''),f.package)=?`, p["id"], p["package"]) {
+			f := readFinding(r)
+			plan.KEV = plan.KEV || f.KEV
+			if plan.Due.IsZero() || f.Due.Before(plan.Due) {
+				plan.Due = f.Due
+			}
+		}
+		report.Rows = append(report.Rows, plan)
+	}
+	event.Payload = report
+	return target.Kind == "email" && len(report.Rows) > 0
+}
+
 func (q *request) queueOwnerMail() {
 	byHost := map[int64][]urgentKey{}
 	for _, k := range q.newUrgent {
@@ -142,11 +229,26 @@ func (q *request) queueOwnerMail() {
 		if i < 0 {
 			action = "email_target_required"
 		} else {
-			delivery := q.enqueue(i, notify.Event{Kind: notify.UrgentKind, Lang: t.Lang, Payload: meta})
+			e := notify.Event{Kind: notify.UrgentKind, Lang: t.Lang, Payload: meta}
+			var delivery int64
+			switch r := q.waiting(i, e.Kind, id); {
+			case r != nil:
+				delivery = number(r["id"])
+				// A newly found urgent issue does not wait for more servers to
+				// be assigned. After a failure, keep the retry schedule.
+				if !q.assigned && r["attempts"] == "0" {
+					q.exec("UPDATE deliveries SET retry_at=0 WHERE id=?", delivery)
+					q.queued = true
+				}
+			case q.assigned:
+				delivery = q.enqueueLater(i, e)
+			default:
+				delivery = q.enqueue(i, e)
+			}
 			// The markers live only as long as the pending delivery. A later
 			// recurrence has a different first_seen and is a separate event.
 			for _, k := range keys {
-				q.exec("INSERT INTO owner_urgent VALUES(?,?,?,?,?)", delivery, k.host, k.pkg, k.cve, k.first)
+				q.exec("INSERT OR REPLACE INTO owner_urgent VALUES(?,?,?,?,?)", delivery, k.host, k.pkg, k.cve, k.first)
 			}
 		}
 		q.record("system", "api", action, fmt.Sprintf("teams/%d", id), jsonText(meta))

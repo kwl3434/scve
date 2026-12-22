@@ -175,6 +175,7 @@ type request struct {
 	errorCode                               string
 	pendingMail                             *enrollmentMail
 	newUrgent                               []urgentKey
+	assigned                                bool // newUrgent comes from a new owner team, not from matching
 }
 
 type failure int

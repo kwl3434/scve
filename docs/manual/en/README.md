@@ -554,8 +554,13 @@ sudo scve agent run --interval 6h
 1. In **Administration → Notifications**, configure an email target. Enrollment and team messages use the SMTP settings, sender and language of the first email target. Only the recipient changes.
 2. In **Administration → Teams**, add or edit a team and enter one shared address in **Team email**. Use a plain address of up to 254 characters without a display name. Clear it to stop team messages. Assign hosts to the team in **Assets**.
 3. When an inventory or a full recheck finds new urgent issues, each affected team receives one message for that run. It lists all open urgent issues on its hosts, grouped by host, package and fixed version. **NEW** marks new CVEs. Fixed issues and active exceptions are excluded. There is no daily team digest.
+4. When you assign a host to another team, that team also receives the urgent issues already open on it. The message leaves after one minute, so hosts assigned one after another arrive in one message.
 
 Check the earliest deadline and the recommended action for each upgrade. You may need to approve a plan, import a package, patch manually, enable the policy or consider mitigation. A rollout in progress needs no action. Failed team messages are retried. Check **Administration → Notifications** for delivery failures.
+
+### Approval requests by email
+
+Email targets receive one message for all plans that start waiting for approval within one minute, urgent plans first, instead of one message per plan. Plans decided in the meantime are left out. Webhook and Slack targets still receive one `plan-needs-approval` event per plan.
 
 ---
 
