@@ -1,7 +1,7 @@
 {
- "updated": "2026-12-22 10:07 UTC",
- "commit": "2b86f6423e019830b8688463c2854142cc1e77bd",
- "run_url": "https://github.com/kwl3434/scve/actions/runs/51024602938",
+ "updated": "2026-12-22 13:12 UTC",
+ "commit": "0b72b0a88a67117397b570110ecdb5edc3167f67",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/51052955024",
  "apps": [
   "nginx",
   "apache",
@@ -18,7 +18,7 @@
    },
    "apache": {
     "code": "P",
-    "detail": "passed: 0:2.4.63-13.el10_2.8 → 0:2.4.63-13.el10_3.9, manual and automatic rollback"
+    "detail": "passed: 0:2.4.63-13.el10_2.8 → 0:2.4.63-20.el10_3.1, manual and automatic rollback"
    },
    "openssl": {
     "code": "P",
@@ -174,7 +174,7 @@
    },
    "apache": {
     "code": "P",
-    "detail": "passed: 0:2.4.37-64.module+el8.10.0+1717+030a9fed → 0:2.4.37-65.module+el8.10.0+40532+8cc3a30c.14, manual and automatic rollback"
+    "detail": "passed: 0:2.4.37-64.module+el8.10.0+1717+030a9fed → 0:2.4.37-65.module+el8.10.0+1830+22f0c9e0, manual and automatic rollback"
    },
    "openssl": {
     "code": "P",
