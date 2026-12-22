@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 test -s /bin-scve/tests
+# Docker mounts /tmp noexec; some tests run a program they write.
+export TMPDIR=/var/tmp
 failed=0
 while read -r pkg; do
   echo "Testing $pkg" | tee -a /results/tests.log
