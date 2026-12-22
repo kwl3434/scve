@@ -100,6 +100,31 @@ func TestLockDeadlineAndCode(t *testing.T) {
 	}
 }
 
+// A command that hangs without reporting a lock (a dead mirror) is not
+// blamed on another process. One that did report a lock still is.
+func TestHangingRepositoryIsNotCalledLocked(t *testing.T) {
+	hang := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	eng := Engine{}
+	err := eng.retryLocked(t.Context(), time.Now().Add(15*time.Millisecond), hang)
+	if lockReason(err) != ReasonTimeout || !isLockError(err) {
+		t.Fatal(err)
+	}
+	if got := ErrorText("en", err); strings.Contains(got, "stayed locked") || !strings.Contains(got, "did not finish in time") {
+		t.Fatal(got)
+	}
+	eng.Sleep = func(context.Context, time.Duration) error { return nil }
+	calls := 0
+	err = eng.retryLocked(t.Context(), time.Now().Add(200*time.Millisecond), func(ctx context.Context) error {
+		if calls++; calls == 1 {
+			return ErrDBLocked
+		}
+		return hang(ctx)
+	})
+	if calls != 2 || lockReason(err) != ReasonDBLocked {
+		t.Fatal(calls, err)
+	}
+}
+
 func TestBackendDownloadSize(t *testing.T) {
 	for _, yum := range []bool{true, false} {
 		cmd := "dnf repoquery"

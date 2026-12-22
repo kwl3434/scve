@@ -178,15 +178,34 @@ func isLockError(err error) bool {
 	return false
 }
 
+// errPMTimeout is a command that ran out of LockWait without ever reporting
+// a lock: a repository that hangs, or DNF5 waiting silently for its lock.
+// It is handled like a lock (nothing changed, may be tried again) but must
+// not send the reader looking for a process that does not exist.
+var errPMTimeout = &diagnostic{key: ReasonTimeout, cause: ErrDBLocked}
+
+// lockReason is the Tx.Reason for an error isLockError accepts.
+func lockReason(err error) string {
+	if errors.Is(err, errPMTimeout) {
+		return ReasonTimeout
+	}
+	return ReasonDBLocked
+}
+
 // Only non-transactional commands may be killed if they wait inside DNF5.
 func (e *Engine) retryLocked(ctx context.Context, deadline time.Time, op func(context.Context) error) error {
+	locked := false
 	return e.retryLockAttempts(ctx, deadline, func(left time.Duration) error {
 		attempt, cancel := context.WithTimeout(ctx, left)
 		defer cancel()
 		err := op(attempt)
 		if errors.Is(attempt.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			return ErrDBLocked
+			if locked {
+				return ErrDBLocked
+			}
+			return errPMTimeout
 		}
+		locked = isLockError(err)
 		return err
 	})
 }
@@ -355,8 +374,8 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx, report *rebuildReport)
 		return nil, false
 	}
 
-	locked := func() ([]string, bool) {
-		return refuse(StateRefused, ReasonDBLocked, e.lockWait().String())
+	locked := func(err error) ([]string, bool) {
+		return refuse(StateRefused, lockReason(err), e.lockWait().String())
 	}
 	deadline := e.now().Add(e.lockWait())
 	// Reject an already broken database before refreshing metadata, running
@@ -365,7 +384,7 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx, report *rebuildReport)
 		return databaseHealth(ctx, e.PM)
 	})
 	if isLockError(err) {
-		return locked()
+		return locked(err)
 	}
 	if err != nil {
 		return refuse(StateRefused, ReasonPackageManager, err)
@@ -373,7 +392,7 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx, report *rebuildReport)
 	var holds []string
 	err = e.retryLocked(ctx, deadline, func(ctx context.Context) error { var err error; holds, err = e.PM.Holds(ctx); return err })
 	if isLockError(err) {
-		return locked()
+		return locked(err)
 	}
 	if err != nil {
 		return refuse(StateRefused, ReasonPackageManager, err)
@@ -404,7 +423,7 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx, report *rebuildReport)
 				return refuse(StateAborted, ReasonInterrupted, "")
 			}
 			if isLockError(err) {
-				return locked()
+				return locked(err)
 			}
 			return refuse(StateRefused, ReasonPackageManager, err)
 		}
@@ -420,7 +439,7 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx, report *rebuildReport)
 			return refuse(StateAborted, ReasonInterrupted, "")
 		}
 		if isLockError(err) {
-			return locked()
+			return locked(err)
 		}
 		return refuse(StateRefused, ReasonNotOffered, err)
 	}
@@ -488,7 +507,7 @@ func (e *Engine) checkBefore(ctx context.Context, tx *Tx, report *rebuildReport)
 			return err
 		})
 		if isLockError(err) {
-			return locked()
+			return locked(err)
 		}
 		if err != nil {
 			return refuse(StateRefused, ReasonSpaceUnknown, err)
@@ -644,7 +663,7 @@ func (e *Engine) Plan(ctx context.Context, r Request) (Tx, error) {
 			}
 			tx.State, tx.Reason = StateRefused, ReasonPackageManager
 			if isLockError(ferr) {
-				tx.Reason = ReasonDBLocked
+				tx.Reason = lockReason(ferr)
 			}
 			e.reasonEvent(&tx, StateFetching, tx.Reason, ferr)
 			return tx, nil
