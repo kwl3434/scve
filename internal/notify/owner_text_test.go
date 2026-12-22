@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kwl3434/scve/internal/notify"
 )
@@ -25,7 +26,7 @@ func TestOwnerText(t *testing.T) {
 			if err != nil || subject == "" || strings.Contains(subject, p.Token) || strings.Contains(string(b), p.Token) {
 				t.Error("unexpected enrollment subject or serialized event")
 			}
-			for _, want := range []string{tc.warning, "--allow-patch", p.Expires, "--group 'web team'\\''s group'"} {
+			for _, want := range []string{tc.warning, "--allow-patch", "2026-12-23 15:00 UTC", "--group 'web team'\\''s group'"} {
 				if !strings.Contains(body, want) {
 					t.Error("missing warning, deadline or quoted group")
 				}
@@ -35,7 +36,7 @@ func TestOwnerText(t *testing.T) {
 					{State: "needs-approval", Plan: "5"}, {State: "running", Plan: "6"},
 					{Package: "curl", Fixed: "2", Import: true}, {Fixed: ""}, {Fixed: "3"},
 				}}})
-			if subject == "" || strings.Contains(body, "/#/today") {
+			if subject == "" || strings.Contains(body, "/today") {
 				t.Error("missing subject or link without public URL")
 			}
 			for _, want := range []string{tc.approve, tc.progress, tc.importFix, tc.noFix, tc.manual} {
@@ -44,5 +45,35 @@ func TestOwnerText(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// One block per host, one entry per package, readable in a plain mail client.
+func TestOwnerUrgentLayout(t *testing.T) {
+	due := time.Date(2026, 12, 23, 9, 30, 15, 123456789, time.UTC)
+	_, body := notify.Compose(notify.Event{Kind: notify.UrgentKind, Lang: "en", Payload: notify.UrgentReport{
+		Server: "https://manager.example.test/",
+		Rows: []notify.UrgentRow{
+			{HostID: 1, Host: "web-1\ninjected", Group: "web", Package: "brotli", Installed: "1.0", Fixed: "1.1", KEV: true, Due: due, NewCVEs: []string{"CVE-1"}, CVEs: []string{"CVE-2"}, State: "needs-approval", Plan: "5"},
+			{HostID: 1, Host: "web-1\ninjected", Group: "web", Package: "kmod", Installed: "29", Due: due, CVEs: []string{"CVE-3"}},
+			{HostID: 2, Host: "web-2", Package: "kmod", Installed: "29", Fixed: "30", Due: due, CVEs: []string{"CVE-3"}},
+		}}})
+	want := `Hosts: 2 · Urgent rows: 3 · New rows: 1
+https://manager.example.test/today
+
+[web-1 injected] Group: web
+- brotli 1.0 → 1.1
+  NEW CVE-1, CVE-2 · KEV: yes · Due: 2026-12-23 09:30 UTC
+  To do: approve plan #5 in Approvals
+- kmod 29 → —
+  CVE-3 · KEV: no · Due: 2026-12-23 09:30 UTC
+  To do: no fix yet: consider an exception or mitigation
+
+[web-2] Group: —
+- kmod 29 → 30
+  CVE-3 · KEV: no · Due: 2026-12-23 09:30 UTC
+  To do: patch manually or enable the policy`
+	if body != want {
+		t.Errorf("got:\n%s\nwant:\n%s", body, want)
 	}
 }

@@ -510,8 +510,14 @@ func printSize(b []byte) (uint64, error) {
 	return total, nil
 }
 
-// Fetch saves the package file of each version: from apt's cache when it is
-// still there, otherwise with apt-get download from the enabled repositories.
+func (a *apt) cachedArchive(src Sources, p Pkg) string {
+	if !src.InternalOnly && len(src.Repos) == 0 && a.cache != "" {
+		return findIn(a.cache, p)
+	}
+	return ""
+}
+
+// Fetch tries the cache and enabled repositories before installed files.
 func (a *apt) Fetch(ctx context.Context, dir string, pkgs []Pkg) ([]string, []Pkg, error) {
 	if err := durableDir(dir); err != nil {
 		return nil, nil, err
@@ -532,15 +538,26 @@ func (a *apt) Fetch(ctx context.Context, dir string, pkgs []Pkg) ([]string, []Pk
 		if _, err := aptSpecs([]Pkg{p}); err != nil {
 			return files, missing, err
 		}
-		cache := ""
-		if !src.InternalOnly && len(src.Repos) == 0 && a.cache != "" {
-			cache = findIn(a.cache, p)
-		}
+		cache := a.cachedArchive(src, p)
 		f, err := saveArchive(ctx, a, dir, p, cache, func(stage string) error {
 			args := append([]string{"download", "-q"}, opts...)
 			_, err := run(ctx, a.run, aptEnv, stage, "apt-get", append(args, aptSpec(p))...)
 			return err
 		})
+		if err == nil && f == "" && ctx.Err() == nil {
+			// Use a fresh stage. Never adopt a partial download or overwrite
+			// a rejected archive from an earlier attempt.
+			report, _ := ctx.Value(rebuildKeyContext{}).(*rebuildReport)
+			var size uint64
+			f, err = saveArchive(ctx, a, dir, p, "", func(stage string) error {
+				var buildErr error
+				size, buildErr = a.rebuild(ctx, p, stage, report)
+				return buildErr
+			})
+			if err == nil && f != "" && report != nil && size != 0 {
+				report.saved(p, f, size)
+			}
+		}
 		if err != nil {
 			return files, missing, err
 		}

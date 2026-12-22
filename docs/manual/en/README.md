@@ -399,6 +399,8 @@ When a failure happens on a stateful server, scve does **not** roll back automat
 
 ### Manual rollback and transaction history
 
+If the old version is missing from the apt cache and repositories, scve rebuilds the rollback `.deb` from verified installed files, preserving local configuration changes, and refuses to patch if other files have changed (use `--no-rollback` only if you accept losing rollback).
+
 List past transactions (newest first):
 
 ```sh

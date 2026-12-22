@@ -50,7 +50,7 @@ func TestOwnerBatchDistinctMachines(t *testing.T) {
 	}
 	_, body := notify.Compose(m.Event)
 	for _, want := range []string{"Hosts: 2", "Urgent rows: 4", "New rows: 3", "NEW CVE-2026-90001", "NEW CVE-2026-90010",
-		"glibc", "openssl", names[0], names[1], "Group: web", "KEV: yes", ownerPublicURL + "/#/today"} {
+		"glibc", "openssl", names[0], names[1], "Group: web", "KEV: yes", ownerPublicURL + "/today"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in owner report", want)
 		}

@@ -35,6 +35,12 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The Go binary embeds the committed build; a stale one ships old screens.
+      - run: npm run build
+      - name: Committed web build is up to date
+        run: |
+          git add -A ../internal/webui/dist
+          git diff --cached --stat --exit-code -- ../internal/webui/dist
 
   packages:
     runs-on: ubuntu-latest

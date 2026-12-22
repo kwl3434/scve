@@ -111,6 +111,7 @@ type Tx struct {
 	Snapshot       []Pkg    `json:"snapshot"`
 	Diff           []Change `json:"diff"`
 	OldFiles       []string `json:"old_files"`
+	RebuiltFiles   []string `json:"rebuilt_files,omitempty"`
 	Restarted      []string `json:"restarted"`
 	RebootRequired bool     `json:"reboot_required"`
 	Reason         string   `json:"reason,omitempty"`     // i18n key of the refusal or failure
