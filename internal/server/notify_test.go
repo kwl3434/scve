@@ -99,7 +99,7 @@ func TestNotificationFailureDoesNotBlockInventory(t *testing.T) {
 	e.rec.failures = 1000
 	e.rec.mu.Unlock()
 	admin := e.admin()
-	setTargets(t, admin, map[string]any{"kind": "slack", "url": "https://hooks.slack.example.test/services/" + secret(t), "lang": "en"})
+	setTargets(t, admin, map[string]any{"kind": "webhook", "url": "https://hooks.example.test/services/" + secret(t), "lang": "en"})
 	cfg := e.enroll(admin, "")
 	e.sendInventory(cfg, debian12, mH1, nH1)
 	h1 := admin.hostIDByMachine(mH1)

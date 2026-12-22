@@ -55,12 +55,8 @@ func (p ApprovalReport) compose(lang string) string {
 			fmt.Fprintf(&b, "\n\n"+t.rest, len(p.Rows)-i)
 			break
 		}
-		hosts := strings.Join(r.Hosts[:min(len(r.Hosts), maxApprovalHosts)], ", ")
-		if n := len(r.Hosts) - maxApprovalHosts; n > 0 {
-			hosts += fmt.Sprintf(t.more, n)
-		}
 		fmt.Fprintf(&b, "\n\n[%s] %s → %s (#%s)", cmp.Or(t.priority[r.Priority], r.Priority), clean.Replace(r.Package), clean.Replace(r.Target), r.Plan)
-		fmt.Fprintf(&b, "\n  %s: %s · "+t.hosts+": %s", t.group, clean.Replace(cmp.Or(r.Group, "—")), len(r.Hosts), clean.Replace(hosts))
+		fmt.Fprintf(&b, "\n  %s: %s · "+t.hosts+": %s", t.group, clean.Replace(cmp.Or(r.Group, "—")), len(r.Hosts), hostList(r.Hosts, t))
 		var extra []string
 		if r.KEV {
 			extra = append(extra, t.kev)

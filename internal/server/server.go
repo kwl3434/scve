@@ -175,7 +175,9 @@ type request struct {
 	errorCode                               string
 	pendingMail                             *enrollmentMail
 	newUrgent                               []urgentKey
-	assigned                                bool // newUrgent comes from a new owner team, not from matching
+	assigned                                bool             // newUrgent comes from a new owner team, not from matching
+	batches                                 map[string]int64 // finding mails of this transaction, by target and kind
+	rolledBack                              map[string]int64 // host-rolled-back messages of this transaction
 }
 
 type failure int

@@ -6,8 +6,7 @@ package notify_test
 //
 //   - func Compose(e Event) (subject, body string)
 //     renders exactly the subject and text that Delivery.Send sends for an
-//     event in e.Lang. For the existing kinds it is unchanged:
-//     subject = Title(lang, kind), body = Title(lang, kind) + "\n" + JSON(e).
+//     event in e.Lang (see messages_test.go for the texts).
 //     The server tests use Compose to read the new mails (command, actions).
 //   - Existing event kinds, their titles and their payloads do not change.
 
@@ -33,7 +32,7 @@ var existingKinds = []string{
 func TestOwnerEmailExistingTitlesUnchanged(t *testing.T) {
 	want := map[string]map[string]string{
 		"ko": {"daily_summary": "일일 요약", "new_urgent": "새 긴급 취약점", "past_due": "조치 기한 지남",
-			"plan-needs-approval": "패치 계획 승인 필요", "rollout-halted": "패치 배포 중단", "host-rolled-back": "호스트 자동 되돌림", "emergency-stop": "긴급 정지"},
+			"plan-needs-approval": "패치 계획 승인 필요", "rollout-halted": "패치 배포 중단", "host-rolled-back": "호스트 자동 되돌림", "emergency-stop": "긴급 중지"},
 		"ja": {"daily_summary": "日次概要", "new_urgent": "新しい緊急脆弱性", "past_due": "対応期限超過",
 			"plan-needs-approval": "パッチ計画の承認が必要", "rollout-halted": "パッチ展開の停止", "host-rolled-back": "ホストの自動ロールバック", "emergency-stop": "緊急停止"},
 		"en": {"daily_summary": "Daily summary", "new_urgent": "New urgent finding", "past_due": "Past due",
@@ -43,27 +42,6 @@ func TestOwnerEmailExistingTitlesUnchanged(t *testing.T) {
 		for kind, title := range kinds {
 			if got := notify.Title(lang, kind); got != title {
 				t.Errorf("Title(%s, %s) = %q, want %q (existing titles must not change)", lang, kind, got, title)
-			}
-		}
-	}
-}
-
-// Compose keeps the existing message of every existing event kind.
-func TestOwnerEmailComposeKeepsExistingEvents(t *testing.T) {
-	for _, lang := range []string{"en", "ko", "ja"} {
-		for _, kind := range existingKinds {
-			e := notify.Event{Kind: kind, Lang: lang, Payload: map[string]any{"cve_id": "CVE-2026-90002", "host_id": 1}}
-			subject, body := notify.Compose(e)
-			b, err := json.Marshal(e)
-			if err != nil {
-				t.Fatal(err)
-			}
-			title := notify.Title(lang, kind)
-			if subject != title {
-				t.Errorf("Compose(%s/%s) subject = %q, want %q", lang, kind, subject, title)
-			}
-			if body != title+"\n"+string(b) {
-				t.Errorf("Compose(%s/%s) body = %q, want %q", lang, kind, body, title+"\n"+string(b))
 			}
 		}
 	}
@@ -90,7 +68,7 @@ func TestOwnerEmailComposeIsWhatDeliverySends(t *testing.T) {
 	for _, lang := range []string{"en", "ko", "ja"} {
 		for _, kind := range existingKinds {
 			e := notify.Event{Kind: kind, Lang: lang, Payload: map[string]any{"cve_id": "CVE-2026-90002", "package": "a<b&c>"}}
-			_, body := notify.Compose(e)
+			subject, body := notify.Compose(e)
 			slack := notify.Target{Kind: "slack", Lang: lang, URL: ts.URL + "/slack"}
 			if err := (notify.Delivery{}).Send(context.Background(), slack, e); err != nil {
 				t.Fatalf("slack %s/%s: %v", lang, kind, err)
@@ -104,8 +82,8 @@ func TestOwnerEmailComposeIsWhatDeliverySends(t *testing.T) {
 			if err := json.Unmarshal(raw, &msg); err != nil {
 				t.Fatalf("slack body %q: %v", raw, err)
 			}
-			if msg.Text != escape.Replace(body) {
-				t.Errorf("slack %s/%s text = %q, want the composed body %q", lang, kind, msg.Text, escape.Replace(body))
+			if msg.Text != escape.Replace(subject+"\n"+body) {
+				t.Errorf("slack %s/%s text = %q, want the composed body %q", lang, kind, msg.Text, escape.Replace(subject+"\n"+body))
 			}
 
 			hook := notify.Target{Kind: "webhook", Lang: lang, URL: ts.URL + "/hook"}

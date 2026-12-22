@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -10,10 +9,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"time"
 
+	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/i18n"
 	"github.com/kwl3434/scve/internal/inventory"
 	"github.com/kwl3434/scve/internal/patch"
@@ -105,11 +104,7 @@ func run(args []string) int {
 	}
 	o.lang = i18n.Lang(o.lang)
 	if command == "version" {
-		version := "dev"
-		if info, ok := debug.ReadBuildInfo(); ok {
-			version = cmp.Or(info.Main.Version, version)
-		}
-		fmt.Println("scve", version)
+		fmt.Println("scve", agent.Version())
 		return 0
 	}
 	if o.data == "" {

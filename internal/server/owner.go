@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -13,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kwl3434/scve/internal/i18n"
 	"github.com/kwl3434/scve/internal/notify"
 )
 
@@ -174,6 +177,108 @@ func (q *request) queueApproval(target int, lang string, plan int64) {
 	q.exec("UPDATE deliveries SET event=? WHERE id=?", jsonText(e), r["id"])
 }
 
+// queueFinding collects findings for the security officer, like the plans.
+func (q *request) queueFinding(target int, lang, kind string, f finding) {
+	key := fmt.Sprint(target, " ", kind)
+	id, ok := q.batches[key]
+	if !ok {
+		if r := q.waiting(target, kind, 0); r != nil {
+			id = number(r["id"])
+		} else {
+			id = q.enqueueLater(target, notify.Event{Kind: kind, Lang: lang, Payload: object{}})
+		}
+		if q.batches == nil {
+			q.batches = map[string]int64{}
+		}
+		q.batches[key] = id
+	}
+	q.exec("INSERT OR REPLACE INTO owner_urgent VALUES(?,?,?,?,?)", id, f.Host, f.Package, f.CVE, stamp(f.First))
+}
+
+// One entry per upgrade and plan. Findings fixed, excepted or downgraded
+// before the message leaves are dropped.
+func (q *request) prepareFindings(delivery string, event *notify.Event) bool {
+	external := q.patchPolicy().External
+	var report notify.FindingReport
+	at := map[string]int{}
+	for _, r := range q.rows(`SELECT f.data,h.hostname,h.ecosystem,p.id,p.state,coalesce(nullif(f.source,''),f.package) AS pkg
+		FROM owner_urgent u JOIN findings f ON f.host_id=u.host_id AND f.package=u.package AND f.cve_id=u.cve_id AND f.first_seen=u.first_seen
+		JOIN hosts h ON h.id=f.host_id
+		LEFT JOIN plans p ON p.group_name=h.group_name AND p.ecosystem=h.ecosystem
+		  AND p.package=coalesce(nullif(f.source,''),f.package)
+		  AND p.state IN ('needs-approval','approved','running')
+		  AND EXISTS (SELECT 1 FROM plan_hosts ph WHERE ph.plan_id=p.id AND ph.host_id=h.id)
+		WHERE u.delivery_id=? AND f.status='open' AND (?<>'new_urgent' OR f.priority='urgent')
+		ORDER BY h.hostname,h.id,f.cve_id`, delivery, event.Kind) {
+		f := readFinding(r)
+		key := strings.Join([]string{r["ecosystem"], r["pkg"], f.InstalledVersion, f.FixedVersion, r["id"]}, "\x00")
+		i, ok := at[key]
+		if !ok {
+			i = len(report.Rows)
+			at[key] = i
+			report.Rows = append(report.Rows, notify.FindingRow{Ecosystem: r["ecosystem"], UrgentRow: notify.UrgentRow{
+				Package: r["pkg"], Installed: f.InstalledVersion, Fixed: f.FixedVersion, Due: f.Due, Plan: r["id"], State: r["state"]}})
+		}
+		row := &report.Rows[i]
+		if !slices.Contains(row.Hosts, r["hostname"]) {
+			row.Hosts = append(row.Hosts, r["hostname"])
+		}
+		if !slices.Contains(row.CVEs, f.CVE) {
+			row.CVEs = append(row.CVEs, f.CVE)
+		}
+		if f.Due.Before(row.Due) {
+			row.Due = f.Due
+		}
+		row.KEV = row.KEV || f.KEV
+		row.Import = row.Import || f.Fix == "needs-import" || f.Fix == "fixable-external" && !external
+	}
+	slices.SortStableFunc(report.Rows, func(a, b notify.FindingRow) int {
+		return cmp.Or(a.Due.Compare(b.Due), strings.Compare(a.Package, b.Package))
+	})
+	event.Payload = report
+	return len(report.Rows) > 0
+}
+
+// queueIncident adds what a person needs to the public event: the host's name
+// and why it failed, in the target's language.
+func (q *request) queueIncident(target int, lang, kind string, payload object) {
+	p := maps.Clone(payload)
+	if host, ok := p["host_id"].(int64); ok {
+		p["hostname"] = q.one("SELECT hostname FROM hosts WHERE id=?", host)["hostname"]
+		causes := []string{}
+		for _, r := range q.rows(`SELECT e.detail_key,e.params,e.detail FROM job_events e JOIN plan_hosts ph ON ph.job_id=e.job_id
+			WHERE ph.plan_id=? AND ph.host_id=? AND e.status='failed' ORDER BY e.time,e.rowid LIMIT 3`, p["plan_id"], host) {
+			var params []string
+			text := r["detail"]
+			if r["detail_key"] != "" && json.Unmarshal([]byte(cmp.Or(r["params"], "[]")), &params) == nil {
+				args := make([]any, len(params))
+				for i, v := range params {
+					args[i] = v
+				}
+				if s := i18n.T(lang, r["detail_key"], args...); s != r["detail_key"] && !strings.Contains(s, "%!") {
+					text = s
+				}
+			}
+			if text != "" && !slices.Contains(causes, text) {
+				causes = append(causes, text)
+			}
+		}
+		p["causes"] = causes
+		// The halt of the same rollout says that the host was rolled back.
+		key := fmt.Sprint(target, " ", p["plan_id"], " ", host)
+		if id := q.rolledBack[key]; id != 0 && kind == "rollout-halted" {
+			q.exec("DELETE FROM deliveries WHERE id=?", id)
+		}
+		if kind == "host-rolled-back" {
+			if q.rolledBack == nil {
+				q.rolledBack = map[string]int64{}
+			}
+			defer func() { q.rolledBack[key] = number(q.one("SELECT max(id) AS id FROM deliveries")["id"]) }()
+		}
+	}
+	q.enqueue(target, notify.Event{Kind: kind, Lang: lang, Payload: p})
+}
+
 // Read the plans again when the mail leaves: some may be decided by then.
 func (q *request) prepareApprovals(target *notify.Target, event *notify.Event) bool {
 	ids := map[int64]bool{}
@@ -206,7 +311,7 @@ func (q *request) prepareApprovals(target *notify.Target, event *notify.Event) b
 		report.Rows = append(report.Rows, plan)
 	}
 	event.Payload = report
-	return target.Kind == "email" && len(report.Rows) > 0
+	return target.ForPeople() && len(report.Rows) > 0
 }
 
 func (q *request) queueOwnerMail() {
