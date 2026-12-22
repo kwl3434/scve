@@ -18,13 +18,22 @@ A real run on Ubuntu 24.04 (time compressed): scve finds the vulnerable nginx, p
 
 ![scve demo: patch, failed health check, automatic rollback](docs/media/demo-rollback.svg)
 
-The web manager for the security team, with the data of a real 3-server test run. Light theme: today's work, the approvals queue, a staged rollout finished through two rings, one host's step-by-step timeline, rollbacks and the patch policy.
+The web manager, from enrolling the first server to rolling back a bad patch, recorded on three real Linux test servers (waiting time cut):
 
-![scve manager, light theme](docs/media/manager-light.gif)
+![scve manager demo: enrollment, alerts, approval, staged rollout, automatic rollback, emergency stop](docs/media/demo.en.gif)
 
-Dark theme: turning on the emergency stop (a banner appears on every page), a rollout halted by a failed health check and rolled back, the rollbacks list, a host's patch settings and holds, and lifting the emergency stop.
+What the demo shows:
 
-![scve manager, dark theme](docs/media/manager-dark.gif)
+1. **Add the owner team**: with one shared email address.
+2. **Enroll a server**: the ready-to-run command is emailed to its owner.
+3. **See the vulnerabilities**: of each server and assign its owner team.
+4. **Urgent alerts**: when an exploited vulnerability appears, one mail per team lists what to do on each server.
+5. **Today's work**: on one screen, with the details of each CVE.
+6. **Approve**: nothing is patched before a person approves.
+7. **Staged rollout**: one server first, the next one only when it stays healthy.
+8. **Automatic rollback**: a failed check brings the old version back and stops the rollout. The failure in the demo was caused on purpose.
+9. **Emergency stop**: one button stops new patches on every server.
+10. **Policy and audit log**: your own rules, and a record of who did what.
 
 ## Install
 
