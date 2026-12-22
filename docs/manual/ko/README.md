@@ -804,6 +804,7 @@ sudo scve agent allow-patch off
 - **`scve fix`가 `/etc/scve/checks.json` 오류로 거절됨:** JSON 형식과 항목 이름을 확인하고, 소유자와 권한을 `sudo chown root:root /etc/scve/checks.json && sudo chmod 600 /etc/scve/checks.json`으로 맞추세요.
 - **`scve fix`가 끝나지 않은 작업 때문에 거절됨:** `scve tx list`로 중단된 작업을 확인한 뒤 `sudo scve rollback <작업ID>`(또는 `sudo scve rollback --last`)로 복구를 먼저 마무리하세요.
 - **자체 서명 인증서를 쓰는 관리 서버에 `scve agent enroll`이 실패함:** `scve serve` 시작 시 출력된 SHA-256 지문을 `--fingerprint <SHA256>` 옵션으로 전달하세요.
+- **등록한 서버가 관리 화면에 나타나지 않음:** 새 관리 서버에는 취약점 데이터가 없어 아직 서버를 검사할 수 없습니다. 모든 화면 위쪽에 **취약점 데이터를 기다리는 서버** 안내가 나오면 **인터넷에서 갱신**을 누르세요. 폐쇄망에서는 **데이터 파일 반입**을 쓰세요. 데이터를 받으면 1분쯤 안에 서버가 나타납니다. 안내가 없으면 대상 서버에서 `journalctl -u scve-agent`로 보고가 전달되지 않은 이유를 확인하세요.
 - **`scve serve`가 `signing.key` 권한 오류로 시작되지 않음:** 서버 데이터 디렉터리에서 `chmod 0600 signing.key`로 서명 키 권한을 제한하세요.
 
 ---

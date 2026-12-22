@@ -804,6 +804,7 @@ sudo scve agent allow-patch off
 - **`scve fix` が `/etc/scve/checks.json` のエラーで拒否される:** JSON 形式と項目名を確認し、所有者と権限を `sudo chown root:root /etc/scve/checks.json && sudo chmod 600 /etc/scve/checks.json` に設定してください。
 - **`scve fix` が未完了トランザクションにより拒否される:** `scve tx list` で中断した処理を確認し、`sudo scve rollback <TX-ID>`（または `sudo scve rollback --last`）で先に復旧してください。
 - **自己署名証明書の管理サーバーへ `scve agent enroll` できない:** `scve serve` 起動時に表示された SHA-256 指紋を `--fingerprint <SHA256>` で指定してください。
+- **登録したサーバーが管理画面に表示されない:** 新しい管理サーバーには脆弱性データがなく、まだサーバーを検査できません。各画面の上部に **脆弱性データを待っているサーバー** と表示されたら、**インターネットから更新** を押してください。閉域網では **アーカイブを取込** を使います。データが届くと約1分以内にサーバーが表示されます。表示がない場合は、対象サーバーの `journalctl -u scve-agent` で報告が届かない理由を確認してください。
 - **`scve serve` が `signing.key` の権限エラーで起動しない:** サーバーのデータディレクトリで `chmod 0600 signing.key` を実行し、署名鍵のパーミッションを制限してください。
 
 ---

@@ -110,6 +110,9 @@ func (s *Server) updateFeeds() {
 	s.transaction(s.ctx, func(q *request) {
 		q.exec("DELETE FROM settings WHERE key='pending_update'")
 		q.set("update_status", result)
+		if result == "complete" {
+			q.dataArrived(ecosystems)
+		}
 		q.audit("system", "api", "update-"+result, "vulndb")
 	})
 }

@@ -10,6 +10,7 @@ import type { Theme } from '../theme';
 import type { Hold, Host, Plan, Today, VulnDB } from '../types';
 import { Icon } from './Icon';
 import { TopControls } from './Controls';
+import { DataNotice } from './DataNotice';
 import { useEmergencyStop } from './EmergencyStop';
 import { SidePanel } from './ui';
 
@@ -92,11 +93,17 @@ export function Shell({
   const role = asRole(session.role);
   const emergency = useEmergencyStop();
   const today = useApi<Today>('/today');
-  const hosts = useApi<Host[]>('/hosts');
   const plans = useApi<Plan[]>('/plans', 15000);
   const holds = useApi<Hold[]>('/holds', 30000);
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>();
-  const vulndb = useApi<VulnDB>('/vulndb');
+  const vulndb = useApi<VulnDB>('/vulndb', 30000);
+  // Hosts that waited for vulnerability data appear without a page reload.
+  const [hostsExpected, setHostsExpected] = useState(false);
+  const waiting = !!vulndb.data?.waiting?.length;
+  useEffect(() => {
+    if (waiting) setHostsExpected(true);
+  }, [waiting]);
+  const hosts = useApi<Host[]>('/hosts', hostsExpected ? 20000 : 0);
   const [moreOpen, setMoreOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const first = useRef(true);
@@ -104,6 +111,18 @@ export function Shell({
   const reloadHosts = hosts.reload;
   const reloadPlans = plans.reload;
   const reloadHolds = holds.reload;
+  const reloadVulndb = vulndb.reload;
+
+  // A host that just appeared no longer waits and has its own findings.
+  const hostCount = hosts.data?.length;
+  const knownHosts = useRef(hostCount);
+  useEffect(() => {
+    if (knownHosts.current !== undefined && knownHosts.current !== hostCount) {
+      reloadVulndb();
+      reloadToday();
+    }
+    knownHosts.current = hostCount;
+  }, [hostCount, reloadVulndb, reloadToday]);
 
   // Refresh badge counts and move focus to the new screen on navigation.
   useEffect(() => {
@@ -260,6 +279,7 @@ export function Shell({
 
           <main id="main-content" className="main-content" tabIndex={-1} ref={mainRef}>
             {emergency.banner}
+            <DataNotice vulndb={vulndb} />
             <ManagerContext.Provider value={{ today, hosts, plans, holds, policyDraft, setPolicyDraft }}>
               {children}
             </ManagerContext.Provider>

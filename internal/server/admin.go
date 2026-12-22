@@ -251,6 +251,11 @@ func (q *request) update() any {
 			for _, h := range q.rows("SELECT DISTINCT ecosystem FROM hosts") {
 				ecos = append(ecos, h["ecosystem"])
 			}
+			for _, w := range q.waitingHosts() {
+				if !slices.Contains(ecos, w.Ecosystem) {
+					ecos = append(ecos, w.Ecosystem)
+				}
+			}
 		}
 		if len(ecos) == 0 {
 			fail(400)
@@ -293,6 +298,7 @@ func (q *request) importArchive(path string) error {
 			return
 		}
 		done.audit(q.actor, q.via, q.Method, q.path)
+		done.dataArrived(q.importEcosystems)
 		done.rematch = true
 	})
 	if err != nil {
