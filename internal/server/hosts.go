@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -83,7 +84,11 @@ func (q *request) hosts() any {
 			if json.Unmarshal(b.Team, &id) != nil || id != nil && q.one("SELECT id FROM teams WHERE id=?", *id) == nil {
 				fail(400)
 			}
+			previous := q.host(q.id)["owner_team_id"]
 			q.exec("UPDATE hosts SET owner_team_id=? WHERE id=?", id, q.id)
+			if id != nil && previous != fmt.Sprint(*id) {
+				q.handOver(q.id)
+			}
 		}
 		if b.Group != nil {
 			q.exec("UPDATE hosts SET group_name=? WHERE id=?", *b.Group, q.id)
