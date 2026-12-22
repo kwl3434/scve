@@ -1,7 +1,7 @@
 {
- "updated": "2026-12-22 02:40 UTC",
- "commit": "17c63ff1d8ed7575096e8f7738cec396f4702517",
- "run_url": "https://github.com/kwl3434/scve/actions/runs/50951360082",
+ "updated": "2026-12-22 02:56 UTC",
+ "commit": "bdf9679286597fc13320490a29775edbee7e4a84",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/50946838982",
  "apps": [
   "nginx",
   "apache",
@@ -147,8 +147,8 @@
     "detail": "passed: 2:1.26.3-16.el10_3.1 → 2:1.26.3-16.el10_3.3, manual and automatic rollback"
    },
    "apache": {
-    "code": "F",
-    "detail": "FAILED (exit 1)"
+    "code": "P",
+    "detail": "passed: 0:2.4.63-13.el10_2.8 → 0:2.4.63-13.el10_3.9, manual and automatic rollback"
    },
    "openssl": {
     "code": "P",
@@ -185,8 +185,8 @@
     "detail": "passed: 0:7.61.1-34.el8 → 0:7.61.1-34.el8_10.21, manual and automatic rollback"
    },
    "java": {
-    "code": "F",
-    "detail": "FAILED (exit 1)"
+    "code": "P",
+    "detail": "passed: 1:21.0.3.0.9-1.el8 → 1:21.0.13.1.2-1.1.el8_10, manual and automatic rollback"
    },
    "node": {
     "code": "N",
