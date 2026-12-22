@@ -72,6 +72,7 @@
   "patch.reason.check-not-allowed": "A health check is invalid or disallowed. Commands must come from the local file. Server-defined port and HTTP checks must target this host.",
   "patch.reason.tx-running": "Another scve transaction is running.",
   "patch.reason.db-locked": "The package database stayed locked by another process.",
+  "patch.reason.timeout": "The package manager did not finish in time. A package repository may be slow, or another process may hold the package database.",
   "patch.reason.held": "A target package is held. scve never removes a hold.",
   "patch.reason.not-offered": "The allowed repositories do not offer a target version.",
   "patch.reason.package-manager": "The package manager reported an error.",

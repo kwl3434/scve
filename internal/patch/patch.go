@@ -191,6 +191,7 @@ const (
 	ReasonCheckNotAllowed = "patch.reason.check-not-allowed"
 	ReasonTxRunning       = "patch.reason.tx-running"
 	ReasonDBLocked        = "patch.reason.db-locked"
+	ReasonTimeout         = "patch.reason.timeout"
 	ReasonHeld            = "patch.reason.held"
 	ReasonNotOffered      = "patch.reason.not-offered"
 	ReasonPackageManager  = "patch.reason.package-manager"

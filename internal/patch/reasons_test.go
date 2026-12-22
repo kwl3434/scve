@@ -9,7 +9,7 @@ import (
 // Every Tx.Reason and state the engine can set has a message in en, ko and ja.
 func TestReasonsAndStatesTranslated(t *testing.T) {
 	keys := []string{
-		ReasonInvalidTarget, ReasonNoTargets, ReasonCheckNotAllowed, ReasonTxRunning, ReasonDBLocked,
+		ReasonInvalidTarget, ReasonNoTargets, ReasonCheckNotAllowed, ReasonTxRunning, ReasonDBLocked, ReasonTimeout,
 		ReasonHeld, ReasonNotOffered, ReasonPackageManager, ReasonSpace, ReasonUnhealthy, ReasonNoRollback,
 		ReasonPrePatch, ReasonJournal, ReasonInstallFailed, ReasonInterrupted, ReasonUnrestorable,
 		ReasonRestartFailed, ReasonCheckFailed, ReasonRollbackFailed, ReasonCrash, ReasonChangedSince,

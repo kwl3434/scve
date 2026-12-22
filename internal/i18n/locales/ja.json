@@ -72,6 +72,7 @@
   "patch.reason.check-not-allowed": "無効または許可されていないヘルスチェックです。コマンドはローカルファイルでのみ定義できます。サーバーが指定するポートと HTTP のチェックは、このホストだけを対象にできます。",
   "patch.reason.tx-running": "別の scve トランザクションが実行中です。",
   "patch.reason.db-locked": "別のプロセスがパッケージデータベースをロックしたままです。",
+  "patch.reason.timeout": "パッケージマネージャーが制限時間内に終わりませんでした。パッケージリポジトリが遅いか、別のプロセスがパッケージデータベースを使用している可能性があります。",
   "patch.reason.held": "対象パッケージが固定 (hold) されています。scve は固定を解除しません。",
   "patch.reason.not-offered": "許可されたリポジトリに対象バージョンがありません。",
   "patch.reason.package-manager": "パッケージ管理ツールがエラーを返しました。",

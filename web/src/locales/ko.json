@@ -606,6 +606,7 @@
   "patch.reason.check-not-allowed": "상태 검사 설정이 잘못됐거나 허용되지 않습니다. 명령은 로컬 파일에서만 정할 수 있습니다. 서버에서 지정한 포트와 HTTP 검사는 이 호스트만 대상으로 삼을 수 있습니다.",
   "patch.reason.tx-running": "다른 scve 작업이 진행 중입니다.",
   "patch.reason.db-locked": "다른 프로그램이 패키지 데이터베이스를 계속 잠그고 있습니다.",
+  "patch.reason.timeout": "패키지 도구가 제한 시간 안에 끝나지 않았습니다. 패키지 저장소가 느리거나, 다른 프로그램이 패키지 데이터베이스를 쓰고 있을 수 있습니다.",
   "patch.reason.held": "대상 패키지가 고정(hold)되어 있습니다. scve는 고정을 풀지 않습니다.",
   "patch.reason.not-offered": "허용된 저장소에 대상 버전이 없습니다.",
   "patch.reason.package-manager": "패키지 관리자가 오류를 냈습니다.",
