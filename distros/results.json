@@ -1,7 +1,7 @@
 {
- "updated": "2026-12-21 14:49 UTC",
- "commit": "575ea505d333236af8aae580166f29cf8dc3848c",
- "run_url": "https://github.com/kwl3434/scve/actions/runs/50821101005",
+ "updated": "2026-12-22 01:22 UTC",
+ "commit": "e30072a7cfbc99c4e5be3c94e399684d1f5af0c3",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/50935852189",
  "apps": [
   "nginx",
   "apache",
@@ -226,7 +226,7 @@
    },
    "apache": {
     "code": "S",
-    "detail": "skipped (only httpd 0:2.4.62-13.el9_9.10 available)"
+    "detail": "skipped (only httpd 0:2.4.62-18.el9_9.1 available)"
    },
    "openssl": {
     "code": "S",
