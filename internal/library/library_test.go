@@ -115,7 +115,11 @@ func TestScanWithoutPackageDatabase(t *testing.T) {
 	write(t, root, "app/node_modules/x/package.json", []byte(`{"name":"x","version":"1.0.0"}`))
 	res, got := scan(t, root)
 	same(t, got, "/app npm x 1.0.0")
-	if !res.OwnerUnknown {
+	if res.OwnerUnknown {
+		t.Error("without a package database there are no OS packages")
+	}
+	write(t, root, "var/lib/rpm/Packages", []byte("damaged"))
+	if res, _ := scan(t, root); !res.OwnerUnknown {
 		t.Error("the owner of the files is not known")
 	}
 }

@@ -55,16 +55,26 @@ var skipNames = map[string]bool{".m2": true, ".npm": true, ".cache": true, ".gra
 
 // Scan searches root ("/" or a mounted system).
 func Scan(root string) (Result, error) {
+	mounts := ""
+	if root == "/" {
+		mounts = "/proc/self/mountinfo"
+	}
+	return scanSystem(root, foreignMounts(mounts, false))
+}
+
+// ScanContainer searches the files of a container through its root folder in
+// /proc. Everything mounted into it is a volume, which belongs to the host.
+func ScanContainer(root, mountinfo string) (Result, error) {
+	return scanSystem(root, foreignMounts(mountinfo, true))
+}
+
+func scanSystem(root string, foreign map[string]bool) (Result, error) {
 	var res Result
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return res, err
 	}
 	defer dir.Close()
-	foreign := map[string]bool{}
-	if root == "/" {
-		foreign = foreignMounts(dir)
-	}
 	var found []candidate
 	err = fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -161,10 +171,13 @@ func read(dir *os.Root, c candidate) ([]match.Library, error) {
 	return readGo(f, "/"+c.path)
 }
 
-// foreignMounts lists mount points of network and virtual file systems.
-func foreignMounts(dir *os.Root) map[string]bool {
+// foreignMounts lists mount points of network and virtual file systems, or all.
+func foreignMounts(mountinfo string, all bool) map[string]bool {
 	out := map[string]bool{}
-	data, err := dir.ReadFile("proc/self/mountinfo")
+	if mountinfo == "" {
+		return out
+	}
+	data, err := os.ReadFile(mountinfo)
 	if err != nil {
 		return out
 	}
@@ -175,7 +188,11 @@ func foreignMounts(dir *os.Root) map[string]bool {
 		if !ok || len(fields) < 5 || len(kinds) == 0 {
 			continue
 		}
-		switch kinds[0] {
+		kind := kinds[0]
+		if all {
+			kind = ""
+		}
+		switch kind {
 		case "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs", "bcachefs":
 		default:
 			mount := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(fields[4])

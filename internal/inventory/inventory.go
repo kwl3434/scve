@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/kwl3434/scve/internal/rpmdb"
 )
 
 type OS struct{ ID, IDLike, VersionID, VersionCodename, PrettyName string }
@@ -39,6 +42,19 @@ func (o OS) Ecosystem() (string, bool) {
 		return "Red Hat:enterprise_linux:" + major, true
 	}
 	return "", false
+}
+
+// ImageEcosystem also names releases that scve reads only inside containers.
+// They cannot be hosts: scve has no way to patch or enroll them.
+func (o OS) ImageEcosystem() (string, bool) {
+	if o.ID == "alpine" {
+		major, rest, _ := strings.Cut(o.VersionID, ".")
+		minor, _, _ := strings.Cut(rest, ".")
+		_, err := strconv.Atoi(major)
+		_, err2 := strconv.Atoi(minor)
+		return "Alpine:v" + major + "." + minor, err == nil && err2 == nil
+	}
+	return o.Ecosystem()
 }
 
 func ParseOSRelease(r io.Reader) (OS, error) {
@@ -172,44 +188,181 @@ func ParseRPMList(r io.Reader) ([]Package, error) {
 	return out, s.Err()
 }
 
+// Collect reads the packages of a host or a mounted system. Without a list,
+// the database of an rpm based system is read from its file.
 func Collect(root string, rpmList io.Reader) (OS, []Package, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return OS{}, nil, err
 	}
 	defer dir.Close()
-	f, err := dir.Open("etc/os-release")
-	if err != nil {
-		target, _ := dir.Readlink("etc/os-release")
-		if !errors.Is(err, os.ErrNotExist) && target != "/usr/lib/os-release" {
-			return OS{}, nil, err
-		}
-		f, err = dir.Open("usr/lib/os-release")
-		if err != nil {
-			return OS{}, nil, err
-		}
-	}
-	defer f.Close()
-	o, err := ParseOSRelease(f)
+	o, err := readOS(dir)
 	if err != nil {
 		return o, nil, err
 	}
 	if _, ok := o.Ecosystem(); !ok {
 		return o, nil, os.ErrInvalid
 	}
-	var pkgs []Package
-	if o.ID == "debian" || o.ID == "ubuntu" {
-		status, err := dir.Open("var/lib/dpkg/status")
-		if err != nil {
-			return o, nil, err
-		}
-		defer status.Close()
-		pkgs, err = ParseDpkgStatus(status)
-		return o, pkgs, err
+	pkgs, err := packages(dir, o, rpmList)
+	return o, pkgs, err
+}
+
+// CollectImage is Collect for the files of a container. A system without a
+// package database (an image with one program) has no packages.
+func CollectImage(root string) (OS, []Package, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return OS{}, nil, err
 	}
-	if rpmList == nil {
+	defer dir.Close()
+	o, err := readOS(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return OS{}, nil, nil
+	}
+	if err != nil {
+		return o, nil, err
+	}
+	if _, ok := o.ImageEcosystem(); !ok {
 		return o, nil, os.ErrInvalid
 	}
-	pkgs, err = ParseRPMList(rpmList)
+	pkgs, err := packages(dir, o, nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return o, nil, nil
+	}
 	return o, pkgs, err
+}
+
+// open refuses anything but files: opening a pipe would wait forever. A
+// package list is far smaller than the limit.
+func open(dir *os.Root, name string) (io.ReadCloser, error) {
+	st, err := dir.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(f, 1<<30), f}, nil
+}
+
+func readOS(dir *os.Root) (OS, error) {
+	f, err := open(dir, "etc/os-release")
+	if err != nil {
+		target, _ := dir.Readlink("etc/os-release")
+		if !errors.Is(err, os.ErrNotExist) && target != "/usr/lib/os-release" {
+			return OS{}, err
+		}
+		f, err = open(dir, "usr/lib/os-release")
+		if err != nil {
+			return OS{}, err
+		}
+	}
+	defer f.Close()
+	return ParseOSRelease(f)
+}
+
+func packages(dir *os.Root, o OS, rpmList io.Reader) ([]Package, error) {
+	switch {
+	case o.ID == "debian" || o.ID == "ubuntu":
+		return dpkgPackages(dir)
+	case o.ID == "alpine":
+		f, err := open(dir, "lib/apk/db/installed")
+		if errors.Is(err, os.ErrNotExist) {
+			f, err = open(dir, "usr/lib/apk/db/installed")
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return ParseApkInstalled(f)
+	case rpmList != nil:
+		return ParseRPMList(rpmList)
+	}
+	list, err := rpmdb.Read(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Package, 0, len(list))
+	for _, r := range list {
+		p := Package{Name: r.Name, Version: r.Version, Arch: r.Arch, Manager: "rpm"}
+		p.sourceRPM(r.SourceRPM)
+		p.defaults()
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// Images without a shell keep one file for each package in status.d.
+func dpkgPackages(dir *os.Root) ([]Package, error) {
+	f, err := open(dir, "var/lib/dpkg/status")
+	if err == nil {
+		defer f.Close()
+		return ParseDpkgStatus(f)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	const parts = "var/lib/dpkg/status.d"
+	entries, e := fs.ReadDir(dir.FS(), parts)
+	if e != nil {
+		return nil, err
+	}
+	var out []Package
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".md5sums") || !entry.Type().IsRegular() {
+			continue
+		}
+		f, err := open(dir, parts+"/"+entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		// These files have no Status field.
+		pkgs, err := ParseDpkgStatus(io.MultiReader(strings.NewReader("Status: install ok installed\n"), f))
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pkgs...)
+	}
+	return out, nil
+}
+
+// ParseApkInstalled reads the package database of Alpine Linux.
+// https://wiki.alpinelinux.org/wiki/Apk_spec
+func ParseApkInstalled(r io.Reader) ([]Package, error) {
+	var out []Package
+	p := Package{Manager: "apk"}
+	flush := func() {
+		if p.Name != "" && p.Version != "" {
+			p.defaults()
+			out = append(out, p)
+		}
+		p = Package{Manager: "apk"}
+	}
+	s := bufio.NewScanner(r)
+	s.Buffer(nil, 4<<20)
+	for s.Scan() {
+		k, v, _ := strings.Cut(s.Text(), ":")
+		switch k {
+		case "":
+			flush()
+		case "P":
+			p.Name = v
+		case "V":
+			p.Version = v
+		case "A":
+			p.Arch = v
+		case "o":
+			p.SourceName = v
+		}
+	}
+	flush()
+	return out, s.Err()
 }
