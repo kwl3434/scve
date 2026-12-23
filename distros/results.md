@@ -1,6 +1,6 @@
 # Distribution test results
 
-Updated 2026-12-22 15:27 UTC, commit `ab568fc`, [test run](https://github.com/kwl3434/scve/actions/runs/51089258798).
+Updated 2026-12-23 03:04 UTC, commit `29a36ea`, [test run](https://github.com/kwl3434/scve/actions/runs/51229766503).
 
 | Release | nginx | Apache | OpenSSL | curl | Java | Node.js |
 |---|---|---|---|---|---|---|
@@ -10,12 +10,12 @@ Updated 2026-12-22 15:27 UTC, commit `ab568fc`, [test run](https://github.com/kw
 | Ubuntu 24.04 | ✓ 1.24.0-2ubuntu7 → 1.24.0-2ubuntu7.23 | ✓ 2.4.58-1ubuntu8 → 2.4.58-1ubuntu8.21 | ✓ 3.0.13-0ubuntu3 → 3.0.13-0ubuntu3.18 | ✓ 8.5.0-2ubuntu10 → 8.5.0-2ubuntu10.17 | ✓ 21.0.3+9-1ubuntu1 → 21.0.13.1+2-1~24.04.1 | – only nodejs 18.19.1+dfsg-6ubuntu5 |
 | Ubuntu 26.04 | ✓ 1.28.3-2ubuntu1 → 1.28.3-2ubuntu1.16 | ✓ 2.4.66-2ubuntu2 → 2.4.66-2ubuntu2.10 | ✓ 3.5.5-1ubuntu3 → 3.5.5-1ubuntu3.8 | ✓ 8.18.0-1ubuntu2 → 8.18.0-1ubuntu2.9 | ✓ 21.0.11~8ea-1 → 21.0.13.1+2-1~26.04.1 | – only nodejs 22.22.1+dfsg+~cs22.19.15-1ubuntu1 |
 | AlmaLinux 8 | ✓ 1:1.14.1-9.module_el8.3.0+2165+af250afe.alma → 1:1.14.1-9.module_el8.10.0+4171+d7eec01b.alma.1 | ✓ 0:2.4.37-64.module_el8.10.0+3761+75f8c656 → 0:2.4.37-65.module_el8.10.0+4409+62f892d0.14 | ✓ 1:1.1.1k-12.el8_9 → 1:1.1.1k-19.el8_10 | ✓ 0:7.61.1-34.el8 → 0:7.61.1-34.el8_10.21 | ✓ 1:21.0.3.0.9-1.el8.alma.1 → 1:21.0.13.1.2-1.1.el8 | ✓ 1:26.12.1-1.module_el8.10.0+4394+94ef1078 → 1:26.13.1-1.module_el8.10.0+4401+d0946b35 |
-| AlmaLinux 9 | ✓ 2:1.20.1-32.el9_9.1.alma.2 → 2:1.20.1-32.el9_9.2.alma.2 | ✓ 0:2.4.62-13.el9_8.9 → 0:2.4.62-13.el9_9.10 | ✓ 1:3.5.9-1.el9_9 → 1:3.5.10-1.el9_9 | ✓ 0:7.76.1-43.el9 → 0:7.76.1-44.el9_9.1 | ✓ 1:21.0.13.0.9-1.2.el9.alma.1 → 1:21.0.13.1.2-1.2.el9.alma.1 | ✓ 1:26.8.2-1.module_el9.9.0+341+2184cc7b → 1:26.13.1-1.module_el9.9.0+376+d00310a3 |
+| AlmaLinux 9 | ✓ 2:1.20.1-32.el9_9.1.alma.2 → 2:1.20.1-32.el9_9.2.alma.2 | ✓ 0:2.4.62-13.el9_8.9 → 0:2.4.62-18.el9_9.1 | ✓ 1:3.5.9-1.el9_9 → 1:3.5.10-1.el9_9 | ✓ 0:7.76.1-43.el9 → 0:7.76.1-44.el9_9.1 | ✓ 1:21.0.13.0.9-1.2.el9.alma.1 → 1:21.0.13.1.2-1.2.el9.alma.1 | ✓ 1:26.8.2-1.module_el9.9.0+341+2184cc7b → 1:26.13.1-1.module_el9.9.0+376+d00310a3 |
 | AlmaLinux 10 | ✓ 2:1.26.3-16.el10_3.1.alma.1 → 2:1.26.3-16.el10_3.3.alma.1 | ✓ 0:2.4.63-13.el10_2.8 → 0:2.4.63-20.el10_3.1 | ✓ 1:3.5.9-1.el10_3.alma.1 → 1:3.5.10-1.el10_3.alma.1 | ✓ 0:8.12.1-6.el10 → 0:8.12.1-9.el10_3 | ✓ 1:21.0.13.0.9-1.2.el10.alma.1 → 1:21.0.13.1.2-1.2.el10.alma.1 | ✓ 1:22.23.4-1.el10_2 → 1:22.24.0-1.el10_3 |
 | Rocky Linux 8 | – only nginx 1:1.14.1-9.module+el8.4.0+542+81547229 | ✓ 0:2.4.37-64.module+el8.10.0+1717+030a9fed → 0:2.4.37-65.module+el8.10.0+40532+8cc3a30c.14 | ✓ 1:1.1.1k-12.el8_9 → 1:1.1.1k-19.el8_10 | ✓ 0:7.61.1-34.el8 → 0:7.61.1-34.el8_10.21 | ✓ 1:21.0.3.0.9-1.el8 → 1:21.0.13.1.2-1.1.el8_10 | ○ nothing to fix in 1:26.12.1-1.module+el8.10.0+40468+7c6d81a0 (exit 2, see node-plan.log) |
 | Rocky Linux 9 | ✓ 2:1.20.1-32.el9_9.1.rocky.0.1 → 2:1.20.1-32.el9_9.2.rocky.0.1 | ✓ 0:2.4.62-13.el9_8.9 → 0:2.4.62-18.el9_9.1 | ✓ 1:3.5.9-1.el9_9 → 1:3.5.10-1.el9_9 | ✓ 0:7.76.1-43.el9 → 0:7.76.1-44.el9_9.1 | ○ nothing to fix in 1:21.0.13.0.9-1.2.el9 (exit 2, see java-plan.log) | ○ nothing to fix in 1:26.12.1-2.module+el9.9.0+40425+093712cc (exit 2, see node-plan.log) |
 | Rocky Linux 10 | ✓ 2:1.26.3-16.el10_3.1 → 2:1.26.3-16.el10_3.3 | ✓ 0:2.4.63-13.el10_2.8 → 0:2.4.63-20.el10_3.1 | ✓ 1:3.5.9-1.el10_3 → 1:3.5.10-1.el10_3 | ✓ 0:8.12.1-6.el10 → 0:8.12.1-9.el10_3 | ○ nothing to fix in 1:21.0.13.0.9-1.2.el10 (exit 2, see java-plan.log) | ○ nothing to fix in 1:22.23.4-1.el10_2 (exit 2, see node-plan.log) |
-| RHEL (UBI 9) | – only nginx 2:1.20.1-32.el9_9.2 | – only httpd 0:2.4.62-18.el9_9.1 | – only openssl 1:3.5.10-1.el9_9 | – only curl 0:7.76.1-44.el9_9.1 | – only java-21-openjdk-headless 1:21.0.13.1.2-1.2.el9 | – only nodejs 1:26.15.0-1.module+el9.9.0+25579+99f564d0 |
+| RHEL (UBI 9) | – only nginx 2:1.20.1-32.el9_9.2 | – only httpd 0:2.4.62-18.el9_9.1 | – only openssl 1:3.5.10-1.el9_9 | – only curl 0:7.76.1-44.el9_9.1 | – only java-21-openjdk-headless 1:21.0.13.1.2-1.2.el9 | – only nodejs 1:26.15.1-2.module+el9.9.0+25661+8685f9e9 |
 
 Unsupported releases (must be refused): Fedora 44 ✓ refused, Oracle Linux 9 ✓ refused
 

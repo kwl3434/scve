@@ -1,7 +1,7 @@
 {
- "updated": "2026-12-22 15:27 UTC",
- "commit": "ab568fca53c96f14f3e20f6d92d98d4311e7eb3e",
- "run_url": "https://github.com/kwl3434/scve/actions/runs/51089258798",
+ "updated": "2026-12-23 03:04 UTC",
+ "commit": "29a36ea3aef3ac7520e250c0507c422c27308676",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/51229766503",
  "apps": [
   "nginx",
   "apache",
@@ -70,7 +70,7 @@
    },
    "apache": {
     "code": "P",
-    "detail": "passed: 0:2.4.62-13.el9_8.9 → 0:2.4.62-13.el9_9.10, manual and automatic rollback"
+    "detail": "passed: 0:2.4.62-13.el9_8.9 → 0:2.4.62-18.el9_9.1, manual and automatic rollback"
    },
    "openssl": {
     "code": "P",
@@ -242,7 +242,7 @@
    },
    "node": {
     "code": "S",
-    "detail": "skipped (only nodejs 1:26.15.0-1.module+el9.9.0+25579+99f564d0 available)"
+    "detail": "skipped (only nodejs 1:26.15.1-2.module+el9.9.0+25661+8685f9e9 available)"
    }
   },
   "ubuntu-22.04": {
