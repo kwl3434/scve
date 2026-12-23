@@ -59,9 +59,9 @@ func readNode(r io.Reader, location string) ([]match.Library, error) {
 
 var goRelease = regexp.MustCompile(`^go([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:(rc|beta)([0-9]+))?`)
 
-// maybeGo rules out most other programs by their section names, without
-// reading their data. Some Go programs have no section for the build
-// information, or no section names at all.
+// maybeGo rules out other programs by their section names, without reading
+// their data. It keeps every program with any sign of Go or no names at all:
+// looking only for .go.buildinfo missed two Go programs in a test.
 func maybeGo(f io.ReaderAt) bool {
 	var magic [4]byte
 	if _, err := f.ReadAt(magic[:], 0); err != nil || string(magic[:]) != "\x7fELF" {

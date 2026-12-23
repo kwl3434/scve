@@ -146,12 +146,7 @@ func TestGoProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Some programs are shipped without section names (e_shoff, e_shnum and
-	// e_shstrndx of the ELF header are zero).
-	bare := slices.Clone(exe)
-	clear(bare[0x28:0x30])
-	clear(bare[0x3c:0x40])
-	for name, data := range map[string][]byte{"tool": exe, "tool-1.2": exe, "tool.linux-amd64": exe, "bare": bare} {
+	for name, data := range map[string][]byte{"tool": exe, "tool-1.2": exe, "tool.linux-amd64": exe} {
 		root := t.TempDir()
 		write(t, root, "usr/local/bin/"+name, data)
 		if err := os.Chmod(filepath.Join(root, "usr/local/bin", name), 0755); err != nil {
@@ -162,6 +157,32 @@ func TestGoProgram(t *testing.T) {
 			return strings.HasPrefix(s, "/usr/local/bin/"+name+" Go stdlib "+strings.TrimPrefix(runtime.Version(), "go"))
 		}) {
 			t.Errorf("%s, %s: got %v", name, runtime.Version(), got)
+		}
+	}
+}
+
+func TestMaybeGo(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads ELF programs only")
+	}
+	exe, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without e_shoff, e_shnum and e_shstrndx the program has no section names.
+	bare := slices.Clone(exe)
+	clear(bare[0x28:0x30])
+	clear(bare[0x3c:0x40])
+	unnamed := bytes.ReplaceAll(exe, []byte("\x00.go.buildinfo\x00"), []byte("\x00.xx.buildinfo\x00"))
+	for name, data := range map[string][]byte{"Go": exe, "no section names": bare, "no build section": unnamed} {
+		if !maybeGo(bytes.NewReader(data)) {
+			t.Errorf("%s: ruled out", name)
+		}
+	}
+	other := bytes.ReplaceAll(bytes.ReplaceAll(exe, []byte("\x00.go"), []byte("\x00.xx")), []byte("\x00.note.go"), []byte("\x00.note.xx"))
+	for name, data := range map[string][]byte{"another program": other, "a script": []byte("#!/bin/sh\n"), "empty": nil} {
+		if maybeGo(bytes.NewReader(data)) {
+			t.Errorf("%s: taken for Go", name)
 		}
 	}
 }
