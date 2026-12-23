@@ -189,12 +189,15 @@ func kubeMain(args []string) int {
 	return finish(e.Deploy(ctx, r))
 }
 
+// kubeText fills in the parameters of a message, as many as it has.
 func (o options) kubeText(key string, params []string) string {
-	args := make([]any, strings.Count(i18n.T(o.lang, key), "%s"))
-	for i := range args {
-		args[i] = ""
-		if i < len(params) {
-			args[i] = params[i]
+	args := make([]any, len(params))
+	for i, p := range params {
+		args[i] = p
+	}
+	for n := range args {
+		if text := o.t(key, args[:n]...); !strings.Contains(text, "%!") {
+			return text
 		}
 	}
 	return o.t(key, args...)

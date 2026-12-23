@@ -599,8 +599,10 @@ func (e *Engine) watch(ctx context.Context, tx *Tx, known map[string]bool, soak 
 			lost = time.Time{}
 			if settled.IsZero() {
 				settled = now
-				if err := e.step(tx, StateChecking, ""); err != nil {
-					return err
+				if tx.State == StateStarted {
+					if err := e.step(tx, StateChecking, ""); err != nil {
+						return err
+					}
 				}
 			}
 			if now.Sub(settled) >= soak { // also after an autoscaler was busy
@@ -648,12 +650,42 @@ func (e *Engine) Deploy(ctx context.Context, r Request) (*Tx, error) {
 	}
 	tx.Template = w.template
 	if err := e.save(tx); err != nil {
-		return tx, errors.Join(err, e.restore(tx, err))
+		return tx, errors.Join(err, e.restore(tx, known, err))
 	}
 	if err := e.watch(ctx, tx, known, tx.Request.Soak); err != nil {
-		return tx, e.restore(tx, err)
+		return tx, e.restore(tx, known, err)
 	}
 	return tx, e.step(tx, StateDone, "")
+}
+
+// removeStuck deletes pods of the failed deployment that are not ready. A
+// StatefulSet waits for such a pod forever, also after its template was put
+// back: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback
+// Its volumes stay, and the pod comes back with the previous image.
+func (e *Engine) removeStuck(ctx context.Context, tx *Tx, before map[string]bool) error {
+	w, err := e.get(ctx, tx.Request)
+	if err != nil {
+		return err
+	}
+	p, err := e.pods(ctx, tx.Request, w)
+	if err != nil {
+		return err
+	}
+	for _, pod := range p.Items {
+		if before[pod.Metadata.UID] || pod.Metadata.DeletionTimestamp != "" {
+			continue
+		}
+		if len(pod.Status.ContainerStatuses) > 0 && !slices.ContainsFunc(pod.Status.ContainerStatuses, func(s podStatus) bool { return !s.Ready }) {
+			continue
+		}
+		if !objectName.MatchString(pod.Metadata.Name) {
+			return problem(ReasonKubectl, "unreadable answer")
+		}
+		if _, err := e.Kubectl(ctx, nil, tx.Request.args("delete", "pod", pod.Metadata.Name, "--wait=false")...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Engine) uids(ctx context.Context, r Request) (map[string]bool, error) {
@@ -676,7 +708,8 @@ func (e *Engine) newID() string {
 }
 
 // restore puts the previous image back. It is never cut short by Ctrl+C.
-func (e *Engine) restore(tx *Tx, cause error) error {
+// before are the pods from before the deployment, nil when it had succeeded.
+func (e *Engine) restore(tx *Tx, before map[string]bool, cause error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	var p *Problem
@@ -699,6 +732,11 @@ func (e *Engine) restore(tx *Tx, cause error) error {
 		return e.end(tx, StateRollbackFailed, err)
 	}
 	tx.Template = w.template
+	if before != nil && tx.Request.Kind == "statefulset" {
+		if err := e.removeStuck(ctx, tx, before); err != nil {
+			return e.end(tx, StateRollbackFailed, err)
+		}
+	}
 	if tx.target() != tx.Before {
 		tx.Notes = append(tx.Notes, NotePinned)
 	}
@@ -734,7 +772,7 @@ func (e *Engine) Undo(ctx context.Context, id string) (*Tx, error) {
 	if c := w.container(old.Request.Container); w.template != old.Template || c == nil {
 		return old, problem(ReasonChanged)
 	}
-	return old, e.restore(old, nil)
+	return old, e.restore(old, nil, nil)
 }
 
 var txID = regexp.MustCompile(`^[0-9TZ]{16}-[0-9a-f]{8}$`)

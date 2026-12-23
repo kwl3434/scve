@@ -40,6 +40,8 @@ type cluster struct {
 	patches  []string
 	onAsk    func(*cluster)
 	fail     int // questions that fail
+	stuck    string
+	deleted  int
 }
 
 func newCluster(t *testing.T) *cluster {
@@ -47,7 +49,16 @@ func newCluster(t *testing.T) *cluster {
 		digest: map[string]string{"shop:1": digestOld, "shop:2": digestNew, "shop@" + digestOld: digestOld}}
 }
 
-func (c *cluster) isReady() bool { return c.ready == nil || c.ready(c.image, c.asks) }
+func (c *cluster) isReady() bool {
+	return c.stuck == "" && (c.ready == nil || c.ready(c.image, c.asks))
+}
+
+func (c *cluster) podID() string {
+	if c.stuck != "" {
+		return c.stuck
+	}
+	return fmt.Sprint(c.uid)
+}
 
 func (c *cluster) object() m {
 	n := 0
@@ -94,7 +105,7 @@ func (c *cluster) kubectl(_ context.Context, _ []byte, args ...string) ([]byte, 
 		if w := c.waiting[c.image]; w != "" {
 			s["state"] = m{"waiting": m{"reason": w}}
 		}
-		out = m{"items": []any{m{"metadata": m{"name": "shop-0", "uid": fmt.Sprint(c.uid)}, "status": m{"containerStatuses": []any{s}}},
+		out = m{"items": []any{m{"metadata": m{"name": "shop-0", "uid": c.podID()}, "status": m{"containerStatuses": []any{s}}},
 			m{"metadata": m{"name": "old", "uid": "x", "deletionTimestamp": "now"}, "status": m{"containerStatuses": []any{m{"name": "app", "imageID": "y@sha256:0"}}}}}}
 	case "patch " + c.kind:
 		var p struct {
@@ -114,6 +125,9 @@ func (c *cluster) kubectl(_ context.Context, _ []byte, args ...string) ([]byte, 
 		if p.Metadata.ResourceVersion != fmt.Sprint(c.version) || len(p.Spec.Template.Spec.Containers) != 1 || p.Spec.Template.Spec.Containers[0].Name != "app" {
 			c.t.Errorf("patch %+v", p)
 		}
+		if c.kind == "statefulset" && c.stuck == "" && !c.isReady() && len(c.patches) > 0 {
+			c.stuck = fmt.Sprint(c.uid) // the broken pod stays
+		}
 		c.image = p.Spec.Template.Spec.Containers[0].Image
 		if a := p.Spec.Template.Metadata.Annotations; a != nil {
 			c.stamp = a
@@ -124,6 +138,13 @@ func (c *cluster) kubectl(_ context.Context, _ []byte, args ...string) ([]byte, 
 		c.asks = 0
 		c.patches = append(c.patches, c.image)
 		out = c.object()
+	case "delete pod":
+		if args[i+2] != "shop-0" || c.stuck == "" {
+			c.t.Errorf("deleted %q", args)
+		}
+		c.stuck = ""
+		c.deleted++
+		out = m{}
 	default:
 		c.t.Fatalf("kubectl %q", args)
 	}
@@ -254,6 +275,19 @@ func TestRefusals(t *testing.T) {
 				t.Errorf("%s %s %v, %v", tx.State, tx.Reason, f.patches, err)
 			}
 		})
+	}
+}
+
+// Kubernetes never replaces a broken pod of a StatefulSet by itself.
+func TestStuckStatefulSet(t *testing.T) {
+	c := newCluster(t)
+	c.kind = "statefulset"
+	c.ready = func(image string, _ int) bool { return image == "shop:1" }
+	r := ask("shop:2")
+	r.Kind = "statefulset"
+	tx, err := setup(t, c).Deploy(t.Context(), r)
+	if err != nil || tx.State != StateRolledBack || c.deleted != 1 || c.image != "shop:1" {
+		t.Errorf("%s %s, %d deleted, %s, %v", tx.State, tx.Reason, c.deleted, c.image, err)
 	}
 }
 
