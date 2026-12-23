@@ -90,3 +90,19 @@ jobs:
       - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/scve" ./cmd/scve
       - name: Read Docker and Podman containers from outside
         run: sudo bash test/containers/run.sh "$RUNNER_TEMP/scve"
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go build -o "$env:RUNNER_TEMP\scve.exe" ./cmd/scve
+      - run: go test -count=1 ./internal/auth ./internal/winhost ./internal/inventory ./internal/vulndb
+      - name: Find missing updates, with the agent as a service
+        run: ./test/windows/run.ps1 "$env:RUNNER_TEMP\scve.exe"

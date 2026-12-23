@@ -54,7 +54,7 @@ func manager(cmd string, args []string) int {
 	case "agent run":
 		fs.DurationVar(&interval, "interval", 6*time.Hour, "")
 		fs.BoolVar(&once, "once", false, "")
-	case "serve init-admin", "agent status", "agent allow-patch":
+	case "serve init-admin", "agent status", "agent allow-patch", "agent install-service", "agent remove-service":
 	default:
 		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(""), "usage"))
 		return 2
@@ -121,7 +121,29 @@ func manager(cmd string, args []string) int {
 			fmt.Println(o.t("agent.allowPatchOff"))
 		}
 		return 0
+	case "agent install-service", "agent remove-service":
+		if runtime.GOOS != "windows" {
+			return failed("serviceWindows")
+		}
+		do, done := installService, "serviceInstalled"
+		if cmd == "agent remove-service" {
+			do, done = removeService, "serviceRemoved"
+		} else if _, e := agent.Load(path); e != nil {
+			return failed("agentMissing")
+		}
+		if e := do(); e != nil {
+			fmt.Fprintln(os.Stderr, o.t("serviceFailed", e))
+			return 3
+		}
+		fmt.Println(o.t(done))
+		return 0
 	case "agent run":
+		if isService() {
+			if runService(func(ctx context.Context) error { return agent.Run(ctx, path, once, interval) }) != nil {
+				return 3
+			}
+			return 0
+		}
 		if agent.Run(ctx, path, once, interval) != nil && ctx.Err() == nil {
 			return failed("runFailed")
 		}

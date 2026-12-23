@@ -37,6 +37,8 @@ type Affected struct {
 	Versions         []string       `json:"versions,omitempty"`
 	Severity         []Severity     `json:"severity,omitempty"`
 	DatabaseSpecific DatabaseScores `json:"database_specific,omitempty"`
+	// Update names what installs the fix on Windows, such as KB5133464.
+	Update string `json:"update,omitempty"`
 }
 type Vuln struct {
 	ID               string         `json:"id"`

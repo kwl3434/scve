@@ -1,7 +1,7 @@
 {
   "plan.note.autoUpdates": "Automatic updaters may change packages outside scve.",
   "autoUpdates": "Automatic updaters (%s) may change packages outside scve.",
-  "usage": "Usage\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--containers] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [same selectors] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
+  "usage": "Usage\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--containers] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve agent install-service | remove-service   (Windows)\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [same selectors] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
   "patch.state.restarting-after-rollback": "restarting services after rollback",
   "patch.state.checking-after-rollback": "checking health after rollback",
   "patch.state.hook-after-rollback": "running the post-rollback hook",
@@ -134,8 +134,8 @@
   "cache": "Local repository indexes · %d",
   "status": "File  Updated (UTC)  Bytes  SHA-256",
   "saved": "Saved database files in %s.",
-  "osHint": "Check os-release under --root and use a supported Linux distribution.",
-  "unsupported": "Cannot identify a supported Linux release. Check the distribution and version in os-release or the SBOM.",
+  "osHint": "Check os-release under --root and use a supported Linux distribution, or Windows Server 2016 or later.",
+  "unsupported": "Cannot identify a supported system. scve supports Linux distributions named in the manual (check os-release or the SBOM) and Windows Server 2016 and later.",
   "rpmListHint": "Cannot read the RPM inventory. Use --rpm-list to specify a file with tab-separated package names, versions, architectures and source RPMs.",
   "ecoHint": "Could not identify a supported release. Specify the OSV ecosystem with --ecosystem for db update.",
   "inventoryHint": "Check --root, os-release and the dpkg status file. For RPM scans, supply --rpm-list.",
@@ -220,5 +220,12 @@
   "containerSystem": "scve does not know the packages of this system (%s).",
   "containerPackages": "This image has no operating system packages.",
   "containerRead": "The files of this container could not be read. Run as root.",
-  "containerError": "Cannot list the running processes. Containers can only be found on Linux."
+  "containerError": "Cannot list the running processes. Containers can only be found on Linux.",
+  "windowsSearch": "Windows Update could not be asked, so it is not known which fixes are offered: %s",
+  "windowsReboot": "A restart is already pending on this host.",
+  "windowsUpdate": "%s (build %s) fixes %d findings.",
+  "serviceWindows": "This command is for Windows. On Linux, use: sudo systemctl enable --now scve-agent",
+  "serviceInstalled": "The service scve-agent runs and starts with Windows.",
+  "serviceRemoved": "The service scve-agent was removed.",
+  "serviceFailed": "The service could not be changed: %v. Run this as administrator."
 }

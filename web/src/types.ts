@@ -35,6 +35,8 @@ export interface Finding {
   first_seen: string;
   last_seen: string;
   fixed_at?: string;
+  /** Windows update with the fix, such as KB5133464. */
+  update?: string;
   place?: Place;
   container?: string;
   location?: string;

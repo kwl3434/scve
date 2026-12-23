@@ -143,6 +143,9 @@ func (o options) scan(store vulndb.Store) string {
 	if err != nil {
 		return "dbHint"
 	}
+	if info.ID == "windows" {
+		return o.scanWindows(store, r, info, pkgs, db, kev, epss)
+	}
 	repos, err := repositories(o.root, info, pkgs)
 	if err != nil {
 		return "repoHint"
@@ -184,7 +187,12 @@ func (o options) scan(store vulndb.Store) string {
 			return "containerError"
 		}
 	}
+	return o.write(r)
+}
+
+func (o options) write(r Report) string {
 	var buf bytes.Buffer
+	var err error
 	if o.json {
 		if json.NewEncoder(&buf).Encode(r) != nil {
 			return "outputError"

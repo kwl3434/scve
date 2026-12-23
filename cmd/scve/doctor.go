@@ -28,14 +28,16 @@ func (o options) doctor(store vulndb.Store) int {
 	eco, supported := info.Ecosystem()
 	if supported {
 		check("OK", o.t("system", eco), "")
-		if updates := agent.DetectAutoUpdates(o.root, info, nil); len(updates) > 0 {
+		if info.ID == "windows" {
+			o.doctorWindows(check)
+		} else if updates := agent.DetectAutoUpdates(o.root, info, nil); len(updates) > 0 {
 			check("WARN", o.t("autoUpdates", strings.Join(updates, ", ")), "")
 		}
 	} else {
 		check("FAIL", o.t("system", "-"), "osHint")
 	}
 	// A mounted RPM host can supply the exported list without running host binaries.
-	rpm := supported && info.ID != "debian" && info.ID != "ubuntu"
+	rpm := supported && info.ID != "debian" && info.ID != "ubuntu" && info.ID != "windows"
 	if rpm && o.root != "/" {
 		if root, e := os.OpenRoot(o.root); e == nil {
 			defer root.Close()
@@ -81,6 +83,9 @@ func (o options) doctor(store vulndb.Store) int {
 		check("OK", o.t("age", int(age.Hours())), "")
 	}
 
+	if info.ID == "windows" {
+		return code
+	}
 	repos, err := repositories(o.root, info, pkgs)
 	enabled := 0
 	for _, r := range repos {

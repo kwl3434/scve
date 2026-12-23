@@ -29,7 +29,11 @@ func Save(path string, c Config) error {
 		return os.ErrInvalid
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if path == Path() {
+		if err := auth.PrivateDir(dir); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	f, err := auth.CreatePrivate(filepath.Join(dir, ".agent-"+cryptorand.Text()))
@@ -53,6 +57,12 @@ func Save(path string, c Config) error {
 
 func Load(path string) (Config, error) {
 	var c Config
+	if path == Path() {
+		// Another account must not choose the manager of this host.
+		if err := auth.TrustedOwner(filepath.Dir(path)); err != nil {
+			return c, err
+		}
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return c, err

@@ -45,6 +45,7 @@ export function UpgradeRow({
           <h3 className="upgrade-headline">
             <span className="pkg-upgrade-chip">
               {u.package} → {u.target_version}
+              {info?.updates.length ? ` (${info.updates.join(', ')})` : ''}
             </span>
             <span>{phrase}</span>
           </h3>

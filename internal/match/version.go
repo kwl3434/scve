@@ -20,6 +20,8 @@ func CompareVersions(ecosystem, a, b string) (int, error) {
 	compare := debPart
 	switch family {
 	case "Debian", "Ubuntu":
+	case "Windows":
+		return compareBuild(a, b)
 	case "Alpine":
 		return compareApk(a, b)
 	case "Rocky Linux", "AlmaLinux", "Red Hat":
@@ -40,6 +42,28 @@ func CompareVersions(ecosystem, a, b string) (int, error) {
 	}
 	return compare(ar, br), nil
 }
+
+// compareBuild orders Windows builds: 10.0.20348.5870 < 10.0.20348.6016.
+func compareBuild(a, b string) (int, error) {
+	p, q := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range max(len(p), len(q)) {
+		m, n := "0", "0"
+		if i < len(p) {
+			m = p[i]
+		}
+		if i < len(q) {
+			n = q[i]
+		}
+		if !digits(m) || !digits(n) {
+			return 0, fs.ErrInvalid
+		}
+		if c := number(m, n); c != 0 {
+			return c, nil
+		}
+	}
+	return 0, nil
+}
+
 func splitVersion(v string) (epoch, version, release string) {
 	epoch, version, ok := strings.Cut(v, ":")
 	if !ok {

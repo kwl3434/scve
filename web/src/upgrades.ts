@@ -15,6 +15,7 @@ export interface UpgradeInfo {
   earliestDue?: string;
   dominantFix: Fix;
   installed: string[];
+  updates: string[];
   cves: Record<string, CveInfo>;
 }
 
@@ -43,7 +44,7 @@ export function buildUpgradeInfo(findings: Finding[] | undefined): Map<string, U
     const key = upgradeKey({ ecosystem: f.ecosystem, package: f.package, target_version: f.fixed_version, place: f.place });
     let info = out.get(key);
     if (!info) {
-      info = { kev: false, maxEpss: 0, dominantFix: 'no-fix', installed: [], cves: {} };
+      info = { kev: false, maxEpss: 0, dominantFix: 'no-fix', installed: [], updates: [], cves: {} };
       out.set(key, info);
       fixCounts.set(key, { 'fixable-internal': 0, 'fixable-external': 0, 'needs-import': 0, 'needs-rebuild': 0, 'no-fix': 0 });
     }
@@ -52,6 +53,7 @@ export function buildUpgradeInfo(findings: Finding[] | undefined): Map<string, U
     const due = parseTime(f.due);
     if (due !== null && (info.earliestDue === undefined || due < Date.parse(info.earliestDue))) info.earliestDue = f.due;
     if (!info.installed.includes(f.installed_version)) info.installed.push(f.installed_version);
+    if (f.update && !info.updates.includes(f.update)) info.updates.push(f.update);
     const counts = fixCounts.get(key) as Record<Fix, number>;
     counts[f.fix] = (counts[f.fix] ?? 0) + 1;
     const cveId = f.cve_id || f.id;

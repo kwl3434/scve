@@ -10,12 +10,14 @@ import (
 
 	"github.com/kwl3434/scve/internal/inventory"
 	"github.com/kwl3434/scve/internal/repo"
+	"github.com/kwl3434/scve/internal/winhost"
 )
 
 type Collector struct {
 	Root      string
 	RPMList   io.Reader
 	Systemctl func(verb, unit string) (string, int, error)
+	Updates   func() (winhost.Updates, error) // nil = ask the Windows Update Agent
 }
 
 type Host struct {
@@ -79,6 +81,8 @@ type Payload struct {
 	// Sent only when the manager asks for them; missing means not known.
 	Libraries  []Library `json:"libraries,omitzero"`
 	Containers []Image   `json:"containers,omitzero"`
+	// RebootRequired is sent by Windows hosts.
+	RebootRequired *bool `json:"reboot_required,omitempty"`
 }
 
 // PatchInfo is the M3b "patch" part of the inventory. AllowPatch comes only
@@ -99,6 +103,9 @@ func Inventory(c Collector) (Payload, error) {
 	apt := o.ID == "debian" || o.ID == "ubuntu"
 	if err != nil {
 		return p, err
+	}
+	if o.ID == "windows" {
+		return windowsInventory(p, o, pkgs, c.Updates)
 	}
 	root, err := os.OpenRoot(c.Root)
 	if err != nil {

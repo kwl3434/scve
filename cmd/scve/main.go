@@ -132,7 +132,7 @@ func run(args []string) int {
 		return o.doctor(store)
 	case "db import", "db update":
 		if len(o.ecosystems) == 0 {
-			info, _, _ := inventory.Collect("/", nil)
+			info, _, _ := inventory.CollectHost("/", nil)
 			eco, ok := info.Ecosystem()
 			if !ok {
 				failure = "ecoHint"

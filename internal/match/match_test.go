@@ -634,3 +634,38 @@ func TestMatchFixtureHosts(t *testing.T) {
 		})
 	}
 }
+
+// A hotpatch gives a lower build than the cumulative update with the same
+// fixes: only the hotpatch line decides for a host on it.
+func TestMatchWindows(t *testing.T) {
+	db := vulndb.New()
+	for _, r := range []string{
+		`{"id":"MSRC-2026-Dec-CVE-2026-0001","aliases":["CVE-2026-0001"],"affected":[
+		 {"package":{"ecosystem":"Windows:Server 2025","name":"Windows"},"update":"KB5000200","ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"10.0.26100.200"}]}]},
+		 {"package":{"ecosystem":"Windows:Server 2025","name":"Windows (hotpatch)"},"update":"KB5000150","ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"10.0.26100.150"}]}]}]}`,
+		`{"id":"HOTPATCH-2026-Dec","affected":[{"package":{"ecosystem":"Windows:Server 2025","name":"hotpatch builds"},"versions":["10.0.26100.120","10.0.26100.150"]}]}`,
+	} {
+		if err := db.AddOSV(strings.NewReader(r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for build, want := range map[string]string{
+		"100": "10.0.26100.200 KB5000200", "120": "10.0.26100.150 KB5000150", "150": "", "160": "10.0.26100.200 KB5000200", "200": "", "1000": "",
+	} {
+		pkgs := []inventory.Package{{Name: "Windows", Version: "10.0.26100." + build, Manager: "windows"}}
+		got, err := match.Match(inventory.OS{ID: "windows", VersionID: "Server 2025"}, pkgs, db, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := ""
+		for _, f := range got {
+			text += f.FixedVersion + " " + f.Update
+			if f.ID != "CVE-2026-0001" {
+				t.Errorf("ID %s", f.ID)
+			}
+		}
+		if text != want {
+			t.Errorf("build %s: %q, want %q", build, text, want)
+		}
+	}
+}
