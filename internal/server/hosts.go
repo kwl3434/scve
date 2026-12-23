@@ -68,6 +68,7 @@ func (q *request) hosts() any {
 			fs = append(fs, readFinding(r))
 		}
 		o["findings"] = fs
+		o["libraries"], o["containers"] = len(p.Libraries), images(p.Containers)
 		o["holds"] = objects(q.rows("SELECT id,host_id,package,plan_id,reason,created_at FROM holds WHERE host_id=? ORDER BY id", q.id), "id", "host_id", "plan_id")
 		return o
 	case "PATCH":

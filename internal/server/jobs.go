@@ -85,17 +85,25 @@ func (q *request) matchVersion() string {
 	if err != nil {
 		return ""
 	}
-	return auth.Hash(jsonText(m) + jsonText(q.settings().Policy))
+	cfg := q.settings()
+	return auth.Hash(jsonText(m) + jsonText(cfg.Policy) + jsonText(cfg.Discovery))
 }
 
 // Downloads can take minutes. Do not hold the API's transaction while waiting
 // for feeds. M1 stages the new files before publishing them.
 func (s *Server) updateFeeds() {
-	var ecosystems []string
+	var ecosystems, optional []string
 	err := s.transaction(s.ctx, func(q *request) {
 		if job := q.one("SELECT value FROM settings WHERE key='pending_update'"); job != nil {
 			check(json.Unmarshal([]byte(job["value"]), &ecosystems))
 			q.set("update_status", "running")
+			// A container can use a release that OSV does not know. That must
+			// not keep the data of the servers from being updated.
+			for _, eco := range q.extraEcosystems("extra_ecosystems") {
+				if q.one("SELECT 1 AS x FROM hosts WHERE ecosystem=?", eco) == nil {
+					optional = append(optional, eco)
+				}
+			}
 		}
 	})
 	if err != nil || len(ecosystems) == 0 {
@@ -104,7 +112,7 @@ func (s *Server) updateFeeds() {
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Minute)
 	defer cancel()
 	result := "complete"
-	if s.feeds.Update(ctx, &http.Client{Timeout: 15 * time.Minute}, ecosystems) != nil {
+	if s.feeds.Update(ctx, &http.Client{Timeout: 15 * time.Minute}, ecosystems, optional...) != nil {
 		result = "failed"
 	}
 	s.transaction(s.ctx, func(q *request) {

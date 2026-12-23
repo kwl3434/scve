@@ -29,6 +29,9 @@ type finding struct {
 	First  time.Time  `json:"first_seen"`
 	Last   time.Time  `json:"last_seen"`
 	Fixed  *time.Time `json:"fixed_at,omitempty"`
+	// Place is empty for a package of the operating system.
+	Place     string `json:"place,omitempty"`
+	Container string `json:"container,omitempty"`
 }
 
 func readFinding(r row) finding {
@@ -62,6 +65,7 @@ func (q *request) ingest() any {
 		}
 		p.Repos[i] = clean
 	}
+	checkExtras(p)
 	t := q.one("SELECT host_id,group_name FROM tokens WHERE id=?", q.token)
 	id := number(t["host_id"])
 	if id == 0 {
@@ -327,18 +331,25 @@ func (q *request) stillMatching(p agent.Payload) (keys map[[2]string]bool, ok bo
 	return keys, true
 }
 
+func inventoryPackages(list []agent.Package) []inventory.Package {
+	out := make([]inventory.Package, 0, len(list))
+	for _, v := range list {
+		out = append(out, inventory.Package{Name: v.Name, Version: v.Version, Arch: v.Arch, SourceName: v.Source, SourceVersion: v.SourceVersion, Manager: v.Manager})
+	}
+	return out
+}
+
 // match stores the findings of a host. It changes nothing and returns false
 // when the vulnerability data for the system of the host cannot be loaded.
 func (q *request) match(id int64, p agent.Payload) bool {
 	os := p.Host.OS()
 	eco, _ := os.Ecosystem()
-	pkgs := make([]inventory.Package, 0, len(p.Packages))
 	for _, v := range p.Packages {
 		if v.Name == "" || v.Version == "" {
 			fail(400)
 		}
-		pkgs = append(pkgs, inventory.Package{Name: v.Name, Version: v.Version, Arch: v.Arch, SourceName: v.Source, SourceVersion: v.SourceVersion, Manager: v.Manager})
 	}
+	pkgs := inventoryPackages(p.Packages)
 	names := inventory.PackageNames(pkgs)
 	idx := indexes(p, names)
 	db, kev, epss, err := q.feeds.LoadFor([]string{eco}, names)
@@ -350,22 +361,36 @@ func (q *request) match(id int64, p agent.Payload) bool {
 	if err != nil {
 		fail(400)
 	}
-	old := map[[2]string]row{}
-	for _, r := range q.rows("SELECT package,cve_id,data,urgent_sent,late_sent FROM findings WHERE host_id=?", id) {
-		old[[2]string{r["package"], r["cve_id"]}] = r
+	cfg := q.settings()
+	if !cfg.Discovery.Libraries {
+		q.removeExtras(id, placeLibrary)
+		p.Libraries = nil
+		for i := range p.Containers {
+			p.Containers[i].Libraries = nil
+		}
 	}
-	policy := q.settings().Policy.risk()
+	if !cfg.Discovery.Containers {
+		q.removeExtras(id, placeContainer)
+		p.Containers = nil
+	}
+	extra := q.extras(p)
+	q.exec("UPDATE hosts SET extra_ecosystems=?,missing_data=? WHERE id=?", jsonText(extra.used), jsonText(extra.missing), id)
+	old := map[[3]string]row{}
+	for _, r := range q.rows("SELECT place,package,cve_id,data,urgent_sent,late_sent FROM findings WHERE host_id=?", id) {
+		old[[3]string{r["place"], r["package"], r["cve_id"]}] = r
+	}
+	policy := cfg.Policy.risk()
 	except := map[string]bool{}
 	for _, x := range q.rows("SELECT cve_id,until FROM exceptions WHERE host_id IS NULL OR host_id=?", id) {
 		if q.now.Before(when(x["until"])) {
 			except[x["cve_id"]] = true
 		}
 	}
-	for _, m := range matches {
-		key := [2]string{m.Package, m.ID}
+	prepare := func(f finding) (finding, row) {
+		key := [3]string{f.place(), f.Package, f.ID}
 		r := old[key]
 		delete(old, key)
-		f := finding{Finding: m, Host: id, Eco: eco, CVE: m.ID, Status: "open", First: q.now, Last: q.now}
+		f.Host, f.CVE, f.Status, f.First, f.Last = id, f.ID, "open", q.now, q.now
 		if r != nil {
 			prior := readFinding(r)
 			if prior.Status != "fixed" {
@@ -374,9 +399,13 @@ func (q *request) match(id int64, p agent.Payload) bool {
 				r = nil
 			}
 		}
-		if except[m.ID] {
+		if except[f.ID] {
 			f.Status = "exception"
 		}
+		return f, r
+	}
+	for _, m := range matches {
+		f, r := prepare(finding{Finding: m, Eco: eco})
 		cvss := 0.0
 		if m.Priority == "high" {
 			cvss = 9
@@ -386,9 +415,14 @@ func (q *request) match(id int64, p agent.Payload) bool {
 		f.Fix = repo.Availability(f.Finding, eco, idx)
 		q.save(f, r)
 	}
+	for _, f := range extra.findings {
+		f, r := prepare(f)
+		keepPriority(&f, policy)
+		q.save(f, r)
+	}
 	for _, r := range old {
 		f := readFinding(r)
-		if f.Status == "fixed" {
+		if f.Status == "fixed" || extra.unknown(f) {
 			continue
 		}
 		f.Status = "fixed"
@@ -404,13 +438,13 @@ func (q *request) save(f finding, r row) {
 		prior = readFinding(r)
 	}
 	if r == nil || prior.Status != f.Status || prior.Priority != f.Priority {
-		q.exec("INSERT INTO history VALUES(?,?,?,?,?,?,?)", f.Host, f.Package, f.CVE, f.Priority, f.Status, q.now.UnixNano(), f.First.UnixNano())
+		q.history(f, f.Status)
 	}
 	urgent, late := r["urgent_sent"] == "1", r["late_sent"] == "1"
 	if f.Status == "open" {
 		if f.Priority == "urgent" && !urgent {
 			q.queue("new_urgent", f)
-			q.newUrgent = append(q.newUrgent, urgentKey{f.Host, f.Package, f.CVE, stamp(f.First)})
+			q.newUrgent = append(q.newUrgent, urgentKey{f.Host, f.Package, f.CVE, stamp(f.First), f.place()})
 			urgent = true
 		}
 		if q.now.After(f.Due) && !late {
@@ -418,7 +452,7 @@ func (q *request) save(f finding, r row) {
 			late = true
 		}
 	}
-	q.exec("INSERT OR REPLACE INTO findings(host_id,package,cve_id,data,urgent_sent,late_sent) VALUES(?,?,?,?,?,?)", f.Host, f.Package, f.CVE, jsonText(f), urgent, late)
+	q.exec("INSERT OR REPLACE INTO findings(host_id,place,package,cve_id,data,urgent_sent,late_sent) VALUES(?,?,?,?,?,?,?)", f.Host, f.place(), f.Package, f.CVE, jsonText(f), urgent, late)
 }
 
 func (s *Server) RematchAll(ctx context.Context) error {

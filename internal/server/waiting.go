@@ -60,12 +60,15 @@ func (q *request) feedStatus() any {
 		vulndb.Meta
 		UpdateStatus string        `json:"update_status"`
 		Waiting      []waitingHost `json:"waiting,omitempty"`
+		// Missing lists the data that containers and libraries need.
+		Missing []string `json:"missing,omitempty"`
 	}
 	out.Meta, _ = q.feeds.Status()
 	out.UpdateStatus = q.one("SELECT value FROM settings WHERE key='update_status'")["value"]
 	// Remediators only see hosts of their teams; a new host has no team yet.
 	if q.role != "remediator" {
 		out.Waiting = q.waitingHosts()
+		out.Missing = q.extraEcosystems("missing_data")
 	}
 	return out
 }

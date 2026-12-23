@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kwl3434/scve/internal/auth"
+	"github.com/kwl3434/scve/internal/match"
 	"github.com/kwl3434/scve/internal/notify"
 	"github.com/kwl3434/scve/internal/store"
 	"github.com/kwl3434/scve/internal/vulndb"
@@ -38,19 +39,20 @@ type Config struct {
 
 type Server struct {
 	Config
-	db         *sql.DB
-	feeds      vulndb.Store
-	sessions   map[string]session
-	attempts   map[string]limit
-	noData     map[string]waitingHost // by machine ID, guarded by serial
-	ctx        context.Context
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
-	serial     sync.Mutex
-	importMu   sync.RWMutex
-	matching   sync.Mutex
-	jobs, send chan struct{}
-	signer     ed25519.PrivateKey
+	db           *sql.DB
+	feeds        vulndb.Store
+	sessions     map[string]session
+	attempts     map[string]limit
+	noData       map[string]waitingHost       // by machine ID, guarded by serial
+	extraResults map[[32]byte][]match.Finding // matched images and library lists, guarded by serial
+	ctx          context.Context
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+	serial       sync.Mutex
+	importMu     sync.RWMutex
+	matching     sync.Mutex
+	jobs, send   chan struct{}
+	signer       ed25519.PrivateKey
 }
 
 func New(cfg Config) (*Server, error) {
@@ -126,7 +128,7 @@ func open(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		Config: cfg, db: db, feeds: vulndb.Store{Dir: cfg.VulnDB},
+		Config: cfg, db: db, extraResults: map[[32]byte][]match.Finding{}, feeds: vulndb.Store{Dir: cfg.VulnDB},
 		sessions: map[string]session{}, attempts: map[string]limit{}, noData: map[string]waitingHost{},
 		jobs: make(chan struct{}, 1), send: make(chan struct{}, 1),
 		signer: key,
@@ -518,6 +520,9 @@ func (q *request) route() any {
 		return q.ingest()
 	}
 	if q.scope == "agent" {
+		if q.path == "agent/settings" && method == "GET" {
+			return object{"discovery": q.settings().Discovery}
+		}
 		return q.agentJobs()
 	}
 	if q.path == "session" && method == "DELETE" && q.via == "ui" {

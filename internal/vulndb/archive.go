@@ -223,7 +223,7 @@ func filterRecord(r io.Reader, buf *bytes.Buffer, releases []string, found map[s
 	return &record, out, nil
 }
 
-func filterZip(z *zip.Reader, w io.Writer, releases []string) error {
+func filterZip(z *zip.Reader, w io.Writer, releases []string) (map[string]bool, error) {
 	zw := zip.NewWriter(w)
 	found := make(map[string]bool)
 	index := newIndex()
@@ -248,17 +248,12 @@ func filterZip(z *zip.Reader, w io.Writer, releases []string) error {
 		return err
 	})
 	if err != nil {
-		return err
-	}
-	for _, release := range releases {
-		if !found[release] {
-			return fmt.Errorf("no OSV records for %s", release)
-		}
+		return nil, err
 	}
 	if err := index.write(zw); err != nil {
-		return err
+		return nil, err
 	}
-	return zw.Close()
+	return found, zw.Close()
 }
 
 func covers(release, eco string) bool {

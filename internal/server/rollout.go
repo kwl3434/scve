@@ -139,7 +139,7 @@ func (q *request) notifyAll(kind string, payload any) {
 func (q *request) desired(pol rollout.Policy) map[planKey]*need {
 	out := map[planKey]*need{}
 	installed := map[int64]*installedState{}
-	for _, r := range q.rows("SELECT f.data,coalesce(h.group_name,'') AS grp,h.recorded<>'[]' AS rec FROM findings f JOIN hosts h ON h.id=f.host_id WHERE f.status='open' ORDER BY f.host_id,f.package,f.cve_id") {
+	for _, r := range q.rows("SELECT f.data,coalesce(h.group_name,'') AS grp,h.recorded<>'[]' AS rec FROM findings f JOIN hosts h ON h.id=f.host_id WHERE f.status='open' AND f.place='' ORDER BY f.host_id,f.package,f.cve_id") {
 		f := readFinding(r)
 		if f.FixedVersion == "" || pol.Mode(r["grp"], f.Priority) == rollout.ModeOff {
 			continue
@@ -342,7 +342,7 @@ func (q *request) actionable(host int64, k planKey, h *hostNeed, pol rollout.Pol
 
 func (q *request) urgentCounts() map[int64]int {
 	out := map[int64]int{}
-	for _, r := range q.rows("SELECT host_id,count(*) AS n FROM findings WHERE status='open' AND priority='urgent' GROUP BY host_id") {
+	for _, r := range q.rows("SELECT host_id,count(*) AS n FROM findings WHERE status='open' AND priority='urgent' AND place='' GROUP BY host_id") {
 		out[number(r["host_id"])] = int(number(r["n"]))
 	}
 	return out

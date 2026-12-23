@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/notify"
 	"github.com/kwl3434/scve/internal/risk"
+	"github.com/kwl3434/scve/internal/vulndb"
 )
 
 type policy struct {
@@ -27,10 +29,13 @@ func (p policy) risk() risk.Policy {
 type settings struct {
 	Targets []notify.Target `json:"notification_targets"`
 	Policy  policy          `json:"policy"`
+	// Discovery is off until an administrator turns it on: searching the files
+	// of a server for the first time can take minutes.
+	Discovery agent.Discovery `json:"discovery"`
 }
 
 func (q *request) settings() settings {
-	cfg := settings{[]notify.Target{}, policy{0.1, 24, 168, 720}}
+	cfg := settings{Targets: []notify.Target{}, Policy: policy{0.1, 24, 168, 720}}
 	if r := q.one("SELECT value FROM settings WHERE key='config'"); r != nil {
 		check(json.Unmarshal([]byte(r["value"]), &cfg))
 	}
@@ -44,7 +49,7 @@ func (q *request) set(k, v string) {
 func (q *request) preferences() any {
 	cfg := q.settings()
 	if q.Method == "PATCH" {
-		prev := cfg.Policy
+		prev, found := cfg.Policy, cfg.Discovery
 		// Decode into a fresh target slice so omitted credentials cannot carry over.
 		old := cfg.Targets
 		cfg.Targets = nil
@@ -65,7 +70,7 @@ func (q *request) preferences() any {
 			fail(400)
 		}
 		q.set("config", jsonText(cfg))
-		q.rematch = prev != p
+		q.rematch = prev != p || found != cfg.Discovery
 	} else if q.Method != "GET" {
 		fail(405)
 	}
@@ -77,6 +82,7 @@ func (q *request) preferences() any {
 	return object{
 		"notification_targets": cfg.Targets,
 		"policy":               cfg.Policy,
+		"discovery":            cfg.Discovery,
 		"delivery_failures":    objects(q.rows("SELECT target,attempts,retry_at FROM deliveries WHERE attempts>0"), "target", "attempts", "retry_at"),
 		"rematch_error":        q.one("SELECT value FROM settings WHERE key='rematch_error'")["value"],
 		"update_status":        q.one("SELECT value FROM settings WHERE key='update_status'")["value"],
@@ -251,6 +257,11 @@ func (q *request) update() any {
 			for _, h := range q.rows("SELECT DISTINCT ecosystem FROM hosts") {
 				ecos = append(ecos, h["ecosystem"])
 			}
+			for _, eco := range q.extraEcosystems("extra_ecosystems") {
+				if !slices.Contains(ecos, eco) {
+					ecos = append(ecos, eco)
+				}
+			}
 			for _, w := range q.waitingHosts() {
 				if !slices.Contains(ecos, w.Ecosystem) {
 					ecos = append(ecos, w.Ecosystem)
@@ -261,8 +272,7 @@ func (q *request) update() any {
 			fail(400)
 		}
 		for _, eco := range ecos {
-			bucket, release, _ := strings.Cut(eco, ":")
-			if release == "" || !slices.Contains([]string{"Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat"}, bucket) {
+			if !vulndb.Supported(eco) {
 				fail(400)
 			}
 		}

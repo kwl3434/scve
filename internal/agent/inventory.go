@@ -76,6 +76,9 @@ type Payload struct {
 	// ["unknown"] that it could not be determined. The server treats an
 	// omitted or null field (older agents) as unknown.
 	AutoUpdates []string `json:"auto_updates"`
+	// Sent only when the manager asks for them; missing means not known.
+	Libraries  []Library `json:"libraries,omitzero"`
+	Containers []Image   `json:"containers,omitzero"`
 }
 
 // PatchInfo is the M3b "patch" part of the inventory. AllowPatch comes only
