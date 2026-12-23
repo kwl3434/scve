@@ -75,6 +75,15 @@ func affected(a vulndb.Affected, version string) (bool, string, error) {
 	for _, v := range a.Versions {
 		c, err := CompareVersions(eco, version, v)
 		if err != nil {
+			if languageOrder(eco) != nil {
+				// Old releases need not follow the rules of today. The list
+				// still names them exactly.
+				if v == version {
+					hit = true
+					break
+				}
+				continue
+			}
 			return false, "", err
 		}
 		if c == 0 {

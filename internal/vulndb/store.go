@@ -67,6 +67,15 @@ func (s Store) Status() (Meta, error) {
 	return status(root, false)
 }
 
+// language buckets have no release.
+func language(bucket string) bool {
+	switch bucket {
+	case "PyPI", "npm", "Go", "Maven":
+		return true
+	}
+	return false
+}
+
 func supported(bucket string) bool {
 	switch bucket {
 	case "Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat":
@@ -78,7 +87,7 @@ func buckets(ecosystems []string) (map[string][]string, error) {
 	out := make(map[string][]string)
 	for _, eco := range ecosystems {
 		bucket, release, _ := strings.Cut(eco, ":")
-		if !supported(bucket) || release == "" {
+		if !language(eco) && (!supported(bucket) || release == "") {
 			return nil, fs.ErrInvalid
 		}
 		name := "osv/" + bucket + ".zip"

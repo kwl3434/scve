@@ -118,6 +118,12 @@ On a server with HTTPS access, download data for the current host's OS release:
 sudo scve db update
 ```
 
+To match language packages too (see `scve scan --libraries`), add `--libraries`. It downloads the data for Python, Node.js, Go and Java (about 280 MB, about 100 MB stored) next to the data for the operating system. Use it on every update, or this data grows old.
+
+```sh
+sudo scve db update --libraries
+```
+
 To download data for specific releases (for example, to prepare an offline bundle or populate a manager server):
 
 ```sh
@@ -201,6 +207,9 @@ scve scan --sbom sbom.cdx.json
 # Scan a mounted filesystem root with an exported RPM list
 rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n' > rpm-qa.txt
 scve scan --root /mnt/host --rpm-list rpm-qa.txt
+
+# Also find Python, Node.js, Go and Java libraries of applications
+sudo scve scan --libraries
 ```
 
 `scve scan` exits `0` even when vulnerabilities are found (`2` on usage errors, `3` on runtime errors).
@@ -270,6 +279,23 @@ Below the table, scve prints totals by priority, totals by fix availability, and
   "notes": []
 }
 ```
+
+#### Language packages
+
+`scve scan --libraries` also searches the files of the server for libraries that applications brought along, and prints them in a second table with the place where each one was found (`library_findings` in JSON).
+
+| Type | What is read |
+|---|---|
+| Python | `*.dist-info` and `*.egg-info` in any `site-packages`, also in virtual environments |
+| Node.js | `node_modules` |
+| Go | The module list inside compiled programs, and the Go release that built them |
+| Java | `pom.properties` inside `.jar`, `.war` and `.ear` files, also nested ones |
+
+- **scve never changes these packages.** An application must be updated, tested and deployed again by its owner, often with a new major version of the library.
+- **Files installed by the operating system are left out.** Distributions fix them under their own version numbers; they are in the first table.
+- Not searched: containers, network and virtual file systems, and download caches (`.m2`, `.npm`, `.cache`).
+- A Java library without `pom.properties` is not recognized.
+- Run it as `root`: files that cannot be read are counted in a note.
 
 ---
 
