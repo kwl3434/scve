@@ -7,6 +7,7 @@ package container
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,7 +25,7 @@ type Container struct {
 	Pod string `json:"pod,omitempty"`
 
 	pid int
-	// layers is the same for containers of one image.
+	// layers is the same for containers of one image with the same packages.
 	layers string
 }
 
@@ -89,8 +90,9 @@ func running(host string) ([]Group, error) {
 	}
 	groups := map[string]*Group{}
 	for _, c := range found {
-		c.layers = cmp.Or(lowerLayers(filepath.Join(host, "proc", strconv.Itoa(c.pid), "mountinfo")), c.ID)
+		proc := filepath.Join(host, "proc", strconv.Itoa(c.pid))
 		c.describe(host)
+		c.layers = cmp.Or(c.layers, lowerLayers(filepath.Join(proc, "mountinfo")), c.ID) + packageState(filepath.Join(proc, "root"))
 		g := groups[c.layers]
 		if g == nil {
 			g = &Group{}
@@ -107,6 +109,23 @@ func running(host string) ([]Group, error) {
 		return cmp.Or(cmp.Compare(a.Containers[0].Image, b.Containers[0].Image), cmp.Compare(a.Containers[0].Label(), b.Containers[0].Label()), cmp.Compare(a.Containers[0].ID, b.Containers[0].ID))
 	})
 	return out, nil
+}
+
+// packageState tells a container whose packages were changed after its start
+// from the others of its image. Unchanged files keep the time of the image.
+func packageState(root string) string {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return ""
+	}
+	defer dir.Close()
+	state := ""
+	for _, name := range []string{"var/lib/dpkg/status", "lib/apk/db/installed", "var/lib/rpm/rpmdb.sqlite", "var/lib/rpm/Packages"} {
+		if st, err := dir.Stat(name); err == nil {
+			state += fmt.Sprintf("|%s %d %d", name, st.Size(), st.ModTime().UnixNano())
+		}
+	}
+	return state
 }
 
 // lowerLayers returns the read-only layers below the root of a container.
@@ -154,13 +173,13 @@ func (c *Container) describe(host string) {
 	at := func(name string) string { return filepath.Join(host, filepath.FromSlash(name)) }
 	var docker struct {
 		Name   string
-		Config struct {
-			Image  string
-			Labels map[string]string
-		}
+		Image  string // sha256:... of the image
+		Config struct{ Image string }
 	}
 	if readJSON(at("var/lib/docker/containers/"+c.ID+"/config.v2.json"), &docker) {
 		c.Name, c.Image = strings.TrimPrefix(docker.Name, "/"), docker.Config.Image
+		// The layers differ: Docker adds one of its own for each container.
+		c.layers = docker.Image
 		return
 	}
 	// containerd and CRI-O keep the settings of a running container with notes
