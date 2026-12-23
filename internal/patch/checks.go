@@ -313,3 +313,14 @@ func (e *Engine) soak(ctx context.Context, checks []Check, soak time.Duration) (
 	}
 	return "", false
 }
+
+// CheckOnce runs the checks once, with retries, and returns those that fail.
+// Together with Soak it serves engines for systems without packages.
+func (e *Engine) CheckOnce(ctx context.Context, checks []Check) []string {
+	return e.checkOnce(ctx, checks)
+}
+
+// Soak runs the checks for a while. failed names the first that fails.
+func (e *Engine) Soak(ctx context.Context, checks []Check, d time.Duration) (failed string, interrupted bool) {
+	return e.soak(ctx, checks, d)
+}

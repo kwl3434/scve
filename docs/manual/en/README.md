@@ -844,6 +844,31 @@ Administrators can stop all new patching across the fleet at any time:
 | **Assets** (host detail panel) | **Patching** section showing **Patching allowed** (`allow_patch`), **Stateful host** (`stateful`), **Reboot required** (`reboot_required`), **Package manager** (`engine`), **Automatic updaters** (`auto_updates`, with a warning note when active), and active holds for that host. |
 | **Top bar** | Admin-only **Emergency stop** / **Lift emergency stop** button, and a red alert banner on every page while emergency stop is active. |
 
+### Install updates on Windows Server
+
+The manager can install a cumulative update on Windows Server with the same plans, rings, maintenance windows and emergency stop as on Linux. An update needs a restart, so there is more to know:
+
+1. **Allow it on the server**, as administrator. Both switches are off at first, and only this server can turn them on:
+
+```powershell
+& 'C:\Program Files\scve\scve.exe' agent allow-patch on
+& 'C:\Program Files\scve\scve.exe' agent allow-restart on
+```
+
+2. **Approve the plan.** Plans for Windows always wait for a person, whatever the policy says.
+3. **Restarts:** scve restarts Windows one minute after the installation, inside the maintenance window in which the job started. Large updates can take longer than a short window; choose windows of several hours.
+
+What scve does with one server:
+
+- **Before:** it refuses when a restart is already pending, when the update is not offered, or when a health check already fails.
+- **After the restart:** it compares the build and runs the health checks for the soak time. Services get five minutes to start.
+- **When a check fails:** it removes the update, restarts again and checks again. A stateful server is left as it is for a person.
+- **Take a snapshot or backup first.** Windows cannot always remove an update, for example after `DISM /ResetBase`. scve then reports that a person must look and changes nothing else.
+
+**Health checks** are read from `C:\ProgramData\scve\checks.json`, in the same format as on Linux. A `unit` is the name of a Windows service, such as `W3SVC`. Hooks are not supported.
+
+**Where updates come from:** the Windows Update Agent of the server, from WSUS or, when the policy allows external repositories, from Microsoft. Turn off automatic installation in Windows, or Windows may update a server outside the plan. An update with licence terms is refused: a person must accept them in Windows Update.
+
 ---
 
 ## 9. Troubleshooting

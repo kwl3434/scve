@@ -739,5 +739,13 @@
   "discoverLibrariesHint": "エージェントが6時間ごとにホストのファイルを検索します。大きなディスクでは最初に数分かかり、多くの読み取りが発生することがあります。",
   "discoverContainers": "実行中のコンテナ",
   "discoverContainersHint": "Docker、Podman、containerd、CRI-Oのコンテナを外側から読み取ります。両方を有効にすると、コンテナ内のライブラリも検出します。",
-  "toastDiscoverySaved": "保存しました。エージェントは次の報告から従います。最大で約6時間かかります。"
+  "toastDiscoverySaved": "保存しました。エージェントは次の報告から従います。最大で約6時間かかります。",
+  "patch.state.restart-pending": "Windowsの再起動",
+  "patch.state.rollback-restart-pending": "更新の削除後のWindowsの再起動",
+  "patch.win.restart-not-allowed": "このホストの再起動は許可されていません。許可するには管理者としてscve agent allow-restart onを実行してください。",
+  "patch.win.restart-pending": "Windowsはすでに再起動待ちです。問題の原因を区別できるように、先に再起動してください。",
+  "patch.win.search": "Windows Updateエージェントが検索できません: {0}",
+  "patch.win.build": "現在のビルド {0} は {1} への更新に合いません。",
+  "patch.win.not-restarted": "Windowsが再起動しませんでした。担当者がホストを確認する必要があります。",
+  "patch.win.remove-failed": "更新を削除できませんでした: {0}。必要に応じてスナップショットまたはバックアップから復元してください。"
 }

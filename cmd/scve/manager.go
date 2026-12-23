@@ -54,7 +54,7 @@ func manager(cmd string, args []string) int {
 	case "agent run":
 		fs.DurationVar(&interval, "interval", 6*time.Hour, "")
 		fs.BoolVar(&once, "once", false, "")
-	case "serve init-admin", "agent status", "agent allow-patch", "agent install-service", "agent remove-service":
+	case "serve init-admin", "agent status", "agent allow-patch", "agent allow-restart", "agent install-service", "agent remove-service":
 	default:
 		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(""), "usage"))
 		return 2
@@ -62,7 +62,7 @@ func manager(cmd string, args []string) int {
 	err := fs.Parse(args)
 	o.lang = i18n.Lang(o.lang)
 	var switchOn bool
-	if cmd == "agent allow-patch" {
+	if cmd == "agent allow-patch" || cmd == "agent allow-restart" {
 		// scve agent allow-patch on|off
 		if fs.NArg() != 1 || fs.Arg(0) != "on" && fs.Arg(0) != "off" {
 			err = os.ErrInvalid
@@ -119,6 +119,22 @@ func manager(cmd string, args []string) int {
 			fmt.Println(o.t("agent.allowPatchOn"))
 		} else {
 			fmt.Println(o.t("agent.allowPatchOff"))
+		}
+		return 0
+	case "agent allow-restart":
+		if runtime.GOOS != "windows" {
+			return failed("restartWindows")
+		}
+		if _, e := agent.Load(path); e != nil {
+			return failed("agentMissing")
+		}
+		if agent.SetAllowRestart(path, switchOn) != nil {
+			return failed("saveFailed")
+		}
+		if switchOn {
+			fmt.Println(o.t("agent.allowRestartOn"))
+		} else {
+			fmt.Println(o.t("agent.allowRestartOff"))
 		}
 		return 0
 	case "agent install-service", "agent remove-service":

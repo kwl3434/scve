@@ -1,0 +1,28 @@
+name: Windows updates
+
+# Installs and removes real updates on disposable Windows Server machines, up
+# to the restart that these machines cannot do. Runs when this code changes.
+on:
+  pull_request:
+    paths: ["internal/winhost/**", "internal/winpatch/**", ".github/workflows/windows-update.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  change:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 -v -timeout 110m -run 'ThisHost|ChangeWindows' ./internal/winhost
+        env:
+          SCVE_CHANGE_WINDOWS: "1"
