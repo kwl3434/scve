@@ -1041,7 +1041,7 @@ function PolicyTab({ writable }: { writable: boolean }) {
   };
 
   return (
-    <div className="card-body">
+    <div className="card-body modal-body-form">
       {settings.error ? <ErrorState error={settings.error} onRetry={settings.reload} /> : null}
       {settings.loading && !settings.data ? <Loading /> : null}
       <DiscoveryCard settings={settings} writable={writable} />

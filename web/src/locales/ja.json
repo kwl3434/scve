@@ -90,7 +90,7 @@
   "hoursValue": "{n}時間",
   "daysValue": "{n}日",
   "todayTitle": "今日の対応項目",
-  "todaySubtitle": "管理対象のLinuxサーバー {hosts}台のうち、判断や対応が必要な項目です。",
+  "todaySubtitle": "管理対象のサーバー {hosts}台のうち、判断や対応が必要な項目です。",
   "statUrgent": "緊急・未対応",
   "statUrgentMeta": "未対応の緊急脆弱性",
   "statUrgentBtn": "緊急アップグレードを見る",

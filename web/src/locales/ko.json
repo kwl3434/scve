@@ -90,7 +90,7 @@
   "hoursValue": "{n}시간",
   "daysValue": "{n}일",
   "todayTitle": "오늘 확인할 항목",
-  "todaySubtitle": "관리 중인 리눅스 서버 {hosts}대에서 확인이 필요한 항목입니다.",
+  "todaySubtitle": "관리 중인 서버 {hosts}대에서 확인이 필요한 항목입니다.",
   "statUrgent": "긴급 미조치",
   "statUrgentMeta": "아직 조치하지 않은 긴급 취약점",
   "statUrgentBtn": "긴급 업그레이드 보기",

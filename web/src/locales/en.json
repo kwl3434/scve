@@ -90,7 +90,7 @@
   "hoursValue": "{n}h",
   "daysValue": "{n}d",
   "todayTitle": "Today",
-  "todaySubtitle": "Items that need your attention across {hosts} managed Linux hosts.",
+  "todaySubtitle": "Items that need your attention across {hosts} managed hosts.",
   "statUrgent": "Urgent open",
   "statUrgentMeta": "Open urgent findings on your hosts",
   "statUrgentBtn": "View urgent upgrades",
