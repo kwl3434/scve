@@ -621,8 +621,8 @@ func TestReleaseStorage(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer z.Close()
-			if len(z.File) != 1 || z.File[0].Name != "mixed.json" {
-				t.Fatal("expected only mixed.json")
+			if len(z.File) != 2 || z.File[0].Name != "mixed.json" || z.File[1].Name != "index.scve" {
+				t.Fatal("expected only mixed.json and the index")
 			}
 			db, _, _, err := s.Load(releases)
 			if err != nil {

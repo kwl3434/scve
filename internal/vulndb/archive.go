@@ -55,8 +55,8 @@ func (b *zipBudget) open(f *os.File) (*zip.Reader, error) {
 	return z, nil
 }
 
-func walkZip(z *zip.Reader, visit func(string, io.Reader) error) error {
-	for _, entry := range z.File {
+func walkZip(files []*zip.File, visit func(string, io.Reader) error) error {
+	for _, entry := range files {
 		if entry.Mode().IsDir() {
 			continue
 		}
@@ -108,10 +108,20 @@ func (p *packageFilter) keep(v *Vuln) bool {
 	return false
 }
 
-func (db *DB) readZip(f *os.File, filter *packageFilter) error {
+// readZip reads the records that filter wants, or all with a nil filter. path
+// allows reading through the index of a stored bucket; "" reads every record.
+func (db *DB) readZip(f *os.File, filter *packageFilter, path string) error {
 	z, err := new(zipBudget).open(f)
 	if err != nil {
 		return err
+	}
+	files := z.File
+	if filter != nil && path != "" {
+		index, err := indexOf(path, f, z)
+		if err != nil {
+			return err
+		}
+		files = index.pick(z, filter.names)
 	}
 	if filter == nil && len(db.byID) == 0 && len(z.File) > 0 {
 		db.byID = make(map[string]*Vuln, min(len(z.File), 65536))
@@ -128,7 +138,7 @@ func (db *DB) readZip(f *os.File, filter *packageFilter) error {
 		intern[s] = s
 		return s
 	}
-	return walkZip(z, func(name string, r io.Reader) error {
+	return walkZip(files, func(name string, r io.Reader) error {
 		if !strings.HasSuffix(name, ".json") {
 			return nil
 		}
@@ -178,13 +188,13 @@ func (db *DB) readZip(f *os.File, filter *packageFilter) error {
 }
 
 // Use the same typed projection for storage and loading older, full records.
-func filterRecord(r io.Reader, buf *bytes.Buffer, releases []string, found map[string]bool) ([]byte, error) {
+func filterRecord(r io.Reader, buf *bytes.Buffer, releases []string, found map[string]bool) (*Vuln, []byte, error) {
 	var record Vuln
 	if err := readJSON(r, buf, &record); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if record.ID == "" {
-		return nil, fs.ErrInvalid
+		return nil, nil, fs.ErrInvalid
 	}
 	kept := record.Affected[:0]
 	for _, entry := range record.Affected {
@@ -200,28 +210,29 @@ func filterRecord(r io.Reader, buf *bytes.Buffer, releases []string, found map[s
 		}
 	}
 	if len(kept) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	record.Affected = kept
 	out, err := json.Marshal(record)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(out) > maxEntry {
-		return nil, fmt.Errorf("filtered record exceeds 64 MiB")
+		return nil, nil, fmt.Errorf("filtered record exceeds 64 MiB")
 	}
-	return out, nil
+	return &record, out, nil
 }
 
 func filterZip(z *zip.Reader, w io.Writer, releases []string) error {
 	zw := zip.NewWriter(w)
 	found := make(map[string]bool)
+	index := newIndex()
 	var buf bytes.Buffer
-	err := walkZip(z, func(name string, r io.Reader) error {
+	err := walkZip(z.File, func(name string, r io.Reader) error {
 		if !strings.HasSuffix(name, ".json") {
 			return nil
 		}
-		data, err := filterRecord(r, &buf, releases, found)
+		record, data, err := filterRecord(r, &buf, releases, found)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -232,6 +243,7 @@ func filterZip(z *zip.Reader, w io.Writer, releases []string) error {
 		if err != nil {
 			return err
 		}
+		index.add(record)
 		_, err = dst.Write(data)
 		return err
 	})
@@ -242,6 +254,9 @@ func filterZip(z *zip.Reader, w io.Writer, releases []string) error {
 		if !found[release] {
 			return fmt.Errorf("no OSV records for %s", release)
 		}
+	}
+	if err := index.write(zw); err != nil {
+		return err
 	}
 	return zw.Close()
 }

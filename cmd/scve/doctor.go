@@ -64,7 +64,8 @@ func (o options) doctor(store vulndb.Store) int {
 	}
 
 	times, metaErr := timestamps(store, eco)
-	_, _, _, loadErr := store.LoadFor([]string{eco}, inventory.PackageNames(pkgs))
+	// An empty set reads and validates every stored record.
+	_, _, _, loadErr := store.LoadFor([]string{eco}, map[string]bool{})
 	oldest := times.OSV
 	for _, t := range []time.Time{times.KEV, times.EPSS} {
 		if t.Before(oldest) {
