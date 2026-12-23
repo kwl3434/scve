@@ -10,7 +10,7 @@ import { teamLabel, useHosts, useTeams } from '../lookups';
 import type { CveDetail, Finding, Fix, Priority } from '../types';
 import { FindingPlans } from '../components/Patch';
 import { Icon } from '../components/Icon';
-import { DueBadge, EpssBadge, FixBadge, KevBadge, PriorityBadge, StatusBadge } from '../components/Badges';
+import { DueBadge, EpssBadge, FixBadge, KevBadge, PlaceLine, PriorityBadge, StatusBadge } from '../components/Badges';
 import { ExceptionModal } from '../components/ExceptionModal';
 import { EmptyState, ErrorState, Loading, PageHeader } from '../components/ui';
 
@@ -167,7 +167,7 @@ function CveView({ cveId }: { cveId: string }) {
     .map((id) => hosts.byId.get(id))
     .filter((h): h is NonNullable<typeof h> => h !== undefined);
   const hostCount = detail.data?.hosts.length ?? 0;
-  const filters: FixFilter[] = ['all', 'fixable-internal', 'fixable-external', 'needs-import', 'no-fix'];
+  const filters: FixFilter[] = ['all', 'fixable-internal', 'fixable-external', 'needs-import', 'needs-rebuild', 'no-fix'];
 
   return (
     <>
@@ -287,7 +287,7 @@ function CveView({ cveId }: { cveId: string }) {
                     shown.map((f) => {
                       const h = hosts.byId.get(f.host_id);
                       return (
-                        <tr key={`${f.host_id}-${f.package}`}>
+                        <tr key={[f.host_id, f.place, f.container, f.location, f.ecosystem, f.package].join('|')}>
                           <th scope="row">
                             <button
                               type="button"
@@ -301,7 +301,10 @@ function CveView({ cveId }: { cveId: string }) {
                             <div>{h?.group || t('dash')}</div>
                             <div className="cell-sub">{teamLabel(h?.owner_team_id ?? null, teams.names, t)}</div>
                           </td>
-                          <td className="mono">{f.package}</td>
+                          <td>
+                            <span className="mono">{f.package}</span>
+                            <PlaceLine {...f} />
+                          </td>
                           <td className="mono">{f.installed_version}</td>
                           <td className="mono">{f.fixed_version || t('noFixDash')}</td>
                           <td>

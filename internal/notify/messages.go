@@ -191,6 +191,9 @@ func (p FindingReport) compose(lang, server string) string {
 			break
 		}
 		fmt.Fprintf(&b, "\n\n- %s %s → %s (%s)", oneLine.Replace(row.Package), oneLine.Replace(row.Installed), cmp.Or(oneLine.Replace(row.Fixed), "—"), oneLine.Replace(row.Ecosystem))
+		if row.Where != "" {
+			fmt.Fprintf(&b, "\n  %s: %s", r.where, oneLine.Replace(row.Where))
+		}
 		ids := row.CVEs
 		more := ""
 		if len(ids) > 10 {

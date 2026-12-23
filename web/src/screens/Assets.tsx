@@ -16,7 +16,7 @@ import {
   FixBadge,
   KevBadge,
   LocationBadge,
-  PrioCluster,
+  PlaceLine, PrioCluster,
   PriorityBadge,
   StatusBadge,
 } from '../components/Badges';
@@ -481,7 +481,7 @@ function HostPanel({
               ) : (
                 <div className="panel-list">
                   {openFindings.map((f) => (
-                    <div key={`${f.package}-${f.cve_id}`} className="panel-item">
+                    <div key={[f.place, f.container, f.location, f.ecosystem, f.package, f.cve_id].join('|')} className="panel-item">
                       <div className="panel-item-row">
                         <button type="button" className="link-btn mono" onClick={() => navigate(pathFor('cve', f.cve_id))}>
                           {f.cve_id}
@@ -494,6 +494,7 @@ function HostPanel({
                       <div className="mono small">
                         {f.package} {f.installed_version} → {f.fixed_version || t('noFixDash')}
                       </div>
+                      <PlaceLine {...f} />
                       <div className="upgrade-badges">
                         <FixBadge fix={f.fix} />
                         <StatusBadge status={f.status} />
@@ -504,6 +505,27 @@ function HostPanel({
                 </div>
               )}
             </section>
+
+            {h.containers?.length ? (
+              <section>
+                <h3 className="panel-section-title">{t('panelContainers', { n: h.containers.length })}</h3>
+                <div className="panel-list">
+                  {h.containers.map((c) => (
+                    <div key={c.containers[0].id} className="panel-item">
+                      <strong className="mono break">{c.name}</strong>
+                      <div className="muted small break">
+                        {c.containers.map((x) => [x.pod, x.name || x.id.slice(0, 12)].filter(Boolean).join('/')).join(', ')}
+                      </div>
+                      <div className="muted small">
+                        {c.problem
+                          ? t(c.problem === 'unsupported' ? 'containerUnsupported' : 'containerUnreadable')
+                          : [c.os || t('containerNoOs'), t('containerCounts', { packages: c.packages, libraries: c.libraries })].join(' · ')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
 
             <section>
               <h3 className="panel-section-title">{t('panelRepos', { n: repos.length })}</h3>

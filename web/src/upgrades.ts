@@ -18,12 +18,13 @@ export interface UpgradeInfo {
   cves: Record<string, CveInfo>;
 }
 
-export function upgradeKey(u: Pick<Upgrade, 'ecosystem' | 'package' | 'target_version'>): string {
-  return `${u.ecosystem}\u0000${u.package}\u0000${u.target_version}`;
+export function upgradeKey(u: Pick<Upgrade, 'ecosystem' | 'package' | 'target_version' | 'place'>): string {
+  return `${u.ecosystem}\u0000${u.package}\u0000${u.target_version}\u0000${u.place ?? ''}`;
 }
 
 /** Same rule as the prototype: internal fixes win unless imports dominate. */
 export function dominantFix(counts: Record<Fix, number>): Fix {
+  if (counts['needs-rebuild'] > 0) return 'needs-rebuild';
   const internal = counts['fixable-internal'];
   const importN = counts['needs-import'];
   const external = counts['fixable-external'];
@@ -39,12 +40,12 @@ export function buildUpgradeInfo(findings: Finding[] | undefined): Map<string, U
   const fixCounts = new Map<string, Record<Fix, number>>();
   for (const f of findings ?? []) {
     if (f.status !== 'open' || !f.fixed_version) continue;
-    const key = upgradeKey({ ecosystem: f.ecosystem, package: f.package, target_version: f.fixed_version });
+    const key = upgradeKey({ ecosystem: f.ecosystem, package: f.package, target_version: f.fixed_version, place: f.place });
     let info = out.get(key);
     if (!info) {
       info = { kev: false, maxEpss: 0, dominantFix: 'no-fix', installed: [], cves: {} };
       out.set(key, info);
-      fixCounts.set(key, { 'fixable-internal': 0, 'fixable-external': 0, 'needs-import': 0, 'no-fix': 0 });
+      fixCounts.set(key, { 'fixable-internal': 0, 'fixable-external': 0, 'needs-import': 0, 'needs-rebuild': 0, 'no-fix': 0 });
     }
     if (f.kev) info.kev = true;
     if (f.epss > info.maxEpss) info.maxEpss = f.epss;
@@ -87,6 +88,6 @@ export function sortUpgrades(list: Upgrade[], info: Map<string, UpgradeInfo>): U
 
 export function matchesSearch(u: Upgrade, q: string): boolean {
   if (!q) return true;
-  const hay = [u.package, u.target_version, u.ecosystem, ...(u.cves ?? [])].join(' ').toLowerCase();
+  const hay = [u.package, u.target_version, u.ecosystem, ...(u.cves ?? []), ...(u.where ?? [])].join(' ').toLowerCase();
   return hay.includes(q.toLowerCase());
 }

@@ -173,6 +173,51 @@ CREATE TABLE owner_urgent(
  package TEXT, cve_id TEXT, first_seen TEXT,
  PRIMARY KEY(delivery_id,host_id,package,cve_id)
 );`,
+	// Findings also exist in libraries and containers, so the same package and
+	// CVE can occur several times on one host. Packages of the operating
+	// system keep an empty place.
+	`CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY AUTOINCREMENT,target INTEGER,event TEXT,attempts INTEGER DEFAULT 0,retry_at INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS findings(host_id INTEGER,package TEXT,cve_id TEXT,data TEXT,urgent_sent INTEGER,late_sent INTEGER);
+CREATE TABLE IF NOT EXISTS history(host_id INTEGER,package TEXT,cve_id TEXT,priority TEXT,status TEXT,changed INTEGER,first_seen INTEGER);
+CREATE TABLE findings_old AS SELECT host_id,package,cve_id,data,urgent_sent,late_sent FROM findings;
+DROP TABLE findings;
+CREATE TABLE findings(
+ host_id INTEGER REFERENCES hosts ON DELETE CASCADE,
+ place TEXT NOT NULL DEFAULT '',
+ package TEXT, cve_id TEXT, data TEXT NOT NULL,
+ urgent_sent INTEGER DEFAULT 0, late_sent INTEGER DEFAULT 0,
+ source TEXT GENERATED ALWAYS AS (json_extract(data,'$.source')) VIRTUAL,
+ advisories TEXT GENERATED ALWAYS AS (json_extract(data,'$.advisories')) VIRTUAL,
+ installed_version TEXT GENERATED ALWAYS AS (json_extract(data,'$.installed_version')) VIRTUAL,
+ fixed_version TEXT GENERATED ALWAYS AS (json_extract(data,'$.fixed_version')) VIRTUAL,
+ kev INTEGER GENERATED ALWAYS AS (json_extract(data,'$.kev')) VIRTUAL,
+ epss REAL GENERATED ALWAYS AS (json_extract(data,'$.epss')) VIRTUAL,
+ priority TEXT GENERATED ALWAYS AS (json_extract(data,'$.priority')) VIRTUAL,
+ due TEXT GENERATED ALWAYS AS (json_extract(data,'$.due')) VIRTUAL,
+ fix TEXT GENERATED ALWAYS AS (json_extract(data,'$.fix')) VIRTUAL,
+ status TEXT GENERATED ALWAYS AS (json_extract(data,'$.status')) VIRTUAL,
+ first_seen TEXT GENERATED ALWAYS AS (json_extract(data,'$.first_seen')) VIRTUAL,
+ last_seen TEXT GENERATED ALWAYS AS (json_extract(data,'$.last_seen')) VIRTUAL,
+ fixed_at TEXT GENERATED ALWAYS AS (json_extract(data,'$.fixed_at')) VIRTUAL,
+ PRIMARY KEY(host_id,place,package,cve_id)
+);
+INSERT INTO findings(host_id,package,cve_id,data,urgent_sent,late_sent) SELECT * FROM findings_old;
+DROP TABLE findings_old;
+CREATE INDEX finding_status ON findings(status,priority);
+ALTER TABLE history ADD COLUMN place TEXT NOT NULL DEFAULT '';
+CREATE TABLE owner_urgent_old AS SELECT delivery_id,host_id,package,cve_id,first_seen FROM owner_urgent;
+DROP TABLE owner_urgent;
+CREATE TABLE owner_urgent(
+ delivery_id INTEGER REFERENCES deliveries ON DELETE CASCADE,
+ host_id INTEGER REFERENCES hosts ON DELETE CASCADE,
+ package TEXT, cve_id TEXT, first_seen TEXT,
+ place TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(delivery_id,host_id,place,package,cve_id)
+);
+INSERT INTO owner_urgent(delivery_id,host_id,package,cve_id,first_seen) SELECT * FROM owner_urgent_old;
+DROP TABLE owner_urgent_old;
+ALTER TABLE hosts ADD COLUMN extra_ecosystems TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE hosts ADD COLUMN missing_data TEXT NOT NULL DEFAULT '[]';`,
 }
 
 func Open(dir string) (*sql.DB, error) {

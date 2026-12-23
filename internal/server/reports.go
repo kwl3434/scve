@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/csv"
 	"fmt"
 	"slices"
@@ -17,20 +18,24 @@ type upgrade struct {
 	Hosts    []int64  `json:"hosts"`
 	CVEs     []string `json:"cves"`
 	Priority string   `json:"priority"`
+	// Place is "library" or "container" for what scve does not patch, with the
+	// applications or images in Where.
+	Place string   `json:"place,omitempty"`
+	Where []string `json:"where,omitempty"`
 }
 
 func group(fs []finding, mode string) []*upgrade {
 	out := []*upgrade{}
-	by := map[[3]string]*upgrade{}
+	by := map[[4]string]*upgrade{}
 	rank := map[string]int{"normal": 1, "high": 2, "urgent": 3}
 	for _, f := range fs {
 		if f.Status != "open" || f.FixedVersion == "" || mode == "urgent" && f.Priority != "urgent" || mode == "imports" && f.Fix != "needs-import" {
 			continue
 		}
-		k := [3]string{f.Eco, f.Package, f.FixedVersion}
+		k := [4]string{f.Eco, f.Package, f.FixedVersion, f.Place}
 		g := by[k]
 		if g == nil {
-			g = &upgrade{Eco: f.Eco, Package: f.Package, Target: f.FixedVersion}
+			g = &upgrade{Eco: f.Eco, Package: f.Package, Target: f.FixedVersion, Place: f.Place}
 			if mode == "imports" {
 				g.Version = f.FixedVersion
 			}
@@ -42,6 +47,9 @@ func group(fs []finding, mode string) []*upgrade {
 		}
 		if !slices.Contains(g.Hosts, f.Host) {
 			g.Hosts = append(g.Hosts, f.Host)
+		}
+		if w := cmp.Or(f.Container, f.Location); w != "" && len(g.Where) < 20 && !slices.Contains(g.Where, w) {
+			g.Where = append(g.Where, w)
 		}
 		if !slices.Contains(g.CVEs, f.CVE) {
 			g.CVEs = append(g.CVEs, f.CVE)
@@ -62,11 +70,20 @@ func (q *request) findings() ([]finding, int64) {
 				args = append(args, v)
 			}
 		}
+		switch v := params.Get("place"); v {
+		case "":
+		case "os":
+			from += " AND f.place=''"
+		case placeLibrary, placeContainer:
+			from += " AND f.place LIKE '" + v + "|%'"
+		default:
+			fail(400)
+		}
 	} else if strings.HasPrefix(q.path, "cves/") {
 		from += " AND f.cve_id=?"
 		args = append(args, q.id)
 	}
-	query := "SELECT f.data" + from + " ORDER BY f.host_id,f.package,f.cve_id"
+	query := "SELECT f.data" + from + " ORDER BY f.host_id,f.place,f.package,f.cve_id"
 	var total int64
 	if q.path == "findings" {
 		total = number(q.one("SELECT count(*) AS n"+from, args...)["n"])
@@ -172,13 +189,13 @@ func export(fs []finding, imports bool) []byte {
 			write(g.Eco, g.Package, g.Version, fmt.Sprint(g.Hosts))
 		}
 	} else {
-		write("host_id", "ecosystem", "package", "source", "installed_version", "cve_id", "advisories", "fixed_version", "kev", "epss", "priority", "due", "fix", "status", "first_seen", "last_seen", "fixed_at")
+		write("host_id", "ecosystem", "package", "source", "installed_version", "cve_id", "advisories", "fixed_version", "kev", "epss", "priority", "due", "fix", "status", "first_seen", "last_seen", "fixed_at", "place", "container", "location")
 		for _, f := range fs {
 			fixed := ""
 			if f.Fixed != nil {
 				fixed = stamp(*f.Fixed)
 			}
-			write(fmt.Sprint(f.Host), f.Eco, f.Package, f.Source, f.InstalledVersion, f.CVE, strings.Join(f.Advisories, " "), f.FixedVersion, fmt.Sprint(f.KEV), fmt.Sprint(f.EPSS), f.Priority, stamp(f.Due), f.Fix, f.Status, stamp(f.First), stamp(f.Last), fixed)
+			write(fmt.Sprint(f.Host), f.Eco, f.Package, f.Source, f.InstalledVersion, f.CVE, strings.Join(f.Advisories, " "), f.FixedVersion, fmt.Sprint(f.KEV), fmt.Sprint(f.EPSS), f.Priority, stamp(f.Due), f.Fix, f.Status, stamp(f.First), stamp(f.Last), fixed, f.Place, f.Container, f.Location)
 		}
 	}
 	w.Flush()
@@ -190,7 +207,7 @@ func (q *request) trends() any {
 	days := q.param("days", 30, 3660)
 	start := q.now.Truncate(24*time.Hour).AddDate(0, 0, 1-days)
 	events := q.rows("SELECT e.* FROM history e JOIN hosts h ON h.id=e.host_id WHERE "+visible+" ORDER BY changed,e.rowid", q.role, q.uid)
-	state := map[[3]string]string{}
+	state := map[[4]string]string{}
 	counts := map[string]int{"urgent": 0, "high": 0, "normal": 0}
 	total := map[string]float64{}
 	n := map[string]int{}
@@ -200,7 +217,7 @@ func (q *request) trends() any {
 		for len(events) > 0 && number(events[0]["changed"]) < end {
 			r := events[0]
 			events = events[1:]
-			k := [3]string{r["host_id"], r["package"], r["cve_id"]}
+			k := [4]string{r["host_id"], r["package"], r["cve_id"], r["place"]}
 			p := r["priority"]
 			if old := state[k]; old != "" {
 				counts[old]--

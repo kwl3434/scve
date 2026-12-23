@@ -125,6 +125,7 @@ func (q *request) sendEnrollment() error {
 type urgentKey struct {
 	host            int64
 	pkg, cve, first string
+	place           string
 }
 
 // mailDelay collects what belongs in one mail: several servers given to a team
@@ -151,7 +152,7 @@ func (q *request) enqueueLater(target int, e notify.Event) int64 {
 func (q *request) handOver(host string) {
 	for _, r := range q.rows("SELECT data FROM findings WHERE host_id=? AND status='open' AND priority='urgent'", host) {
 		f := readFinding(r)
-		q.newUrgent = append(q.newUrgent, urgentKey{f.Host, f.Package, f.CVE, stamp(f.First)})
+		q.newUrgent = append(q.newUrgent, urgentKey{f.Host, f.Package, f.CVE, stamp(f.First), f.place()})
 	}
 	q.assigned = true
 }
@@ -192,7 +193,7 @@ func (q *request) queueFinding(target int, lang, kind string, f finding) {
 		}
 		q.batches[key] = id
 	}
-	q.exec("INSERT OR REPLACE INTO owner_urgent VALUES(?,?,?,?,?)", id, f.Host, f.Package, f.CVE, stamp(f.First))
+	q.exec("INSERT OR REPLACE INTO owner_urgent(delivery_id,host_id,package,cve_id,first_seen,place) VALUES(?,?,?,?,?,?)", id, f.Host, f.Package, f.CVE, stamp(f.First), f.place())
 }
 
 // One entry per upgrade and plan. Findings fixed, excepted or downgraded
@@ -202,21 +203,21 @@ func (q *request) prepareFindings(delivery string, event *notify.Event) bool {
 	var report notify.FindingReport
 	at := map[string]int{}
 	for _, r := range q.rows(`SELECT f.data,h.hostname,h.ecosystem,p.id,p.state,coalesce(nullif(f.source,''),f.package) AS pkg
-		FROM owner_urgent u JOIN findings f ON f.host_id=u.host_id AND f.package=u.package AND f.cve_id=u.cve_id AND f.first_seen=u.first_seen
+		FROM owner_urgent u JOIN findings f ON f.host_id=u.host_id AND f.place=u.place AND f.package=u.package AND f.cve_id=u.cve_id AND f.first_seen=u.first_seen
 		JOIN hosts h ON h.id=f.host_id
-		LEFT JOIN plans p ON p.group_name=h.group_name AND p.ecosystem=h.ecosystem
+		LEFT JOIN plans p ON f.place='' AND p.group_name=h.group_name AND p.ecosystem=h.ecosystem
 		  AND p.package=coalesce(nullif(f.source,''),f.package)
 		  AND p.state IN ('needs-approval','approved','running')
 		  AND EXISTS (SELECT 1 FROM plan_hosts ph WHERE ph.plan_id=p.id AND ph.host_id=h.id)
 		WHERE u.delivery_id=? AND f.status='open' AND (?<>'new_urgent' OR f.priority='urgent')
 		ORDER BY h.hostname,h.id,f.cve_id`, delivery, event.Kind) {
 		f := readFinding(r)
-		key := strings.Join([]string{r["ecosystem"], r["pkg"], f.InstalledVersion, f.FixedVersion, r["id"]}, "\x00")
+		key := strings.Join([]string{f.Eco, r["pkg"], f.InstalledVersion, f.FixedVersion, r["id"], f.where()}, "\x00")
 		i, ok := at[key]
 		if !ok {
 			i = len(report.Rows)
 			at[key] = i
-			report.Rows = append(report.Rows, notify.FindingRow{Ecosystem: r["ecosystem"], UrgentRow: notify.UrgentRow{
+			report.Rows = append(report.Rows, notify.FindingRow{Ecosystem: f.Eco, UrgentRow: notify.UrgentRow{Where: f.where(),
 				Package: r["pkg"], Installed: f.InstalledVersion, Fixed: f.FixedVersion, Due: f.Due, Plan: r["id"], State: r["state"]}})
 		}
 		row := &report.Rows[i]
@@ -301,7 +302,7 @@ func (q *request) prepareApprovals(target *notify.Target, event *notify.Event) b
 			plan.Hosts = append(plan.Hosts, h["hostname"])
 		}
 		for _, r := range q.rows(`SELECT f.data FROM findings f JOIN plan_hosts ph ON ph.host_id=f.host_id
-			WHERE ph.plan_id=? AND f.status='open' AND coalesce(nullif(f.source,''),f.package)=?`, p["id"], p["package"]) {
+			WHERE ph.plan_id=? AND f.place='' AND f.status='open' AND coalesce(nullif(f.source,''),f.package)=?`, p["id"], p["package"]) {
 			f := readFinding(r)
 			plan.KEV = plan.KEV || f.KEV
 			if plan.Due.IsZero() || f.Due.Before(plan.Due) {
@@ -353,7 +354,7 @@ func (q *request) queueOwnerMail() {
 			// The markers live only as long as the pending delivery. A later
 			// recurrence has a different first_seen and is a separate event.
 			for _, k := range keys {
-				q.exec("INSERT OR REPLACE INTO owner_urgent VALUES(?,?,?,?,?)", delivery, k.host, k.pkg, k.cve, k.first)
+				q.exec("INSERT OR REPLACE INTO owner_urgent(delivery_id,host_id,package,cve_id,first_seen,place) VALUES(?,?,?,?,?,?)", delivery, k.host, k.pkg, k.cve, k.first, k.place)
 			}
 		}
 		q.record("system", "api", action, fmt.Sprintf("teams/%d", id), jsonText(meta))
@@ -376,17 +377,17 @@ func (q *request) prepareOwnerMail(delivery string, target *notify.Target, event
 		u.delivery_id IS NOT NULL AS fresh,
 		coalesce(nullif(f.source,''),f.package) AS pkg
 		FROM hosts h JOIN findings f ON f.host_id=h.id
-		LEFT JOIN owner_urgent u ON u.delivery_id=? AND u.host_id=f.host_id
+		LEFT JOIN owner_urgent u ON u.delivery_id=? AND u.host_id=f.host_id AND u.place=f.place
 		  AND u.package=f.package AND u.cve_id=f.cve_id AND u.first_seen=f.first_seen
-		LEFT JOIN plans p ON p.group_name=h.group_name AND p.ecosystem=h.ecosystem
+		LEFT JOIN plans p ON f.place='' AND p.group_name=h.group_name AND p.ecosystem=h.ecosystem
 		  AND p.package=coalesce(nullif(f.source,''),f.package)
 		  AND p.state IN ('needs-approval','approved','running')
 		  AND EXISTS (SELECT 1 FROM plan_hosts ph WHERE ph.plan_id=p.id AND ph.host_id=h.id)
 		WHERE h.owner_team_id=? AND f.status='open' AND f.priority='urgent'
-		ORDER BY h.hostname,h.id,pkg,f.fixed_version,f.cve_id,fresh DESC,f.package`, delivery, team["id"]) {
+		ORDER BY h.hostname,h.id,f.place,pkg,f.fixed_version,f.cve_id,fresh DESC,f.package`, delivery, team["id"]) {
 		f := readFinding(r)
-		if item == nil || f.Host != item.HostID || item.Package != r["pkg"] || item.Fixed != f.FixedVersion {
-			report.Rows = append(report.Rows, notify.UrgentRow{HostID: f.Host, Host: r["hostname"], Group: r["group_name"],
+		if item == nil || f.Host != item.HostID || item.Package != r["pkg"] || item.Fixed != f.FixedVersion || item.Where != f.where() {
+			report.Rows = append(report.Rows, notify.UrgentRow{HostID: f.Host, Host: r["hostname"], Group: r["group_name"], Where: f.where(),
 				Package: r["pkg"], Fixed: f.FixedVersion, Installed: f.InstalledVersion, Due: f.Due,
 				Plan: r["id"], State: r["state"]})
 			lastCVE = ""

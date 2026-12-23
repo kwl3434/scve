@@ -1,7 +1,7 @@
 import { useI18n } from '../i18n';
 import { FIX_KEYS, LOCATION_KEYS, PRIORITY_KEYS, STATUS_KEYS } from '../keys';
 import { dueInfo, epssPercent } from '../format';
-import type { Fix, FindingStatus, Priority } from '../types';
+import type { Fix, FindingStatus, Place, Priority } from '../types';
 import { Icon } from './Icon';
 
 // Every badge pairs color with an icon shape and a text label (never color alone).
@@ -47,6 +47,7 @@ const FIX_STYLE: Record<Fix, { cls: string; icon: string }> = {
   'fixable-internal': { cls: 'badge-ok', icon: 'check' },
   'fixable-external': { cls: 'badge-info', icon: 'external' },
   'needs-import': { cls: 'badge-warn', icon: 'download' },
+  'needs-rebuild': { cls: 'badge-warn', icon: 'upgrades' },
   'no-fix': { cls: 'badge-neutral', icon: 'slash' },
 };
 
@@ -59,6 +60,18 @@ export function FixBadge({ fix }: { fix: Fix | string }) {
       <Icon name={s.icon} size={12} />
       <span>{t(FIX_KEYS[f])}</span>
     </span>
+  );
+}
+
+/** Where a finding is, for everything but the packages of the host. */
+export function PlaceLine({ place, container, location }: { place?: Place; container?: string; location?: string }) {
+  const { t } = useI18n();
+  if (!place) return null;
+  return (
+    <div className="muted small break">
+      {t(place === 'container' ? 'inContainer' : 'inApplication')}{' '}
+      <span className="mono">{[container, location].filter(Boolean).join(' · ')}</span>
+    </div>
   );
 }
 

@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/notify"
 	"github.com/kwl3434/scve/internal/risk"
+	"github.com/kwl3434/scve/internal/vulndb"
 )
 
 type policy struct {
@@ -27,10 +29,13 @@ func (p policy) risk() risk.Policy {
 type settings struct {
 	Targets []notify.Target `json:"notification_targets"`
 	Policy  policy          `json:"policy"`
+	// Discovery is off until an administrator turns it on: searching the files
+	// of a server for the first time can take minutes.
+	Discovery agent.Discovery `json:"discovery"`
 }
 
 func (q *request) settings() settings {
-	cfg := settings{[]notify.Target{}, policy{0.1, 24, 168, 720}}
+	cfg := settings{Targets: []notify.Target{}, Policy: policy{0.1, 24, 168, 720}}
 	if r := q.one("SELECT value FROM settings WHERE key='config'"); r != nil {
 		check(json.Unmarshal([]byte(r["value"]), &cfg))
 	}
@@ -44,7 +49,7 @@ func (q *request) set(k, v string) {
 func (q *request) preferences() any {
 	cfg := q.settings()
 	if q.Method == "PATCH" {
-		prev := cfg.Policy
+		prev, found := cfg.Policy, cfg.Discovery
 		// Decode into a fresh target slice so omitted credentials cannot carry over.
 		old := cfg.Targets
 		cfg.Targets = nil
@@ -65,7 +70,7 @@ func (q *request) preferences() any {
 			fail(400)
 		}
 		q.set("config", jsonText(cfg))
-		q.rematch = prev != p
+		q.rematch = prev != p || found != cfg.Discovery
 	} else if q.Method != "GET" {
 		fail(405)
 	}
@@ -77,6 +82,7 @@ func (q *request) preferences() any {
 	return object{
 		"notification_targets": cfg.Targets,
 		"policy":               cfg.Policy,
+		"discovery":            cfg.Discovery,
 		"delivery_failures":    objects(q.rows("SELECT target,attempts,retry_at FROM deliveries WHERE attempts>0"), "target", "attempts", "retry_at"),
 		"rematch_error":        q.one("SELECT value FROM settings WHERE key='rematch_error'")["value"],
 		"update_status":        q.one("SELECT value FROM settings WHERE key='update_status'")["value"],
@@ -236,6 +242,23 @@ func (s *Server) stageImport(r *http.Request) (string, int) {
 	return f.Name(), 0
 }
 
+// sameFiles adds the releases in use whose data shares a file with the
+// requested ones. Replacing the file would lose their data otherwise.
+func (q *request) sameFiles(ecos []string) []string {
+	file := func(eco string) string { f, _, _ := strings.Cut(eco, ":"); return f }
+	known := q.extraEcosystems("extra_ecosystems")
+	for _, h := range q.rows("SELECT DISTINCT ecosystem FROM hosts ORDER BY ecosystem") {
+		known = append(known, h["ecosystem"])
+	}
+	out := slices.Clone(ecos)
+	for _, eco := range known {
+		if !slices.Contains(out, eco) && slices.ContainsFunc(ecos, func(e string) bool { return file(e) == file(eco) }) {
+			out = append(out, eco)
+		}
+	}
+	return out
+}
+
 func (q *request) update() any {
 	ecos := q.URL.Query()["ecosystem"]
 	switch q.id {
@@ -251,6 +274,11 @@ func (q *request) update() any {
 			for _, h := range q.rows("SELECT DISTINCT ecosystem FROM hosts") {
 				ecos = append(ecos, h["ecosystem"])
 			}
+			for _, eco := range q.extraEcosystems("extra_ecosystems") {
+				if !slices.Contains(ecos, eco) {
+					ecos = append(ecos, eco)
+				}
+			}
 			for _, w := range q.waitingHosts() {
 				if !slices.Contains(ecos, w.Ecosystem) {
 					ecos = append(ecos, w.Ecosystem)
@@ -261,14 +289,14 @@ func (q *request) update() any {
 			fail(400)
 		}
 		for _, eco := range ecos {
-			bucket, release, _ := strings.Cut(eco, ":")
-			if release == "" || !slices.Contains([]string{"Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat"}, bucket) {
+			if !vulndb.Supported(eco) {
 				fail(400)
 			}
 		}
 		if q.one("SELECT value FROM settings WHERE key='pending_update'") != nil {
 			fail(409)
 		}
+		ecos = q.sameFiles(ecos)
 		q.set("pending_update", jsonText(ecos))
 		q.set("update_status", "queued")
 		q.rematch = true
@@ -280,7 +308,8 @@ func (q *request) update() any {
 		if len(ecos) == 0 {
 			fail(400)
 		}
-		q.importEcosystems = ecos
+		q.importRequired = ecos
+		q.importEcosystems = q.sameFiles(ecos)
 	default:
 		fail(404)
 	}
@@ -291,7 +320,13 @@ func (q *request) update() any {
 // M1 validates and replaces the archive outside the SQLite transaction. Once
 // it succeeds, record and schedule the change even if the client disconnected.
 func (q *request) importArchive(path string) error {
-	importErr := q.feeds.Import(path, q.importEcosystems)
+	var optional []string
+	for _, eco := range q.importEcosystems {
+		if !slices.Contains(q.importRequired, eco) {
+			optional = append(optional, eco)
+		}
+	}
+	importErr := q.feeds.Import(path, q.importEcosystems, optional...)
 	err := q.transaction(q.ctx, func(done *request) {
 		if importErr != nil {
 			done.audit(q.actor, q.via, "import-failed", q.path)

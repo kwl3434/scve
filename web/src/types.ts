@@ -3,7 +3,9 @@
 export type Role = 'admin' | 'remediator' | 'auditor';
 export type Lang = 'en' | 'ko' | 'ja';
 export type Priority = 'urgent' | 'high' | 'normal';
-export type Fix = 'no-fix' | 'fixable-internal' | 'fixable-external' | 'needs-import';
+export type Fix = 'no-fix' | 'fixable-internal' | 'fixable-external' | 'needs-import' | 'needs-rebuild';
+/** What scve does not patch. OS packages have no place. */
+export type Place = 'library' | 'container';
 export type FindingStatus = 'open' | 'fixed' | 'exception';
 
 export interface Session {
@@ -33,6 +35,9 @@ export interface Finding {
   first_seen: string;
   last_seen: string;
   fixed_at?: string;
+  place?: Place;
+  container?: string;
+  location?: string;
 }
 
 export interface FindingsPage {
@@ -49,6 +54,8 @@ export interface Upgrade {
   priority: Priority;
   hosts: number[];
   cves: string[];
+  place?: Place;
+  where?: string[];
 }
 
 export interface Today {
@@ -100,6 +107,18 @@ export interface HostDetail extends Host {
   packages: Package[] | null;
   repos: Repo[] | null;
   findings: Finding[] | null;
+  libraries?: number;
+  containers?: ContainerImage[];
+}
+
+export interface ContainerImage {
+  name: string;
+  containers: { id: string; name?: string; image?: string; pod?: string }[];
+  os: string;
+  ecosystem: string;
+  packages: number;
+  libraries: number;
+  problem?: 'unsupported' | 'unreadable' | '';
 }
 
 export interface CveDetail {
@@ -138,6 +157,8 @@ export interface VulnDB {
   update_status?: string;
   /** Hosts refused in the last minutes for lack of data. Not sent to remediators. */
   waiting?: { hostname: string; ecosystem: string }[];
+  /** Ecosystems that containers and libraries need. Not sent to remediators. */
+  missing?: string[];
 }
 
 export interface User {
@@ -194,8 +215,14 @@ export interface Policy {
   normal_hours: number;
 }
 
+export interface Discovery {
+  libraries: boolean;
+  containers: boolean;
+}
+
 export interface Settings {
   policy: Policy;
+  discovery?: Discovery;
   notification_targets: NotificationTarget[] | null;
   delivery_failures?: { target: number; attempts: number; retry_at: number }[] | null;
   rematch_error?: string;

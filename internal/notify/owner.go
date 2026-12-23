@@ -28,6 +28,7 @@ type UrgentReport struct {
 type UrgentRow struct {
 	HostID                                 int64
 	Host, Group, Package, Installed, Fixed string
+	Where                                  string // image or application, empty for an OS package
 	CVEs, NewCVEs                          []string
 	KEV, Import                            bool
 	Due                                    time.Time
@@ -109,6 +110,7 @@ func (p Enrollment) compose(lang string) string {
 type reportText struct {
 	counts, group, due, todo, yes, no          string
 	approve, running, importFix, noFix, manual string
+	rebuild, where                             string
 }
 
 var reportTexts = map[string]reportText{
@@ -117,18 +119,21 @@ var reportTexts = map[string]reportText{
 		"approve plan #%s in Approvals", "rollout in progress (plan #%s), no action needed",
 		"import %s %s into the internal repository", "no fix yet: consider an exception or mitigation",
 		"patch manually or enable the policy",
+		"update the application or image and deploy it again", "In",
 	},
 	"ko": {
 		"서버 %d대 · 긴급 조치 %d건 · 신규 %d건", "그룹", "기한", "할 일", "예", "아니요",
 		"승인 화면에서 #%s 계획을 승인하세요", "계획 #%s 배포 중입니다. 추가 조치는 필요 없습니다",
 		"%s %s 버전을 내부 저장소로 반입하세요", "수정 버전이 아직 없습니다. 예외 등록이나 완화 조치를 검토하세요",
 		"직접 패치하거나 패치 정책을 켜세요",
+		"프로그램이나 이미지를 업데이트해 다시 배포하세요", "위치",
 	},
 	"ja": {
 		"ホスト %d台 · 緊急対応 %d件 · 新規 %d件", "グループ", "期限", "対応", "はい", "いいえ",
 		"承認画面で計画 #%s を承認してください", "計画 #%s を展開中です。追加の対応は不要です",
 		"%s %s を内部リポジトリに取り込んでください", "修正版がありません。例外登録または緩和策を検討してください",
 		"手動でパッチを適用するか、ポリシーを有効にしてください",
+		"アプリケーションまたはイメージを更新して再度デプロイしてください", "場所",
 	},
 }
 
@@ -142,6 +147,9 @@ func (r UrgentRow) action(t reportText) string {
 	}
 	if r.Fixed == "" {
 		return t.noFix
+	}
+	if r.Where != "" {
+		return t.rebuild
 	}
 	if r.Import {
 		return fmt.Sprintf(t.importFix, r.Package, r.Fixed)
@@ -186,6 +194,9 @@ func (p UrgentReport) compose(lang string) string {
 			ids = "NEW " + strings.Join(r.NewCVEs, ", NEW ") + ids
 		}
 		line("- ", "%s %s → %s", r.Package, r.Installed, cmp.Or(r.Fixed, "—"))
+		if r.Where != "" {
+			line("  ", "%s: %s", t.where, r.Where)
+		}
 		line("  ", "%s · KEV: %s · %s: %s", ids, kev, t.due, r.Due.UTC().Format(minuteLayout))
 		line("  ", "%s: %s", t.todo, r.action(t))
 	}

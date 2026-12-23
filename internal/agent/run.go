@@ -69,16 +69,30 @@ const upgradePoll = time.Minute
 // RunOptions configures dependencies for RunWith (used by Run with zero values
 // in production, and with fakes in tests).
 type RunOptions struct {
-	Collector  *Collector                                        // nil = Collector{Root: "/"}
-	LoadLocal  func() (patch.LocalConfig, error)                 // nil = patch.LoadLocalConfig(patch.LocalConfigPath)
-	Engine     Engine                                            // non-nil enables the job loop even off Linux
-	EngineName string                                            // "apt", "dnf" or "yum" when Engine != nil
-	Recover    func(context.Context) ([]patch.Tx, error)         // nil = eng.Recover when Engine is *patch.Engine (or production Linux), else no-op
-	SeenFile   string                                            // "" = SeenPath()
-	Now        func() time.Time                                  // nil = time.Now
-	Sleep      func(ctx context.Context, d time.Duration) error  // nil = real timer
-	Logf       func(format string, args ...any)                  // nil = log.Printf
-	Upgrade    func(ctx context.Context, busy func() bool) error // called between jobs, about every minute; continues as a newer installed version unless busy. nil = never
+	Collector  *Collector                                                                             // nil = Collector{Root: "/"}
+	LoadLocal  func() (patch.LocalConfig, error)                                                      // nil = patch.LoadLocalConfig(patch.LocalConfigPath)
+	Engine     Engine                                                                                 // non-nil enables the job loop even off Linux
+	EngineName string                                                                                 // "apt", "dnf" or "yum" when Engine != nil
+	Recover    func(context.Context) ([]patch.Tx, error)                                              // nil = eng.Recover when Engine is *patch.Engine (or production Linux), else no-op
+	SeenFile   string                                                                                 // "" = SeenPath()
+	Now        func() time.Time                                                                       // nil = time.Now
+	Sleep      func(ctx context.Context, d time.Duration) error                                       // nil = real timer
+	Logf       func(format string, args ...any)                                                       // nil = log.Printf
+	Find       func(d Discovery, logf func(string, ...any)) (libraries []Library, containers []Image) // nil = read this host (Linux)
+	Upgrade    func(ctx context.Context, busy func() bool) error                                      // called between jobs, about every minute; continues as a newer installed version unless busy. nil = never
+}
+
+func (o RunOptions) find(d Discovery, logf func(string, ...any)) extras {
+	switch {
+	case !d.Libraries && !d.Containers:
+		return extras{}
+	case o.Find != nil:
+		l, c := o.Find(d, logf)
+		return extras{l, c}
+	case runtime.GOOS != "linux" || o.Collector != nil:
+		return extras{}
+	}
+	return find(d, logf)
 }
 
 func Run(ctx context.Context, path string, once bool, interval time.Duration) error {
@@ -151,11 +165,22 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 	// A successful inventory after recovery doubles as the startup
 	// inventory. Later post-job sends do not move the periodic timer.
 	inventoried := false
+	// Searching files takes longer than reading a package list, so a report
+	// after a job repeats what the last regular report found.
+	var found extras
+	look := func() {
+		d, err := discovery(ctx, client, c)
+		if err != nil {
+			return // sending the report says why the manager is not reached
+		}
+		found = opt.find(d, logf)
+	}
 	sendInventory := func() error {
 		p, err := Inventory(collector)
 		if err != nil {
 			return err
 		}
+		p.Libraries, p.Containers = found.Libraries, found.Containers
 		if jobs != nil {
 			p.Patch = jobs.Status()
 			jobs.MachineID = p.Host.MachineID
@@ -273,6 +298,7 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 		sentInv := false
 		if first || !cur.Before(nextInv) {
 			if !first || !inventoried {
+				look()
 				if err = sendInventory(); err != nil {
 					return err
 				}

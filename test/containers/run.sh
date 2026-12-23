@@ -60,4 +60,58 @@ assert any(f["ecosystem"] == "npm" and f["location"].startswith("/usr/local/lib"
 assert not any("/data" in f["location"] for g in groups for f in g["library_findings"]), "a volume was searched"
 print("ok")
 PY
+
+# The same with a manager and an agent.
+[[ ! -e /etc/scve/agent.json ]] || { echo "this host is enrolled: the test would replace it" >&2; exit 1; }
+url=https://127.0.0.1:18543 data=$work/manager
+mkdir -m 700 "$data"; cp -r "$work/db" "$data/vulndb"
+pw=$(head -c 24 /dev/urandom | base64)
+python3 - "$scve" "$data" "$pw" <<'PY'
+import os, pty, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], ["scve", "serve", "init-admin", "--data", sys.argv[2]])
+os.read(fd, 1000); os.write(fd, b"admin\n"); time.sleep(1); os.write(fd, sys.argv[3].encode() + b"\n")
+try:
+    while os.read(fd, 1000): pass
+except OSError: pass
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PY
+"$scve" serve --data "$data" --listen 127.0.0.1:18543 > "$work/serve.log" 2>&1 &
+manager=$!
+trap 'kill $manager 2>/dev/null || true; docker rm -f $names >/dev/null 2>&1 || true; podman rm -f -t 0 scve-podman >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+for _ in $(seq 60); do curl -ksf "$url/" -o /dev/null && break; sleep 1; done
+json() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
+printf '{"name":"admin","password":"%s"}' "$pw" > "$work/login"
+csrf=$(curl -ksf -c "$work/jar" -H 'Content-Type: application/json' -d @"$work/login" "$url/api/v1/session" | json csrf_token)
+api() { local method=$1 path=$2; shift 2; curl -ksf --max-time 120 -X "$method" -b "$work/jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' "$url/api/v1$path" "$@"; }
+api PATCH /settings -d '{"discovery":{"libraries":true,"containers":true}}' >/dev/null
+token=$(api POST /tokens -d '{"kind":"enroll"}' | json token)
+fp=$(grep -oE '[0-9a-f]{64}' "$work/serve.log" | tail -n1)
+"$scve" agent enroll --server "$url" --token "$token" --fingerprint "$fp"
+start=$(date +%s); "$scve" agent run --once; echo "agent: $(( $(date +%s) - start )) s"
+start=$(date +%s); "$scve" agent run --once; echo "agent again: $(( $(date +%s) - start )) s"
+api GET '/findings.json?place=container&status=open' > "$work/m-containers.json"
+api GET '/findings.json?place=library&status=open' > "$work/m-libraries.json"
+api GET /plans > "$work/m-plans.json"
+api GET /vulndb > "$work/m-data.json"
+python3 - "$work" <<'PY'
+import collections, json, sys
+work = sys.argv[1]
+load = lambda n: json.load(open(f"{work}/{n}.json"))
+inside, libraries, cli = load("m-containers"), load("m-libraries"), load("all")["containers"]
+print("manager:", collections.Counter(f["container"] for f in inside), "libraries", len(libraries), "missing", load("m-data").get("missing"))
+for g in cli:
+    image = g["containers"][0]["image"]
+    want = {(f["package"], f["id"]) for f in g["findings"]}
+    got = {(f["package"], f["cve_id"]) for f in inside if f["container"] == image and not f.get("location")}
+    assert got == want, (image, len(got), len(want), sorted(got ^ want)[:5])
+assert any(f["container"] == "node:20.0.0-alpine" and f["ecosystem"] == "npm" for f in inside)
+assert all(f["fix"] in ("needs-rebuild", "no-fix") for f in inside + libraries)
+hosts = {h["host_id"] for p in load("m-plans") for h in p["hosts"]}
+packages = {p["ecosystem"] for p in load("m-plans")}
+assert not packages & {"npm", "PyPI", "Go", "Maven"} and not any(e.startswith("Alpine") for e in packages), packages
+print("ok: the manager shows the same findings")
+PY
+rm -f /etc/scve/agent.json
 docker ps --format '{{.Names}} {{.Status}}'

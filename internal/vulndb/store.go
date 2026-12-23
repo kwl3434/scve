@@ -83,6 +83,13 @@ func supported(bucket string) bool {
 	}
 	return false
 }
+
+// Supported reports whether scve can load data for an ecosystem.
+func Supported(ecosystem string) bool {
+	_, err := buckets([]string{ecosystem})
+	return err == nil
+}
+
 func buckets(ecosystems []string) (map[string][]string, error) {
 	out := make(map[string][]string)
 	for _, eco := range ecosystems {
@@ -174,6 +181,8 @@ type stage struct {
 	left    int64
 	budget  zipBudget
 	pending map[string][]string
+	// optional releases may have no records; they are left out then.
+	optional map[string]bool
 }
 
 // Downloads and nested archives need a seekable file for the ZIP directory.
@@ -220,8 +229,23 @@ func (t *stage) save(name string, r io.Reader, z *zip.Reader) error {
 	now := time.Now().UTC()
 	releases := t.pending[name]
 	if z != nil {
-		if err = filterZip(z, w, releases); err != nil {
+		found, err := filterZip(z, w, releases)
+		if err != nil {
 			return err
+		}
+		all := releases
+		releases = nil
+		for _, release := range all {
+			if found[release] {
+				releases = append(releases, release)
+			} else if !t.optional[release] {
+				return fmt.Errorf("no OSV records for %s", release)
+			}
+		}
+		if len(releases) == 0 {
+			delete(t.pending, name)
+			f.Close()
+			return t.root.Remove(t.prefix + name)
 		}
 		t.meta.OSVUpdatedAt = now
 		delete(t.pending, name)
@@ -265,7 +289,7 @@ func (t *stage) save(name string, r io.Reader, z *zip.Reader) error {
 
 // Finish validation before replacing any existing feed. Keep backups until
 // the metadata rename succeeds, so an ordinary rename failure can roll back.
-func (s Store) write(names map[string][]string, fill func(*stage) error) error {
+func (s Store) write(names map[string][]string, optional []string, fill func(*stage) error) error {
 	if err := os.MkdirAll(s.Dir, 0755); err != nil {
 		return err
 	}
@@ -290,6 +314,10 @@ func (s Store) write(names map[string][]string, fill func(*stage) error) error {
 		return err
 	}
 	t := stage{pending: maps.Clone(names), root: root, prefix: dir + "/", meta: meta, left: maxBytes}
+	t.optional = make(map[string]bool)
+	for _, eco := range optional {
+		t.optional[eco] = true
+	}
 	if err = fill(&t); err != nil {
 		return err
 	}
@@ -340,7 +368,9 @@ func (s Store) write(names map[string][]string, fill func(*stage) error) error {
 	return err
 }
 
-func (s Store) Import(path string, ecosystems []string) error {
+// Import reads the data of the ecosystems from an archive or a folder. The
+// optional ones among them may have no records.
+func (s Store) Import(path string, ecosystems []string, optional ...string) error {
 	names, err := buckets(ecosystems)
 	if err != nil {
 		return err
@@ -349,7 +379,7 @@ func (s Store) Import(path string, ecosystems []string) error {
 	if err != nil {
 		return err
 	}
-	return s.write(names, func(t *stage) error {
+	return s.write(names, optional, func(t *stage) error {
 		accept := func(name string) bool {
 			return name == "kev.json" || name == "epss.csv" || names[name] != nil
 		}
@@ -412,7 +442,9 @@ func (s Store) Import(path string, ecosystems []string) error {
 	})
 }
 
-func (s Store) Update(ctx context.Context, client *http.Client, ecosystems []string) error {
+// Update downloads the data of the ecosystems. The optional ones among them
+// may have no records.
+func (s Store) Update(ctx context.Context, client *http.Client, ecosystems []string, optional ...string) error {
 	names, err := buckets(ecosystems)
 	if err != nil {
 		return err
@@ -430,7 +462,7 @@ func (s Store) Update(ctx context.Context, client *http.Client, ecosystems []str
 		}
 		return nil
 	}
-	return s.write(names, func(t *stage) error {
+	return s.write(names, optional, func(t *stage) error {
 		fetch := func(name, endpoint string) error {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 			if err != nil {
