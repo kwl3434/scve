@@ -508,6 +508,32 @@ Manual rollback rules:
 | `5` | Rollback failed (check the host immediately) or stateful host failure needing human action |
 | `1` | Other error (invalid arguments, unsupported OS, missing package manager, journal error) |
 
+### Kubernetes workloads
+
+An agent on a node, or `scve scan --containers` there, finds vulnerable packages in the containers of its pods and names pod and container. After you built or chose a fixed image, scve can deploy it and take care of the way back. It uses `kubectl` with your own access; run it on any computer where `kubectl` works.
+
+```sh
+# Look first, change nothing
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2 --plan
+# Deploy, watch, and go back when it does not stay healthy
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2
+# The same tag again, when its image was rebuilt (needs imagePullPolicy Always)
+scve k8s redeploy deployment/web -n shop --container app
+
+scve k8s list
+scve k8s undo ID
+```
+
+- **Workloads:** `deployment`, `statefulset` and `daemonset`.
+- **It waits** until all pods run the new image and are ready (`--timeout`, 10 minutes), then watches them (`--soak`, 5 minutes).
+- **It goes back** to the previous image when the new one cannot be pulled, keeps restarting, does not become ready, or stops being ready. Ctrl+C goes back too.
+- **Readiness probes decide.** Without one, Kubernetes only knows that the container runs; scve says so.
+- **Refused:** workloads of Argo CD, Flux or Fleet (change the image in Git), workloads created by an operator, unhealthy workloads, and paused or manual rollouts. For Helm it warns that the next `helm upgrade` sets the image of the chart.
+- **When someone else changes the workload meanwhile**, scve leaves it alone and says so.
+- The previous image is remembered by its digest. A tag that nodes pull every time is put back as a digest, because it can already point to the new image.
+
+Exit codes: `0` done, `3` refused or not confirmed, `4` went back to the previous image, `5` could not go back, `1` other errors. The manager does not start these deployments; the records are kept on the computer that ran the command.
+
 ---
 
 ## 7. Manager server and agents

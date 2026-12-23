@@ -64,6 +64,9 @@ func run(args []string) int {
 	if command == "fix" || command == "rollback" || command == "tx" {
 		return patchMain(command, args)
 	}
+	if command == "k8s" {
+		return kubeMain(args)
+	}
 	if command == "db" {
 		if len(args) == 0 {
 			return usage()

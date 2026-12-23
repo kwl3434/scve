@@ -508,6 +508,32 @@ sudo scve rollback <TX-ID> --yes
 | `5` | ロールバック失敗（直ちにホストを確認してください）、またはステートフルホストの失敗により人の確認が必要 |
 | `1` | その他のエラー（引数不正、未対応 OS、パッケージ管理ツールなし、記録書き込み失敗など） |
 
+### Kubernetes ワークロード
+
+ノードのエージェント、またはノードで実行した `scve scan --containers` は、Pod 内のコンテナの脆弱なパッケージを検出し、Pod とコンテナの名前を表示します。修正したイメージを用意した後は、scve でデプロイし、問題があれば元に戻せます。自分の権限で `kubectl` を使うため、`kubectl` が使えるコンピューターならどこでも実行できます。
+
+```sh
+# 変更せずに確認
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2 --plan
+# デプロイして監視し、問題があれば元に戻す
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2
+# 同じタグのイメージを作り直したとき（imagePullPolicy Always が必要）
+scve k8s redeploy deployment/web -n shop --container app
+
+scve k8s list
+scve k8s undo ID
+```
+
+- **対象:** `deployment`、`statefulset`、`daemonset`
+- **待機:** すべての Pod が新しいイメージで実行され準備完了になるまで待ち（`--timeout`、10 分）、その後監視します（`--soak`、5 分）。
+- **元に戻す場合:** イメージを取得できない、再起動を繰り返す、準備完了にならない、準備完了でなくなった場合は、以前のイメージに戻します。Ctrl+C でも元に戻します。
+- **readinessProbe が基準です。** ない場合、Kubernetes にはコンテナが実行中かどうかしか分からず、scve がそのことを知らせます。
+- **拒否する場合:** Argo CD、Flux、Fleet が管理するワークロード（Git でイメージを変更してください）、オペレーターが作成したワークロード、正常でないワークロード、一時停止中または手動のロールアウト。Helm の場合は、次の `helm upgrade` でチャートのイメージに戻ることを知らせます。
+- **その間に別の人が変更した場合**、scve は手を加えずに知らせます。
+- 以前のイメージはダイジェストで記憶します。毎回取得するタグはすでに新しいイメージを指している可能性があるため、ダイジェストで戻します。
+
+終了コード: `0` 完了、`3` 拒否または取り消し、`4` 以前のイメージに戻した、`5` 戻せなかった、`1` その他のエラー。管理サーバーからこのデプロイを開始する機能はなく、記録はコマンドを実行したコンピューターに残ります。
+
 ---
 
 ## 7. 管理サーバーとエージェント

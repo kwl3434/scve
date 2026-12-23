@@ -508,6 +508,32 @@ sudo scve rollback <작업ID> --yes
 | `5` | 되돌리기 실패(즉시 서버 확인 필요) 또는 상태 유지 서버 실패로 사람 확인 필요 |
 | `1` | 그 밖의 오류 (잘못된 인자, 미지원 OS, 패키지 관리자 없음, 작업 기록 쓰기 실패 등) |
 
+### Kubernetes 워크로드
+
+노드에 설치한 에이전트나 노드에서 실행한 `scve scan --containers`는 파드 안 컨테이너의 취약한 패키지를 찾고 파드와 컨테이너 이름을 보여 줍니다. 고친 이미지를 만들거나 고른 뒤에는 scve로 배포하고, 문제가 있으면 되돌릴 수 있습니다. 본인의 권한으로 `kubectl`을 쓰므로 `kubectl`이 되는 컴퓨터 어디서나 실행할 수 있습니다.
+
+```sh
+# 바꾸지 않고 먼저 확인하기
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2 --plan
+# 배포하고 지켜보다가 문제가 있으면 되돌리기
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2
+# 같은 태그의 이미지를 새로 만들었을 때 다시 받기 (imagePullPolicy Always 필요)
+scve k8s redeploy deployment/web -n shop --container app
+
+scve k8s list
+scve k8s undo ID
+```
+
+- **대상:** `deployment`, `statefulset`, `daemonset`
+- **기다리기:** 모든 파드가 새 이미지로 실행되고 준비될 때까지 기다린 뒤(`--timeout`, 10분) 지켜봅니다(`--soak`, 5분).
+- **되돌리기:** 이미지를 받지 못하거나, 계속 다시 시작하거나, 준비되지 않거나, 준비됐다가 나빠지면 이전 이미지로 되돌립니다. Ctrl+C를 눌러도 되돌립니다.
+- **준비 상태 검사(readinessProbe)가 기준입니다.** 없으면 Kubernetes는 컨테이너가 실행 중인지만 알 수 있고, scve가 이를 알려 줍니다.
+- **거부하는 경우:** Argo CD, Flux, Fleet이 관리하는 워크로드(Git에서 이미지를 바꾸세요), 오퍼레이터가 만든 워크로드, 정상이 아닌 워크로드, 일시 정지했거나 수동으로 배포하는 워크로드. Helm으로 설치한 경우 다음 `helm upgrade` 때 차트의 이미지로 돌아간다고 알려 줍니다.
+- **그사이 다른 사람이 바꾸면** scve는 건드리지 않고 알려 줍니다.
+- 이전 이미지는 다이제스트로 기억합니다. 매번 새로 받는 태그는 이미 새 이미지를 가리킬 수 있어 다이제스트로 되돌립니다.
+
+종료 코드: `0` 완료, `3` 거부 또는 취소, `4` 이전 이미지로 되돌림, `5` 되돌리지 못함, `1` 그 밖의 오류. 관리 서버에서 배포를 시작하는 기능은 없으며, 기록은 명령을 실행한 컴퓨터에 남습니다.
+
 ---
 
 ## 7. 관리 서버와 에이전트
