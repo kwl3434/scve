@@ -59,10 +59,28 @@ func readNode(r io.Reader, location string) ([]match.Library, error) {
 
 var goRelease = regexp.MustCompile(`^go([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:(rc|beta)([0-9]+))?`)
 
-func readGo(f *os.File, location string) ([]match.Library, error) {
-	// The section names tell a Go program without reading its data.
+// maybeGo rules out most other programs by their section names, without
+// reading their data. Some Go programs have no section for the build
+// information, or no section names at all.
+func maybeGo(f io.ReaderAt) bool {
+	var magic [4]byte
+	if _, err := f.ReadAt(magic[:], 0); err != nil || string(magic[:]) != "\x7fELF" {
+		return false
+	}
 	exe, err := elf.NewFile(f)
-	if err != nil || exe.Section(".go.buildinfo") == nil {
+	if err != nil || len(exe.Sections) == 0 {
+		return true
+	}
+	for _, s := range exe.Sections {
+		if strings.HasPrefix(s.Name, ".go") || strings.HasPrefix(s.Name, ".note.go") || strings.HasPrefix(s.Name, ".data.rel.ro.go") {
+			return true
+		}
+	}
+	return false
+}
+
+func readGo(f *os.File, location string) ([]match.Library, error) {
+	if !maybeGo(f) {
 		return nil, nil
 	}
 	info, err := buildinfo.Read(f)
