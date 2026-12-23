@@ -150,11 +150,11 @@ func TestCompactBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer z.Close()
-	if len(z.File) != count {
+	if len(z.File) != count+1 || z.File[count].Name != "index.scve" {
 		t.Fatalf("stored %d entries", len(z.File))
 	}
 	var total uint64
-	for _, f := range z.File {
+	for _, f := range z.File[:count] {
 		total += f.UncompressedSize64
 		data, err := fs.ReadFile(z, f.Name)
 		if err != nil || len(data) > 1024 || bytes.Contains(data, []byte("unused")) {

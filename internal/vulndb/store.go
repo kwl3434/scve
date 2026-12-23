@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -97,6 +98,8 @@ func (s Store) Load(ecosystems []string) (*DB, map[string]KEV, map[string]float6
 
 // LoadFor keeps whole OSV records affecting a requested package. A nil set
 // selects all packages, while an empty set still validates the stored files.
+// One bucket is read through its index. Several buckets are read completely:
+// a revision in one of them can replace a record of another.
 func (s Store) LoadFor(ecosystems []string, packages map[string]bool) (*DB, map[string]KEV, map[string]float64, error) {
 	names, err := buckets(ecosystems)
 	if err != nil {
@@ -126,7 +129,11 @@ func (s Store) LoadFor(ecosystems []string, packages map[string]bool) (*DB, map[
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		err = db.readZip(f, filter)
+		path := ""
+		if len(names) == 1 && len(packages) > 0 {
+			path = filepath.Join(s.Dir, name)
+		}
+		err = db.readZip(f, filter, path)
 		f.Close()
 		if err != nil {
 			return nil, nil, nil, err
@@ -358,7 +365,7 @@ func (s Store) Import(path string, ecosystems []string) error {
 					return t.save(name, nil, z)
 				}
 			}
-			return walkZip(z, func(n string, r io.Reader) error {
+			return walkZip(z.File, func(n string, r io.Reader) error {
 				if !accept(n) {
 					return nil
 				}
