@@ -32,6 +32,8 @@ type Report struct {
 	Notes    []string        `json:"notes"`
 	// Libraries is null unless the scan asked for language packages.
 	Libraries []match.Finding `json:"library_findings,omitzero"`
+	// Containers is null unless the scan asked for running containers.
+	Containers []ContainerReport `json:"containers,omitzero"`
 }
 
 type Repository struct {
@@ -168,24 +170,19 @@ func (o options) scan(store vulndb.Store) string {
 	for i, f := range r.Findings {
 		r.Findings[i].Fix = repo.Availability(f, eco, indexes)
 	}
-	order := func(a, b match.Finding) int {
-		return cmp.Or(
-			cmp.Compare(slices.Index(priorities, a.Priority), slices.Index(priorities, b.Priority)),
-			a.Due.Compare(b.Due),
-			cmp.Compare(a.Package, b.Package),
-			cmp.Compare(a.ID, b.ID),
-			cmp.Compare(a.Location, b.Location),
-		)
-	}
-	slices.SortStableFunc(r.Findings, order)
+	slices.SortStableFunc(r.Findings, byUrgency)
 	if o.libraries {
 		var notes []string
 		var problem string
 		if r.Libraries, notes, problem = o.scanLibraries(store); problem != "" {
 			return problem
 		}
-		slices.SortStableFunc(r.Libraries, order)
 		r.Notes = append(r.Notes, notes...)
+	}
+	if o.containers {
+		if r.Containers, err = o.scanContainers(store); err != nil {
+			return "containerError"
+		}
 	}
 	var buf bytes.Buffer
 	if o.json {
@@ -218,6 +215,16 @@ func width(s string) int {
 	return n
 }
 
+func byUrgency(a, b match.Finding) int {
+	return cmp.Or(
+		cmp.Compare(slices.Index(priorities, a.Priority), slices.Index(priorities, b.Priority)),
+		a.Due.Compare(b.Due),
+		cmp.Compare(a.Package, b.Package),
+		cmp.Compare(a.ID, b.ID),
+		cmp.Compare(a.Location, b.Location),
+	)
+}
+
 // scanLibraries finds language packages and matches each ecosystem with its own
 // data: one advisory can describe packages of several ecosystems.
 func (o options) scanLibraries(store vulndb.Store) (findings []match.Finding, notes []string, problem string) {
@@ -225,6 +232,10 @@ func (o options) scanLibraries(store vulndb.Store) (findings []match.Finding, no
 	if err != nil {
 		return nil, nil, "libraryError"
 	}
+	return o.matchLibraries(store, res)
+}
+
+func (o options) matchLibraries(store vulndb.Store, res library.Result) (findings []match.Finding, notes []string, problem string) {
 	byEco := map[string][]match.Library{}
 	for _, l := range res.Libraries {
 		byEco[l.Ecosystem] = append(byEco[l.Ecosystem], l)
@@ -248,6 +259,7 @@ func (o options) scanLibraries(store vulndb.Store) (findings []match.Finding, no
 		}
 		findings = append(findings, found...)
 	}
+	slices.SortStableFunc(findings, byUrgency)
 	notes = append(notes, o.t("libraryCount", len(res.Libraries)))
 	if res.OwnerUnknown {
 		notes = append(notes, o.t("libraryOwner"))
@@ -274,6 +286,14 @@ func align(buf *bytes.Buffer, rows [][]string) {
 		}
 		buf.WriteByte('\n')
 	}
+}
+
+func (o options) libraryTable(buf *bytes.Buffer, findings []match.Finding) {
+	rows := [][]string{{o.t("priority"), o.t("due"), o.t("ecosystem"), o.t("package"), o.t("installed"), o.t("finding-id"), o.t("fixed"), o.t("location")}}
+	for _, f := range findings {
+		rows = append(rows, []string{o.t(f.Priority), f.Due.UTC().Format("2006-01-02 15:04"), f.Ecosystem, f.Package, f.InstalledVersion, f.ID, cmp.Or(f.FixedVersion, "-"), f.Location})
+	}
+	align(buf, rows)
 }
 
 func (o options) table(buf *bytes.Buffer, r Report) {
@@ -305,12 +325,11 @@ func (o options) table(buf *bytes.Buffer, r Report) {
 	fmt.Fprintln(buf, strings.Join(groups, "  |  "))
 	if r.Libraries != nil {
 		fmt.Fprintf(buf, "\n%s\n", o.t("libraries"))
-		rows := [][]string{{o.t("priority"), o.t("due"), o.t("ecosystem"), o.t("package"), o.t("installed"), o.t("finding-id"), o.t("fixed"), o.t("location")}}
-		for _, f := range r.Libraries {
-			rows = append(rows, []string{o.t(f.Priority), f.Due.UTC().Format("2006-01-02 15:04"), f.Ecosystem, f.Package, f.InstalledVersion, f.ID, cmp.Or(f.FixedVersion, "-"), f.Location})
-		}
-		align(buf, rows)
+		o.libraryTable(buf, r.Libraries)
 		fmt.Fprintln(buf, o.t("libraryAdvice"))
+	}
+	if r.Containers != nil {
+		o.containerTable(buf, r.Containers)
 	}
 	for _, note := range r.Notes {
 		fmt.Fprintln(buf, note)

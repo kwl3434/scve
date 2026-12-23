@@ -180,7 +180,7 @@ func evaluate(v vulndb.Vuln, release string, t target) (hit bool, fix string, sc
 }
 
 func Match(osInfo inventory.OS, pkgs []inventory.Package, db *vulndb.DB, kev map[string]vulndb.KEV, epss map[string]float64) ([]Finding, error) {
-	eco, ok := osInfo.Ecosystem()
+	eco, ok := osInfo.ImageEcosystem()
 	if !ok || db == nil {
 		return nil, fs.ErrInvalid
 	}

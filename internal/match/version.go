@@ -20,6 +20,8 @@ func CompareVersions(ecosystem, a, b string) (int, error) {
 	compare := debPart
 	switch family {
 	case "Debian", "Ubuntu":
+	case "Alpine":
+		return compareApk(a, b)
 	case "Rocky Linux", "AlmaLinux", "Red Hat":
 		compare = rpmPart
 	default:

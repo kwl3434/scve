@@ -24,7 +24,8 @@ func main() { os.Exit(run(os.Args[1:])) }
 
 type options struct {
 	lang, root, data, rpm, sbom, out string
-	json, offline, libraries         bool
+	json, offline                    bool
+	libraries, containers            bool
 	suffixes, ecosystems             []string
 }
 
@@ -87,14 +88,17 @@ func run(args []string) int {
 		fs.BoolVar(&o.json, "json", false, "")
 		fs.Func("internal-suffix", "", repeat(&o.suffixes))
 		fs.BoolVar(&o.libraries, "libraries", false, "")
+		fs.BoolVar(&o.containers, "containers", false, "")
 	case "doctor":
 		fs.BoolVar(&o.offline, "offline", false, "")
 	case "db update":
 		fs.Func("ecosystem", "", repeat(&o.ecosystems))
 		fs.BoolVar(&o.libraries, "libraries", false, "")
+		fs.BoolVar(&o.containers, "containers", false, "")
 	case "db import":
 		fs.Func("ecosystem", "", repeat(&o.ecosystems))
 		fs.BoolVar(&o.libraries, "libraries", false, "")
+		fs.BoolVar(&o.containers, "containers", false, "")
 		if len(args) == 0 || args[0] == "" || args[0][0] == '-' {
 			return usage()
 		}
@@ -103,7 +107,8 @@ func run(args []string) int {
 	default:
 		return usage()
 	}
-	if fs.Parse(args) != nil || fs.NArg() != 0 || o.sbom != "" && (o.rpm != "" || o.libraries) {
+	if fs.Parse(args) != nil || fs.NArg() != 0 || o.sbom != "" && (o.rpm != "" || o.libraries) ||
+		o.containers && command == "scan" && (o.sbom != "" || o.rpm != "" || o.root != "/") {
 		return usage()
 	}
 	o.lang = i18n.Lang(o.lang)
@@ -134,6 +139,14 @@ func run(args []string) int {
 				break
 			}
 			o.ecosystems = []string{eco}
+		}
+		if o.containers {
+			found, err := containerEcosystems()
+			if err != nil {
+				failure = "containerError"
+				break
+			}
+			o.ecosystems = append(o.ecosystems, found...)
 		}
 		if o.libraries {
 			o.ecosystems = append(o.ecosystems, library.Ecosystems...)

@@ -1,7 +1,7 @@
 {
   "plan.note.autoUpdates": "다른 자동 업데이트 도구가 scve와 별개로 패키지를 변경할 수 있습니다.",
   "autoUpdates": "자동 업데이트 도구(%s)가 scve와 별개로 패키지를 변경할 수 있습니다.",
-  "usage": "사용법\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [같은 선택 조건] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
+  "usage": "사용법\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--containers] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [같은 선택 조건] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
   "patch.state.restarting-after-rollback": "복구 후 서비스 재시작 중",
   "patch.state.checking-after-rollback": "복구 후 상태 확인 중",
   "patch.state.hook-after-rollback": "복구 후 스크립트 실행 중",
@@ -210,5 +210,15 @@
   "libraryHint": "언어 라이브러리용 취약점 자료가 없습니다. scve db update --libraries를 실행하거나 scve db import PATH --libraries로 가져오세요.",
   "libraryCount": "찾은 언어 라이브러리: %d개. 운영체제가 설치한 것은 첫 번째 표에서 다룹니다.",
   "libraryOwner": "운영체제가 설치한 파일을 구분하지 못했습니다. 언어 라이브러리 결과 중 일부는 배포판이 이미 고쳤을 수 있습니다.",
-  "libraryUnreadable": "읽지 못한 파일이나 폴더: %d개. 모두 읽으려면 root로 실행하세요."
+  "libraryUnreadable": "읽지 못한 파일이나 폴더: %d개. 모두 읽으려면 root로 실행하세요.",
+  "containers": "실행 중인 컨테이너",
+  "containerNone": "실행 중인 컨테이너가 없습니다. 모두 확인하려면 root로 실행하세요.",
+  "containerSame": "같은 이미지를 쓰는 컨테이너 %d개",
+  "containerCounts": "결과: %s %d, %s %d, %s %d. 표에는 긴급과 높음만 보여 줍니다. 모두 보려면 --json을 쓰세요.",
+  "containerAdvice": "scve는 컨테이너를 바꾸지 않습니다. 새 이미지를 만들거나 받은 뒤 그 이미지로 컨테이너를 다시 시작하세요.",
+  "containerData": "%s용 취약점 자료가 없습니다. scve db update --containers를 실행하세요.",
+  "containerSystem": "이 시스템(%s)의 패키지는 scve가 지원하지 않습니다.",
+  "containerPackages": "이 이미지에는 운영체제 패키지가 없습니다.",
+  "containerRead": "이 컨테이너의 파일을 읽을 수 없습니다. root로 실행하세요.",
+  "containerError": "실행 중인 프로세스를 확인할 수 없습니다. 컨테이너는 리눅스에서만 찾을 수 있습니다."
 }

@@ -78,7 +78,7 @@ func language(bucket string) bool {
 
 func supported(bucket string) bool {
 	switch bucket {
-	case "Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat":
+	case "Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat", "Alpine":
 		return true
 	}
 	return false

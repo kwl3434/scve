@@ -2,11 +2,15 @@ package library
 
 import (
 	"bufio"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"strings"
+
+	"github.com/kwl3434/scve/internal/rpmdb"
 )
 
 // withoutOwned removes files that belong to an OS package. known is false when
@@ -37,10 +41,21 @@ func withoutOwned(root string, dir *os.Root, found []candidate) (rest []candidat
 		return s.Err()
 	}
 	switch {
-	case dpkgFiles(dir, mark):
+	case dpkgFiles(dir, mark), apkFiles(dir, mark):
 		known = true
-	case root == "/":
-		known = rpmFiles(mark)
+	case root == "/" && rpmFiles(mark):
+		known = true
+	default:
+		// Without a database there are no OS packages.
+		pkgs, err := rpmdb.Read(dir)
+		known = err == nil || errors.Is(err, fs.ErrNotExist)
+		for _, p := range pkgs {
+			for _, f := range p.Files {
+				for _, i := range at[strings.TrimPrefix(f, "/")] {
+					owned[i] = true
+				}
+			}
+		}
 	}
 	for i, c := range found {
 		if !owned[i] {
@@ -78,6 +93,37 @@ func dpkgFiles(dir *os.Root, mark func(io.Reader) error) bool {
 		lists++
 	}
 	return lists > 0
+}
+
+// apkFiles reads the F: (folder) and R: (file in it) lines of the database.
+func apkFiles(dir *os.Root, mark func(io.Reader) error) bool {
+	f, err := dir.Open("lib/apk/db/installed")
+	if err != nil {
+		f, err = dir.Open("usr/lib/apk/db/installed")
+	}
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	r, w := io.Pipe()
+	go func() {
+		folder := ""
+		s := bufio.NewScanner(f)
+		s.Buffer(nil, 1<<20)
+		for s.Scan() {
+			if v, ok := strings.CutPrefix(s.Text(), "F:"); ok {
+				folder = v
+			} else if v, ok := strings.CutPrefix(s.Text(), "R:"); ok {
+				if _, err := io.WriteString(w, path.Join(folder, v)+"\n"); err != nil {
+					return
+				}
+			}
+		}
+		w.CloseWithError(s.Err())
+	}()
+	err = mark(r)
+	r.Close()
+	return err == nil
 }
 
 func rpmFiles(mark func(io.Reader) error) bool {

@@ -79,3 +79,14 @@ jobs:
       - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/scve" ./cmd/scve
       - name: Find old libraries on the runner
         run: sudo env "PATH=$PATH" bash test/libraries/run.sh "$RUNNER_TEMP/scve"
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/scve" ./cmd/scve
+      - name: Read Docker and Podman containers from outside
+        run: sudo bash test/containers/run.sh "$RUNNER_TEMP/scve"
