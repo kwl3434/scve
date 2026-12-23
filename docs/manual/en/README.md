@@ -124,6 +124,12 @@ To match language packages too (see `scve scan --libraries`), add `--libraries`.
 sudo scve db update --libraries
 ```
 
+To cover the systems of the containers that run on this host (see `scve scan --containers`), add `--containers`:
+
+```sh
+sudo scve db update --containers --libraries
+```
+
 To download data for specific releases (for example, to prepare an offline bundle or populate a manager server):
 
 ```sh
@@ -210,6 +216,9 @@ scve scan --root /mnt/host --rpm-list rpm-qa.txt
 
 # Also find Python, Node.js, Go and Java libraries of applications
 sudo scve scan --libraries
+
+# Also read the running containers of this host
+sudo scve scan --containers --libraries
 ```
 
 `scve scan` exits `0` even when vulnerabilities are found (`2` on usage errors, `3` on runtime errors).
@@ -293,9 +302,19 @@ Below the table, scve prints totals by priority, totals by fix availability, and
 
 - **scve never changes these packages.** An application must be updated, tested and deployed again by its owner, often with a new major version of the library.
 - **Files installed by the operating system are left out.** Distributions fix them under their own version numbers; they are in the first table.
-- Not searched: containers, network and virtual file systems, and download caches (`.m2`, `.npm`, `.cache`).
+- Not searched: containers (see below), network and virtual file systems, and download caches (`.m2`, `.npm`, `.cache`).
 - A Java library without `pom.properties` is not recognized.
 - Run it as `root`: files that cannot be read are counted in a note.
+
+#### Running containers
+
+`sudo scve scan --containers` also reads the containers that run on this host and lists the findings of each image (`containers` in JSON). Add `--libraries` to search them for language packages too.
+
+- **Nothing runs inside a container and no container program is needed.** scve reads the files from outside, so it works the same with Docker, Podman, containerd and CRI-O, also on a Kubernetes node, where the name of the pod is shown.
+- **Systems it can read:** Debian, Ubuntu, RHEL, AlmaLinux, Rocky Linux and Alpine, also images without a shell. Others are listed with a note.
+- **Containers with the same image are read once** and listed together. Libraries that were installed into one of them after its start are not found.
+- **Not searched:** volumes, stopped containers, and images without a running container.
+- **scve never changes a container.** Build or pull a newer image and start the container again from it. The table shows urgent and high findings; JSON has all of them.
 
 ---
 

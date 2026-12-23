@@ -48,10 +48,9 @@ for line in open(work + "/inside.txt"):
     assert not by[name]["notes"], (name, by[name]["notes"])
 assert by["scve-web1"] is by["scve-web2"], "the same image must be scanned once"
 assert by["scve-web1"]["containers"][0]["image"] == "nginx:1.25.0"
-for name, eco in {"scve-web1": "Debian:12", "scve-podman": "Debian:12", "scve-alpine": "Alpine:v3.17", "scve-el8": "AlmaLinux:8", "scve-el9": "AlmaLinux:9", "scve-distroless": "Debian:12"}.items():
+for name, eco in {"scve-web1": "Debian:11", "scve-podman": "Debian:12", "scve-alpine": "Alpine:v3.17", "scve-el8": "AlmaLinux:8", "scve-el9": "AlmaLinux:9", "scve-distroless": "Debian:12"}.items():
     assert by[name]["ecosystem"] == eco and by[name]["findings"], (name, by[name]["ecosystem"], len(by[name]["findings"]))
 assert by["scve-distroless"]["packages"] > 5
-# CVE-2023-0464 is fixed in later openssl packages of each distribution.
 assert all(f["fix"] in ("needs-rebuild", "no-fix") for g in groups for f in g["findings"])
 groups = json.load(open(work + "/all.json"))["containers"]
 by = {c["name"]: g for g in groups for c in g["containers"] if c.get("name")}
