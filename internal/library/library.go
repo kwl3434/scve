@@ -133,6 +133,11 @@ func classify(p string, d fs.DirEntry) (kind, bool) {
 	case ".jar", ".war", ".ear":
 		return java, true
 	}
+	// Asking about every file of a large disk takes minutes. Programs have no
+	// extension, or something like "tool-1.2" and "tool.linux-amd64".
+	if ext := path.Ext(base); len(ext) > 1 && len(ext) <= 6 && !strings.ContainsAny(ext, "0123456789") && ext != ".bin" && ext != base {
+		return 0, false
+	}
 	if info, err := d.Info(); err == nil && info.Mode()&0111 != 0 && info.Size() > 256<<10 {
 		return goBinary, true
 	}

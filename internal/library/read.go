@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"debug/buildinfo"
+	"debug/elf"
 	"encoding/json"
 	"errors"
 	"io"
@@ -59,8 +60,9 @@ func readNode(r io.Reader, location string) ([]match.Library, error) {
 var goRelease = regexp.MustCompile(`^go([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:(rc|beta)([0-9]+))?`)
 
 func readGo(f *os.File, location string) ([]match.Library, error) {
-	var magic [4]byte
-	if _, err := f.ReadAt(magic[:], 0); err != nil || string(magic[:]) != "\x7fELF" {
+	// The section names tell a Go program without reading its data.
+	exe, err := elf.NewFile(f)
+	if err != nil || exe.Section(".go.buildinfo") == nil {
 		return nil, nil
 	}
 	info, err := buildinfo.Read(f)
