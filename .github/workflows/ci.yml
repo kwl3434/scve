@@ -106,3 +106,14 @@ jobs:
       - run: go test -count=1 ./internal/auth ./internal/winhost ./internal/inventory ./internal/vulndb
       - name: Find missing updates, with the agent as a service
         run: ./test/windows/run.ps1 "$env:RUNNER_TEMP\scve.exe"
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/scve" ./cmd/scve
+      - name: Redeploy good and bad images in a kind cluster
+        run: bash test/kubernetes/run.sh "$RUNNER_TEMP/scve"

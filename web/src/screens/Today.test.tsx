@@ -30,7 +30,7 @@ describe('Today', () => {
     expect(within(expiring).getByText('0')).toBeTruthy();
     expect(within(expiring).getByText('No pending items')).toBeTruthy();
 
-    expect(await screen.findByText('Items that need your attention across 2 managed Linux hosts.')).toBeTruthy();
+    expect(await screen.findByText('Items that need your attention across 2 managed hosts.')).toBeTruthy();
   });
 
   it('jumps directly to past-due assets from the Today card', async () => {
