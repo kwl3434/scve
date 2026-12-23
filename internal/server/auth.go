@@ -92,9 +92,9 @@ func (q *request) authenticate() {
 			q.via = "ai"
 		}
 		if t["kind"] == "agent" {
-			// Agent credentials send inventory and read or report their own
-			// host's jobs, nothing else.
-			if (q.path != "agent/inventory" || q.Method != "POST") && q.path != "agent/jobs" && !strings.HasPrefix(q.path, "agent/jobs/") {
+			// Agent credentials send inventory, ask what to look for, and read
+			// or report their own host's jobs, nothing else.
+			if (q.path != "agent/inventory" || q.Method != "POST") && (q.path != "agent/settings" || q.Method != "GET") && q.path != "agent/jobs" && !strings.HasPrefix(q.path, "agent/jobs/") {
 				fail(403)
 			}
 			return
