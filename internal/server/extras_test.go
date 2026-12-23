@@ -136,6 +136,25 @@ func TestLibrariesAndContainers(t *testing.T) {
 	}
 }
 
+// Only an agent reads the switches this way, and only reads them.
+func TestAgentAsksWhatToLookFor(t *testing.T) {
+	e := newEnv(t)
+	admin := e.admin()
+	cfg := e.enroll(admin, "")
+	a := e.withToken(cfg.Token)
+	ask := func() string { return fmt.Sprint(a.getMap("/agent/settings")["discovery"]) }
+	if got := ask(); got != "map[containers:false libraries:false]" {
+		t.Errorf("at first: %s", got)
+	}
+	admin.want("PATCH", "/settings", map[string]any{"discovery": map[string]any{"containers": true}}, 200)
+	if got := ask(); got != "map[containers:true libraries:false]" {
+		t.Errorf("after the switch: %s", got)
+	}
+	a.want("PATCH", "/agent/settings", map[string]any{}, 403)
+	a.want("GET", "/settings", nil, 403)
+	admin.want("GET", "/agent/settings", nil, 403)
+}
+
 func TestExtraDataMissing(t *testing.T) {
 	e := newEnv(t)
 	admin := e.admin()
