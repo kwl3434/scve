@@ -25,6 +25,7 @@ export function useUpgradePlans(findings?: Finding[]) {
 export function UpgradePlan({ upgrade: u, data }: { upgrade: Upgrade; data: ReturnType<typeof useUpgradePlans> }) {
   const { t } = useI18n();
   const { plans, policy, byHost, byUpgrade } = data;
+  if (u.place) return <span className="muted small no-plan">{t('noPlanRebuild')}</span>;
   if (plans.error) return <button className="link-btn" onClick={plans.reload}>{t('plansUnavailable')}</button>;
   if (!plans.data) return <span className="small">{t('loading')}</span>;
   const findings = byUpgrade.get(upgradeKey(u)) ?? [];

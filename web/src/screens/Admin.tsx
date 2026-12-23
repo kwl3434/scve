@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { api } from '../api';
 import { LANGS, LANG_NAMES, isLang, useI18n, type MessageKey } from '../i18n';
-import { useApi } from '../hooks';
+import { useApi, type Loaded } from '../hooks';
 import { useRole, useSession, useToast } from '../context';
 import { canAdminister } from '../permissions';
 import { navigate, pathFor } from '../router';
@@ -9,6 +9,7 @@ import { errorText, formatBytes, formatUtc, parseTime } from '../format';
 import { ROLE_KEYS, SCOPE_KEYS, TARGET_KIND_KEYS, TOKEN_KIND_KEYS, UPDATE_STATUS_KEYS } from '../keys';
 import { hostLabel, useHosts } from '../lookups';
 import type {
+  Discovery,
   Issued,
   Lang,
   NotificationTarget,
@@ -938,6 +939,54 @@ const POLICY_FIELDS: { key: keyof Policy; label: MessageKey; step: string; min: 
   { key: 'normal_hours', label: 'fieldNormalHours', step: '1', min: 1, max: 876000 },
 ];
 
+/** Libraries and containers are only looked for when an administrator asks. */
+function DiscoveryCard({ settings, writable }: { settings: Loaded<Settings>; writable: boolean }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const id = useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const now = settings.data?.discovery;
+  if (!now) return null;
+  const change = async (next: Partial<Discovery>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.patch<Settings>('/settings', { discovery: { ...now, ...next } });
+      toast.show(t('toastDiscoverySaved'));
+      settings.reload();
+    } catch (err) {
+      setError(errorText(err, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="target-card" aria-labelledby={`${id}-title`}>
+      <div>
+        <h2 className="card-title" id={`${id}-title`}>{t('discoveryTitle')}</h2>
+        <p className="card-subtitle">{t('discoveryBody')}</p>
+      </div>
+      {(['libraries', 'containers'] as const).map((key) => (
+        <div key={key}>
+          <label className="check-item">
+            <input
+              type="checkbox"
+              checked={now[key]}
+              disabled={!writable || busy}
+              aria-describedby={`${id}-${key}`}
+              onChange={(e) => change({ [key]: e.target.checked })}
+            />
+            <span>{t(key === 'libraries' ? 'discoverLibraries' : 'discoverContainers')}</span>
+          </label>
+          <p className="form-hint" id={`${id}-${key}`}>{t(key === 'libraries' ? 'discoverLibrariesHint' : 'discoverContainersHint')}</p>
+        </div>
+      ))}
+      <FormError message={error} />
+    </section>
+  );
+}
+
 function PolicyTab({ writable }: { writable: boolean }) {
   const { t } = useI18n();
   const toast = useToast();
@@ -995,6 +1044,7 @@ function PolicyTab({ writable }: { writable: boolean }) {
     <div className="card-body">
       {settings.error ? <ErrorState error={settings.error} onRetry={settings.reload} /> : null}
       {settings.loading && !settings.data ? <Loading /> : null}
+      <DiscoveryCard settings={settings} writable={writable} />
       {settings.data && values ? (
         <form className="modal-body-form" onSubmit={submit} noValidate>
           <div>

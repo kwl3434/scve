@@ -13,6 +13,7 @@ export const FIX_KEYS: Record<Fix, MessageKey> = {
   'fixable-internal': 'fixInternal',
   'fixable-external': 'fixExternal',
   'needs-import': 'fixImport',
+  'needs-rebuild': 'fixRebuild',
   'no-fix': 'fixNone',
 };
 

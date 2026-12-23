@@ -19,13 +19,15 @@ export function DataNotice({ vulndb }: { vulndb: Loaded<VulnDB> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const waiting = vulndb.data?.waiting ?? [];
-  if (waiting.length === 0) return null;
+  const missing = vulndb.data?.missing ?? [];
+  if (waiting.length === 0 && missing.length === 0) return null;
 
   const status = vulndb.data?.update_status;
   const running = status === 'queued' || status === 'running';
   const names = waiting.slice(0, SHOWN).map((w) => w.hostname).join(', ');
   const hosts = waiting.length > SHOWN ? t('waitingMore', { hosts: names, n: waiting.length - SHOWN }) : names;
-  const ecosystems = [...new Set(waiting.map((w) => w.ecosystem))];
+  const needed = [...new Set(waiting.map((w) => w.ecosystem))];
+  const ecosystems = [...new Set([...needed, ...missing])];
 
   const download = async () => {
     setBusy(true);
@@ -46,8 +48,18 @@ export function DataNotice({ vulndb }: { vulndb: Loaded<VulnDB> }) {
       <div className="banner-text">
         <Icon name={running ? 'clock' : 'alert'} size={15} />
         <div>
-          <strong>{t('waitingTitle', { hosts })}</strong>
-          <p>{t('waitingBody', { ecosystems: ecosystems.join(', ') })}</p>
+          {waiting.length > 0 ? (
+            <>
+              <strong>{t('waitingTitle', { hosts })}</strong>
+              <p>{t('waitingBody', { ecosystems: needed.join(', ') })}</p>
+            </>
+          ) : null}
+          {missing.length > 0 ? (
+            <>
+              <strong>{t('missingTitle')}</strong>
+              <p>{t('missingBody', { ecosystems: missing.join(', ') })}</p>
+            </>
+          ) : null}
           {running ? <p>{t('waitingRunning')}</p> : null}
           {status === 'failed' ? <p>{t('waitingFailed')}</p> : null}
           {admin ? null : <p>{t('waitingAskAdmin')}</p>}

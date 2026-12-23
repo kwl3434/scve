@@ -58,6 +58,13 @@ export function UpgradeRow({
             <span>
               {t('ecosystemLabel')} <strong className="mono">{u.ecosystem}</strong>
             </span>
+            {u.place && u.where?.length ? (
+              <span>
+                {t(u.place === 'container' ? 'inContainer' : 'inApplication')}{' '}
+                <strong className="mono break">{u.where.slice(0, 3).join(', ')}</strong>
+                {u.where.length > 3 ? ` +${u.where.length - 3}` : ''}
+              </span>
+            ) : null}
             {info && info.maxEpss > 0 ? <span>{t('highestEpss', { pct: epssPercent(info.maxEpss) })}</span> : null}
           </div>
         </div>

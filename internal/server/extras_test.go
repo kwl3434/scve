@@ -159,6 +159,36 @@ func TestExtraDataMissing(t *testing.T) {
 	}
 }
 
+// One file holds all releases of a distribution. Loading one of them must not
+// drop the others that hosts use.
+func TestImportKeepsOtherReleases(t *testing.T) {
+	e := newEnv(t)
+	admin := e.admin()
+	cfg := e.enroll(admin, "")
+	p := toPayload(t, payloadMap(t, debian12, midDeb, "deb-1.example.test"))
+	if err := e.trySend(cfg, p); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	record := func(id, release string) string {
+		return fmt.Sprintf(`{"id":%q,"modified":"2026-12-01T00:00:00Z","affected":[{"package":{"ecosystem":%q,"name":"zlib"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}]}]}`, id, release)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "osv"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(dir, "all.zip")
+	writeZipFile(t, name, map[string]string{"1.json": record("A", "Debian:12"), "2.json": record("B", "Debian:13")})
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin.want("POST", "/vulndb/import?ecosystem=Debian:13", b, 202)
+	files := admin.getMap("/vulndb")["files"].(map[string]any)
+	if got := strs(files["osv/Debian.zip"].(map[string]any)["releases"]); !slices.Contains(got, "Debian:12") || !slices.Contains(got, "Debian:13") {
+		t.Errorf("releases after loading Debian:13: %v", got)
+	}
+}
+
 func TestExtrasAreChecked(t *testing.T) {
 	e := newEnv(t)
 	cfg := e.enroll(e.admin(), "")

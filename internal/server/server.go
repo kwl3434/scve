@@ -173,6 +173,7 @@ type request struct {
 	cookie                                  *http.Cookie
 	rematch, queued                         bool
 	afterCommit                             func()
+	importRequired                          []string
 	importEcosystems                        []string
 	auditDetail                             object
 	errorCode                               string

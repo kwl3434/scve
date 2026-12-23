@@ -570,6 +570,20 @@ sudo scve agent run --once
 sudo scve agent run --interval 6h
 ```
 
+### Libraries and containers in the manager
+
+Agents always report the packages of the operating system. An administrator can also let them look for libraries of applications and for running containers: **Administration → Policy → What agents look for**. Both are off at first.
+
+- **Agents follow with their next report**, within about six hours. `sudo systemctl restart scve-agent` makes one report at once.
+- **Load:** the first search for libraries on a large disk can take minutes and read a lot. Containers are read in seconds.
+- **Data:** libraries and containers need their own vulnerability data. The manager names what is missing at the top of the screen, with a button to load it.
+- **Where to see them:** in the same lists as other findings, marked with the application or image, and in the mails to owner teams. The page of a host lists its container images.
+- **Never patched:** these findings are marked *Update the app or image* and no plan is made for them. The owner of the application updates it and deploys it again; the findings are closed with the next report.
+- Findings of the same image or library list are calculated once, however many hosts run it.
+- Turning a switch off removes its findings.
+
+Agents and managers of different versions work together: a manager before 0.7 does not ask, and an agent before 0.7 does not look.
+
 ### Upgrade the manager and the agents
 
 Back up the manager's data directory, then upgrade the package:

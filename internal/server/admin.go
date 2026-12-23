@@ -242,6 +242,23 @@ func (s *Server) stageImport(r *http.Request) (string, int) {
 	return f.Name(), 0
 }
 
+// sameFiles adds the releases in use whose data shares a file with the
+// requested ones. Replacing the file would lose their data otherwise.
+func (q *request) sameFiles(ecos []string) []string {
+	file := func(eco string) string { f, _, _ := strings.Cut(eco, ":"); return f }
+	known := q.extraEcosystems("extra_ecosystems")
+	for _, h := range q.rows("SELECT DISTINCT ecosystem FROM hosts ORDER BY ecosystem") {
+		known = append(known, h["ecosystem"])
+	}
+	out := slices.Clone(ecos)
+	for _, eco := range known {
+		if !slices.Contains(out, eco) && slices.ContainsFunc(ecos, func(e string) bool { return file(e) == file(eco) }) {
+			out = append(out, eco)
+		}
+	}
+	return out
+}
+
 func (q *request) update() any {
 	ecos := q.URL.Query()["ecosystem"]
 	switch q.id {
@@ -279,6 +296,7 @@ func (q *request) update() any {
 		if q.one("SELECT value FROM settings WHERE key='pending_update'") != nil {
 			fail(409)
 		}
+		ecos = q.sameFiles(ecos)
 		q.set("pending_update", jsonText(ecos))
 		q.set("update_status", "queued")
 		q.rematch = true
@@ -290,7 +308,8 @@ func (q *request) update() any {
 		if len(ecos) == 0 {
 			fail(400)
 		}
-		q.importEcosystems = ecos
+		q.importRequired = ecos
+		q.importEcosystems = q.sameFiles(ecos)
 	default:
 		fail(404)
 	}
@@ -301,7 +320,13 @@ func (q *request) update() any {
 // M1 validates and replaces the archive outside the SQLite transaction. Once
 // it succeeds, record and schedule the change even if the client disconnected.
 func (q *request) importArchive(path string) error {
-	importErr := q.feeds.Import(path, q.importEcosystems)
+	var optional []string
+	for _, eco := range q.importEcosystems {
+		if !slices.Contains(q.importRequired, eco) {
+			optional = append(optional, eco)
+		}
+	}
+	importErr := q.feeds.Import(path, q.importEcosystems, optional...)
 	err := q.transaction(q.ctx, func(done *request) {
 		if importErr != nil {
 			done.audit(q.actor, q.via, "import-failed", q.path)

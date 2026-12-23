@@ -368,7 +368,9 @@ func (s Store) write(names map[string][]string, optional []string, fill func(*st
 	return err
 }
 
-func (s Store) Import(path string, ecosystems []string) error {
+// Import reads the data of the ecosystems from an archive or a folder. The
+// optional ones among them may have no records.
+func (s Store) Import(path string, ecosystems []string, optional ...string) error {
 	names, err := buckets(ecosystems)
 	if err != nil {
 		return err
@@ -377,7 +379,7 @@ func (s Store) Import(path string, ecosystems []string) error {
 	if err != nil {
 		return err
 	}
-	return s.write(names, nil, func(t *stage) error {
+	return s.write(names, optional, func(t *stage) error {
 		accept := func(name string) bool {
 			return name == "kev.json" || name == "epss.csv" || names[name] != nil
 		}

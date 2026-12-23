@@ -67,6 +67,7 @@ paths:
         - {"in": "query", "name": "host", "schema": {"type": "string"}}
         - {"in": "query", "name": "cve", "schema": {"type": "string"}}
         - {"in": "query", "name": "team", "schema": {"type": "string"}}
+        - {"in": "query", "name": "place", "description": "os: packages of the host; library or container: found by discovery", "schema": {"type": "string", "enum": ["os", "library", "container"]}}
         - {"in": "query", "name": "page", "schema": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 1}}
         - {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}}
       responses:
@@ -91,6 +92,7 @@ paths:
         - {"in": "query", "name": "host", "schema": {"type": "string"}}
         - {"in": "query", "name": "cve", "schema": {"type": "string"}}
         - {"in": "query", "name": "team", "schema": {"type": "string"}}
+        - {"in": "query", "name": "place", "description": "os: packages of the host; library or container: found by discovery", "schema": {"type": "string", "enum": ["os", "library", "container"]}}
       responses:
         '200':
           description: "Export filtered findings as CSV"
@@ -106,6 +108,7 @@ paths:
         - {"in": "query", "name": "host", "schema": {"type": "string"}}
         - {"in": "query", "name": "cve", "schema": {"type": "string"}}
         - {"in": "query", "name": "team", "schema": {"type": "string"}}
+        - {"in": "query", "name": "place", "description": "os: packages of the host; library or container: found by discovery", "schema": {"type": "string", "enum": ["os", "library", "container"]}}
       responses:
         '200':
           description: "Export all filtered findings"
@@ -244,7 +247,7 @@ paths:
   /vulndb/update:
     post:
       summary: "Update feeds and queue matching as administrator"
-      description: Supply ecosystem values in the query or JSON body. The default uses the ecosystems of all enrolled and waiting hosts. Poll settings for update_status.
+      description: Supply ecosystem values in the query or JSON body. The default uses the ecosystems of all enrolled and waiting hosts and of their containers and libraries. Releases in use that share a file with a requested one are loaded too. Poll settings for update_status.
       security: [{"cookie": [], "csrf": []}]
       parameters:
         - {"in": "query", "name": "ecosystem", "schema": {"type": "array", "items": {"type": "string"}}, "explode": true, "style": "form"}
@@ -458,6 +461,17 @@ paths:
           description: "Match a gzip inventory up to 32 MiB decoded"
           content:
             application/json: {"schema": {"type": "object", "properties": {"host_id": {"type": "integer"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent/settings:
+    get:
+      summary: "What this agent looks for (agent token)"
+      description: Managers before 0.7 answer 403. Agents then send neither libraries nor containers.
+      security: [{"bearer": []}]
+      responses:
+        '200':
+          description: "What this agent looks for"
+          content:
+            application/json: {"schema": {"type": "object", "properties": {"discovery": {"$ref": "#/components/schemas/Discovery"}}}}
         default: {"$ref": "#/components/responses/Error"}
   /agent/jobs:
     get:
@@ -691,6 +705,10 @@ components:
               size: {type: integer}
               sha256: {type: string}
         update_status: {type: string, enum: ["", queued, running, complete, failed]}
+        missing:
+          description: Ecosystems that containers and libraries need and that have no data. Omitted for remediators.
+          type: array
+          items: {type: string}
         waiting:
           description: |
             Hosts whose inventory was refused in the last minutes because
@@ -915,9 +933,42 @@ components:
         from: {"type": "string"}
         to: {"type": "string"}
       required: ["kind", "lang"]
+    Discovery:
+      type: object
+      description: What agents look for besides the packages of the operating system. Both are off by default.
+      properties:
+        libraries: {type: boolean}
+        containers: {type: boolean}
+    Library:
+      type: object
+      required: [ecosystem, name, version, location]
+      properties:
+        ecosystem: {type: string, enum: [PyPI, npm, Go, Maven]}
+        name: {type: string}
+        version: {type: string}
+        location: {type: string}
+    Image:
+      type: object
+      description: Running containers that share the same files.
+      required: [containers, os_id, version_id, pretty_name, packages]
+      properties:
+        containers:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [id]
+            properties: {id: {type: string}, name: {type: string}, image: {type: string}, pod: {type: string}}
+        os_id: {type: string}
+        version_id: {type: string}
+        pretty_name: {type: string}
+        packages: {type: array, items: {$ref: '#/components/schemas/Package'}}
+        libraries: {type: array, items: {$ref: '#/components/schemas/Library'}}
+        problem: {type: string, enum: [unsupported, unreadable]}
     Settings:
       type: "object"
       properties:
+        discovery: {"$ref": "#/components/schemas/Discovery"}
         policy:
           type: "object"
           properties:
@@ -1020,11 +1071,13 @@ components:
               source_version: {"type": "string"}
         patch: {"$ref": "#/components/schemas/PatchInfo"}
         auto_updates: {$ref: '#/components/schemas/AutoUpdates'}
+        libraries: {type: array, description: Omitted when not asked for or not readable, items: {$ref: '#/components/schemas/Library'}}
+        containers: {type: array, description: Omitted when not asked for or not readable, items: {$ref: '#/components/schemas/Image'}}
       required: ["schema", "host", "packages", "repos", "offers"]
     Result:
       allOf:
         - {"$ref": "#/components/schemas/Finding"}
-        - {"type": "object", "properties": {"cve_id": {"type": "string"}, "host_id": {"type": "integer"}, "ecosystem": {"type": "string"}, "status": {"type": "string", "enum": ["open", "fixed", "exception"]}, "first_seen": {"type": "string", "format": "date-time"}, "last_seen": {"type": "string", "format": "date-time"}, "fixed_at": {"type": "string", "format": "date-time"}}}
+        - {"type": "object", "properties": {"cve_id": {"type": "string"}, "host_id": {"type": "integer"}, "ecosystem": {"type": "string"}, "status": {"type": "string", "enum": ["open", "fixed", "exception"]}, "first_seen": {"type": "string", "format": "date-time"}, "last_seen": {"type": "string", "format": "date-time"}, "fixed_at": {"type": "string", "format": "date-time"}, "place": {"type": "string", "enum": ["library", "container"], "description": "Missing for a package of the host"}, "container": {"type": "string"}, "location": {"type": "string"}}}
     Upgrade:
       type: "object"
       properties:
@@ -1035,6 +1088,8 @@ components:
         priority: {"type": "string"}
         hosts: {"type": "array", "items": {"type": "integer"}}
         cves: {"type": "array", "items": {"type": "string"}}
+        place: {"type": "string", "enum": ["library", "container"]}
+        where: {"type": "array", "maxItems": 20, "items": {"type": "string"}, "description": "Applications or images"}
     Today:
       type: "object"
       properties:
