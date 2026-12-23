@@ -30,6 +30,9 @@ type Config struct {
 	// this file can turn it on: scve agent enroll --allow-patch or
 	// scve agent allow-patch on.
 	AllowPatch bool `json:"allow_patch"`
+	// AllowRestart is the second local switch on Windows, where an update
+	// needs a restart: scve agent allow-restart on.
+	AllowRestart bool `json:"allow_restart,omitempty"`
 }
 
 // PublicKey decodes the pinned server key; ok is false without a valid key.

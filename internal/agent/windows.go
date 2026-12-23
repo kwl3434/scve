@@ -2,12 +2,19 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"io"
+	"io/fs"
 	"log"
 	"os"
+	"path/filepath"
 
+	"github.com/kwl3434/scve/internal/auth"
 	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/patch"
 	"github.com/kwl3434/scve/internal/repo"
 	"github.com/kwl3434/scve/internal/winhost"
+	"github.com/kwl3434/scve/internal/winpatch"
 )
 
 // windowsInventory reports the build of the system and what Windows Update or
@@ -52,4 +59,42 @@ func windowsInventory(p Payload, o inventory.OS, pkgs []inventory.Package, searc
 		p.Offers = append(p.Offers, Offer{Name: offer.KB, Versions: []string{offer.Build(nil)}})
 	}
 	return p, nil
+}
+
+func windowsEngine(path string) *winpatch.Engine {
+	return &winpatch.Engine{
+		Host:   winhost.Local{},
+		Checks: &patch.Engine{Svc: winhost.Services{}, Probe: patch.NewProber()},
+		Dir:    filepath.Join(filepath.Dir(Path()), "updates"),
+		AllowRestart: func() bool {
+			c, err := Load(path)
+			return err == nil && c.AllowRestart
+		},
+	}
+}
+
+// WindowsChecks is the local file with checks, in the format of
+// /etc/scve/checks.json. Hooks are for Linux only.
+func WindowsChecks() string { return filepath.Join(filepath.Dir(Path()), "checks.json") }
+
+func windowsChecks() (patch.LocalConfig, error) {
+	path := WindowsChecks()
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return patch.LocalConfig{}, nil
+	}
+	if err != nil {
+		return patch.LocalConfig{}, err
+	}
+	defer f.Close()
+	for _, p := range []string{filepath.Dir(path), path} {
+		if err := auth.TrustedOwner(p); err != nil {
+			return patch.LocalConfig{}, err
+		}
+	}
+	c, err := patch.ParseLocalConfig(io.LimitReader(f, 1<<20))
+	if err == nil && len(c.Hooks.PrePatch)+len(c.Hooks.PostRollback) > 0 {
+		return patch.LocalConfig{}, errors.New("hooks are not supported on Windows")
+	}
+	return c, err
 }

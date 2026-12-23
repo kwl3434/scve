@@ -265,6 +265,17 @@ func withRecorded(inv agent.Payload, rec []jobsig.Target) agent.Payload {
 		return version
 	}
 	pkgs := slices.Clone(inv.Packages)
+	if windowsHost(eco) {
+		for _, t := range rec {
+			for i := range pkgs {
+				if newer(eco, t.Version, pkgs[i].Version) {
+					pkgs[i].Version, pkgs[i].SourceVersion = t.Version, t.Version
+				}
+			}
+		}
+		inv.Packages = pkgs
+		return inv
+	}
 	for _, t := range rec {
 		same := func(p agent.Package) bool { return p.Name == t.Name && p.Arch == t.Arch }
 		if sideBySide(t.Name) {
@@ -414,6 +425,13 @@ func (q *request) match(id int64, p agent.Payload) bool {
 	available := func(f finding) string { return repo.Availability(f.Finding, eco, idx) }
 	if windows {
 		offered, location := windowsOffers(p, db.UpdateBuilds(eco))
+		// Later decisions read the builds from the stored inventory.
+		for i, o := range p.Offers {
+			if i < len(offered) {
+				p.Offers[i] = agent.Offer{Repo: o.Repo, Name: o.Name, Versions: []string{offered[i]}}
+			}
+		}
+		q.exec("UPDATE hosts SET last_inventory=? WHERE id=?", jsonText(p), id)
 		available = func(f finding) string { return winhost.Availability(f.Finding, eco, offered, location) }
 	}
 	prepare := func(f finding) (finding, row) {

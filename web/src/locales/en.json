@@ -739,5 +739,13 @@
   "discoverLibrariesHint": "Agents search the files of each host every six hours. The first search of a large disk can take minutes and read a lot.",
   "discoverContainers": "Running containers",
   "discoverContainersHint": "Agents read containers from outside, for Docker, Podman, containerd and CRI-O. With both options on, libraries inside containers are found too.",
-  "toastDiscoverySaved": "Saved. Agents follow with their next report, within about six hours."
+  "toastDiscoverySaved": "Saved. Agents follow with their next report, within about six hours.",
+  "patch.state.restart-pending": "Restarting Windows",
+  "patch.state.rollback-restart-pending": "Restarting Windows after removing the update",
+  "patch.win.restart-not-allowed": "This host may not be restarted. Run scve agent allow-restart on as administrator to allow it.",
+  "patch.win.restart-pending": "Windows is already waiting for a restart. Restart it first, so that a problem can be told apart.",
+  "patch.win.search": "The Windows Update Agent cannot search: {0}",
+  "patch.win.build": "The build {0} does not fit the update to {1}.",
+  "patch.win.not-restarted": "Windows did not restart. A person must look at the host.",
+  "patch.win.remove-failed": "The update could not be removed: {0}. Restore the host from a snapshot or backup if needed."
 }

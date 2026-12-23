@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/kwl3434/scve/internal/auth"
 	"github.com/kwl3434/scve/internal/handover"
 	"github.com/kwl3434/scve/internal/patch"
+	"github.com/kwl3434/scve/internal/winpatch"
 )
 
 func Path() string {
@@ -199,6 +201,14 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 		inventoried = err == nil
 		return err
 	}
+	var win *winpatch.Engine
+	if opt.Engine == nil && runtime.GOOS == "windows" && opt.Collector == nil {
+		win = windowsEngine(path)
+		opt.Engine, opt.EngineName, opt.Recover = win, "windows", win.Recover
+		if opt.LoadLocal == nil {
+			loadLocal = windowsChecks
+		}
+	}
 	if opt.Engine != nil || runtime.GOOS == "linux" {
 		// A broken local checks file must not stop inventory: log it, keep an
 		// empty/previous config and refuse jobs with patch.invalidConfig.
@@ -230,6 +240,13 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 			}
 		}
 		jobs.configPath, jobs.loadLocal = path, loadLocal
+		if win != nil {
+			win.Progress = func(ctx context.Context, tx patch.Tx) {
+				if id, ok := strings.CutPrefix(tx.Request.Origin, "job:"); ok {
+					jobs.reportTx(ctx, id, tx)
+				}
+			}
+		}
 		jobs.afterFinal = sendInventory
 		jobs.journal = jobs.Engine
 		if eng != nil {
@@ -361,6 +378,16 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 			return err
 		}
 	}
+}
+
+// SetAllowRestart changes the switch that lets scve restart a Windows host.
+func SetAllowRestart(path string, on bool) error {
+	c, err := Load(path)
+	if err != nil {
+		return err
+	}
+	c.AllowRestart = on
+	return Save(path, c)
 }
 
 // SetAllowPatch changes the local allow_patch switch in agent.json. Only

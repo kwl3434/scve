@@ -37,6 +37,9 @@ const (
 // default of 5 minutes, written out because a job always names its soak.
 const defaultSoak = "5m"
 
+// windowsTime is added for the download, the installation and two restarts.
+const windowsTime = 6 * time.Hour
+
 // reasonNotEnabled marks hosts that cannot take jobs (allow_patch false,
 // engine none, or agent older than M3b).
 const reasonNotEnabled = "patch.reason.notEnabled"
@@ -74,6 +77,8 @@ type hostNeed struct {
 	targets  []jobsig.Target
 	external bool
 }
+
+func windowsHost(eco string) bool { return strings.HasPrefix(eco, "Windows:") }
 
 func rpmFamily(eco string) bool {
 	f, _, _ := strings.Cut(eco, ":")
@@ -147,6 +152,9 @@ func (q *request) desired(pol rollout.Policy) map[planKey]*need {
 		if q.needlessJob(installed, f, r["rec"] == "1") {
 			continue
 		}
+		if windowsHost(f.Eco) && f.Fix != "fixable-internal" && f.Fix != "fixable-external" {
+			continue // Windows Update does not offer the fix to this host
+		}
 		k := planKey{r["grp"], f.Eco, cmp.Or(f.Source, f.Package)}
 		n := out[k]
 		if n == nil {
@@ -187,7 +195,8 @@ func (q *request) desired(pol rollout.Policy) map[planKey]*need {
 			if priorityRank[h.priority] > priorityRank[n.priority] {
 				n.priority = h.priority
 			}
-			n.human = n.human || pol.Mode(k.group, h.priority) == rollout.ModeApproval
+			// An update restarts Windows and cannot always be removed.
+			n.human = n.human || pol.Mode(k.group, h.priority) == rollout.ModeApproval || windowsHost(k.eco)
 			for _, f := range h.findings {
 				if newer(k.eco, f.FixedVersion, n.target) {
 					n.target = f.FixedVersion
@@ -704,9 +713,49 @@ func (q *request) resolveTargets(host int64, eco string, h *hostNeed, pol rollou
 	return len(h.targets) > 0
 }
 
+// windowsTargets picks one update: the lowest offered build with every fix, or
+// else the highest one that has any. Builds are filled in with the inventory.
+func windowsTargets(p agent.Payload, eco string, findings []match.Finding, external bool) []jobsig.Target {
+	for _, r := range p.Repos {
+		if r.Location != "internal" && !external {
+			return nil
+		}
+	}
+	need, lowest, now := "", "", ""
+	for _, f := range findings {
+		if newer(eco, f.FixedVersion, need) {
+			need = f.FixedVersion
+		}
+		if f.FixedVersion != "" && (lowest == "" || newer(eco, lowest, f.FixedVersion)) {
+			lowest = f.FixedVersion
+		}
+	}
+	for _, pk := range p.Packages {
+		now = pk.Version
+	}
+	var best jobsig.Target
+	for _, o := range p.Offers {
+		if len(o.Versions) == 0 || o.Versions[0] == "" || !newer(eco, o.Versions[0], now) || newer(eco, lowest, o.Versions[0]) {
+			continue
+		}
+		t := jobsig.Target{Name: o.Name, Arch: "amd64", Version: o.Versions[0]}
+		full, have := !newer(eco, need, t.Version), best.Version != "" && !newer(eco, need, best.Version)
+		if best.Version == "" || full && !have || full && have && newer(eco, best.Version, t.Version) || !full && !have && newer(eco, t.Version, best.Version) {
+			best = t
+		}
+	}
+	if best.Version == "" {
+		return nil
+	}
+	return []jobsig.Target{best}
+}
+
 // Use the engine's exact selection semantics, including common Debian
 // source versions, binary rebuilds, architecture and RPM epochs.
 func jobTargets(p agent.Payload, eco string, findings []match.Finding, external bool) []jobsig.Target {
+	if windowsHost(eco) {
+		return windowsTargets(p, eco, findings, external)
+	}
 	var installed []inventory.Package
 	for _, pk := range p.Packages {
 		installed = append(installed, inventory.Package{Name: pk.Name, Arch: pk.Arch, Version: pk.Version, SourceName: pk.Source, SourceVersion: pk.SourceVersion, Manager: pk.Manager})
@@ -759,9 +808,13 @@ func (q *request) sendJob(p row, host int64, n *need, pol rollout.Policy) (sent,
 	check(err)
 	issued := q.now.Truncate(time.Second)
 	external := n.hosts[host].external
+	limit := soak
+	if windowsHost(p["ecosystem"]) {
+		limit += windowsTime
+	}
 	job := jobsig.Job{
 		Schema: jobsig.Schema, ID: id, MachineID: h["machine_id"], Plan: number(p["id"]),
-		IssuedAt: issued, NotAfter: jobsig.NotAfterFor(issued, soak),
+		IssuedAt: issued, NotAfter: jobsig.NotAfterFor(issued, limit),
 		Targets: n.hosts[host].targets,
 		Sources: jobsig.Sources{InternalOnly: !external, AllowExternal: external},
 		Checks:  pol.ChecksFor(p["group_name"]), Soak: soakText,

@@ -95,7 +95,7 @@ type PatchInfo struct {
 }
 
 // Engines lists the values PatchInfo.Engine may take.
-var Engines = []string{"apt", "dnf", "yum", "none"}
+var Engines = []string{"apt", "dnf", "yum", "windows", "none"}
 
 func Inventory(c Collector) (Payload, error) {
 	p := Payload{Schema: "scve.inventory/v1", Packages: []Package{}, Repos: []repo.Repo{}, Offers: []Offer{}}

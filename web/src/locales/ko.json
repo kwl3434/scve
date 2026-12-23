@@ -739,5 +739,13 @@
   "discoverLibrariesHint": "에이전트가 6시간마다 서버의 파일을 찾아봅니다. 큰 디스크는 처음에 몇 분 걸리고 디스크를 많이 읽을 수 있습니다.",
   "discoverContainers": "실행 중인 컨테이너",
   "discoverContainersHint": "Docker, Podman, containerd, CRI-O 컨테이너를 밖에서 읽습니다. 둘 다 켜면 컨테이너 안의 라이브러리도 찾습니다.",
-  "toastDiscoverySaved": "저장했습니다. 에이전트가 다음 보고부터 따르며, 최대 6시간쯤 걸립니다."
+  "toastDiscoverySaved": "저장했습니다. 에이전트가 다음 보고부터 따르며, 최대 6시간쯤 걸립니다.",
+  "patch.state.restart-pending": "Windows 재부팅",
+  "patch.state.rollback-restart-pending": "업데이트 제거 후 Windows 재부팅",
+  "patch.win.restart-not-allowed": "이 서버는 재부팅이 허용되지 않았습니다. 허용하려면 관리자 권한으로 scve agent allow-restart on을 실행하세요.",
+  "patch.win.restart-pending": "Windows가 이미 재부팅을 기다리고 있습니다. 문제의 원인을 구분할 수 있게 먼저 재부팅하세요.",
+  "patch.win.search": "Windows Update 에이전트가 검색하지 못했습니다: {0}",
+  "patch.win.build": "현재 빌드 {0}에는 {1} 업데이트가 맞지 않습니다.",
+  "patch.win.not-restarted": "Windows가 재부팅되지 않았습니다. 사람이 서버를 확인해야 합니다.",
+  "patch.win.remove-failed": "업데이트를 제거하지 못했습니다: {0}. 필요하면 스냅숏이나 백업으로 복구하세요."
 }

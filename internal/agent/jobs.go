@@ -57,7 +57,12 @@ type Engine interface {
 var _ Engine = (*patch.Engine)(nil)
 
 // SeenPath is the agent's replay list of job ids.
-func SeenPath() string { return filepath.Join(patch.DefaultStateDir, "jobs-seen.json") }
+func SeenPath() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(filepath.Dir(Path()), "jobs-seen.json")
+	}
+	return filepath.Join(patch.DefaultStateDir, "jobs-seen.json")
+}
 
 // Jobs runs the jobs of one host, one at a time.
 type Jobs struct {
@@ -145,7 +150,8 @@ func (j *Jobs) Status() *PatchInfo {
 	if _, ok := j.Config.PublicKey(); ok && j.Engine != nil && slices.Contains(Engines, j.EngineName) {
 		engine = j.EngineName
 	}
-	return &PatchInfo{AllowPatch: j.Config.AllowPatch, Stateful: j.Local.Stateful, Engine: engine}
+	allow := j.Config.AllowPatch && (engine != "windows" || j.Config.AllowRestart)
+	return &PatchInfo{AllowPatch: allow, Stateful: j.Local.Stateful, Engine: engine}
 }
 
 // Poll fetches this host's jobs and runs the acceptable ones, oldest first and
