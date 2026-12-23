@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kwl3434/scve/internal/patch"
 )
 
 // States of a deployment. The final ones are those of internal/patch.
@@ -478,16 +480,7 @@ func (e *Engine) save(tx *Tx) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(e.Dir, ".tx-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(b)
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), e.file(tx.ID))
+	return patch.WriteFile(e.file(tx.ID), b)
 }
 
 func (e *Engine) step(tx *Tx, state, key string, params ...string) error {
@@ -510,9 +503,9 @@ func (e *Engine) end(tx *Tx, state string, cause error) error {
 	return e.step(tx, state, tx.Reason, tx.Params...)
 }
 
-// patch changes the image of one container, only if the workload is still as
+// change sets the image of one container, only if the workload is still as
 // scve last saw it.
-func (e *Engine) patch(ctx context.Context, tx *Tx, image, template string, restart bool) (*workload, error) {
+func (e *Engine) change(ctx context.Context, tx *Tx, image, template string, restart bool) (*workload, error) {
 	r := tx.Request
 	w, err := e.get(ctx, r)
 	if err != nil {
@@ -649,7 +642,7 @@ func (e *Engine) Deploy(ctx context.Context, r Request) (*Tx, error) {
 	if err != nil {
 		return tx, e.end(tx, StateRefused, err)
 	}
-	w, err := e.patch(ctx, tx, tx.After, tx.Template, r.Image == "")
+	w, err := e.change(ctx, tx, tx.After, tx.Template, r.Image == "")
 	if err != nil {
 		return tx, e.end(tx, StateRefused, err)
 	}
@@ -701,7 +694,7 @@ func (e *Engine) restore(tx *Tx, cause error) error {
 	if err != nil {
 		return e.end(tx, StateRollbackFailed, err)
 	}
-	w, err := e.patch(ctx, tx, tx.target(), tx.Template, false)
+	w, err := e.change(ctx, tx, tx.target(), tx.Template, false)
 	if err != nil {
 		return e.end(tx, StateRollbackFailed, err)
 	}
