@@ -1,7 +1,7 @@
 {
   "plan.note.autoUpdates": "다른 자동 업데이트 도구가 scve와 별개로 패키지를 변경할 수 있습니다.",
   "autoUpdates": "자동 업데이트 도구(%s)가 scve와 별개로 패키지를 변경할 수 있습니다.",
-  "usage": "사용법\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--containers] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [같은 선택 조건] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
+  "usage": "사용법\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--containers] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve agent install-service | remove-service   (Windows)\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [같은 선택 조건] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
   "patch.state.restarting-after-rollback": "복구 후 서비스 재시작 중",
   "patch.state.checking-after-rollback": "복구 후 상태 확인 중",
   "patch.state.hook-after-rollback": "복구 후 스크립트 실행 중",
@@ -223,5 +223,9 @@
   "containerError": "실행 중인 프로세스를 확인할 수 없습니다. 컨테이너는 리눅스에서만 찾을 수 있습니다.",
   "windowsSearch": "Windows Update에 물어볼 수 없어 받을 수 있는 수정판을 알 수 없습니다: %s",
   "windowsReboot": "이 서버는 이미 재부팅을 기다리고 있습니다.",
-  "windowsUpdate": "%s(빌드 %s)로 %d건이 해결됩니다."
+  "windowsUpdate": "%s(빌드 %s)로 %d건이 해결됩니다.",
+  "serviceWindows": "Windows용 명령입니다. 리눅스에서는 sudo systemctl enable --now scve-agent를 사용하세요.",
+  "serviceInstalled": "scve-agent 서비스가 실행 중이며 Windows와 함께 시작됩니다.",
+  "serviceRemoved": "scve-agent 서비스를 제거했습니다.",
+  "serviceFailed": "서비스를 바꾸지 못했습니다: %v. 관리자 권한으로 실행하세요."
 }

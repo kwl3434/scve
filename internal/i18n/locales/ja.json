@@ -1,7 +1,7 @@
 {
   "plan.note.autoUpdates": "自動更新ツールが scve とは別にパッケージを変更する可能性があります。",
   "autoUpdates": "自動更新ツール（%s）が scve とは別にパッケージを変更する可能性があります。",
-  "usage": "使い方\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--containers] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [同じ選択条件] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
+  "usage": "使い方\n  scve scan [--root DIR] [--rpm-list FILE | --sbom FILE] [--data DIR] [--internal-suffix S]... [--libraries] [--containers] [--json] [--out FILE] [--lang L]\n  scve db update [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db import PATH [--data DIR] [--ecosystem E]... [--libraries] [--containers]\n  scve db status [--data DIR]\n  scve doctor [--root DIR] [--data DIR] [--offline] [--lang L]\n  scve version\n  scve serve [--listen :8443] [--data DIR] [--tls-cert F --tls-key F] [--public-url URL]\n  scve serve init-admin [--data DIR]\n  scve agent enroll --server URL --token TOKEN [--fingerprint SHA256] [--group G] [--allow-patch]\n  scve agent run [--once] [--interval 6h]\n  scve agent status\n  scve agent allow-patch on|off\n  scve agent install-service | remove-service   (Windows)\n  scve fix --plan [--cve ID]... [--package NAME]... [--priority urgent|high|normal] [--internal-only | --allow-external] [--json]\n  scve fix [--yes] [同じ選択条件] [--soak 5m] [--stateful] [--no-rollback]\n  scve rollback TX-ID | --last [--yes]\n  scve tx list [--json]\n  scve tx show TX-ID [--json]",
   "patch.state.restarting-after-rollback": "復元後のサービス再起動中",
   "patch.state.checking-after-rollback": "復元後の状態確認中",
   "patch.state.hook-after-rollback": "復元後のスクリプト実行中",
@@ -223,5 +223,9 @@
   "containerError": "実行中のプロセスを確認できません。コンテナはLinuxでのみ検出できます。",
   "windowsSearch": "Windows Updateに問い合わせできないため、提供されている修正は不明です: %s",
   "windowsReboot": "このホストはすでに再起動待ちです。",
-  "windowsUpdate": "%s（ビルド %s）で%d件が解決します。"
+  "windowsUpdate": "%s（ビルド %s）で%d件が解決します。",
+  "serviceWindows": "Windows用のコマンドです。Linuxではsudo systemctl enable --now scve-agentを使ってください。",
+  "serviceInstalled": "scve-agentサービスは実行中で、Windowsと一緒に起動します。",
+  "serviceRemoved": "scve-agentサービスを削除しました。",
+  "serviceFailed": "サービスを変更できませんでした: %v。管理者として実行してください。"
 }
