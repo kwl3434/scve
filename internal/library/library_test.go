@@ -146,16 +146,23 @@ func TestGoProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
-	write(t, root, "usr/local/bin/tool", exe)
-	if err := os.Chmod(filepath.Join(root, "usr/local/bin/tool"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	_, got := scan(t, root)
-	if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "/usr/local/bin/tool Go ") || !slices.ContainsFunc(got, func(s string) bool {
-		return strings.Contains(s, " stdlib "+strings.TrimPrefix(runtime.Version(), "go"))
-	}) {
-		t.Errorf("%s: got %v", runtime.Version(), got)
+	// Some programs are shipped without section names (e_shoff, e_shnum and
+	// e_shstrndx of the ELF header are zero).
+	bare := slices.Clone(exe)
+	clear(bare[0x28:0x30])
+	clear(bare[0x3c:0x40])
+	for name, data := range map[string][]byte{"tool": exe, "tool-1.2": exe, "tool.linux-amd64": exe, "bare": bare} {
+		root := t.TempDir()
+		write(t, root, "usr/local/bin/"+name, data)
+		if err := os.Chmod(filepath.Join(root, "usr/local/bin", name), 0755); err != nil {
+			t.Fatal(err)
+		}
+		_, got := scan(t, root)
+		if !slices.ContainsFunc(got, func(s string) bool {
+			return strings.HasPrefix(s, "/usr/local/bin/"+name+" Go stdlib "+strings.TrimPrefix(runtime.Version(), "go"))
+		}) {
+			t.Errorf("%s, %s: got %v", name, runtime.Version(), got)
+		}
 	}
 }
 
