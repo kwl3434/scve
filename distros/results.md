@@ -1,6 +1,6 @@
 # Distribution test results
 
-Updated 2026-12-23 09:21 UTC, commit `4e71a66`, [test run](https://github.com/kwl3434/scve/actions/runs/51291319526).
+Updated 2026-12-23 09:37 UTC, commit `2e5fe4c`, [test run](https://github.com/kwl3434/scve/actions/runs/51292386993).
 
 | Release | nginx | Apache | OpenSSL | curl | Java | Node.js |
 |---|---|---|---|---|---|---|
