@@ -17,6 +17,7 @@ type Finding struct {
 	Fix              string    `json:"fix"`
 	Ecosystem        string    `json:"ecosystem,omitempty"` // of a language package; OS packages leave it out
 	Location         string    `json:"location,omitempty"`  // where a language package was found
+	Update           string    `json:"update,omitempty"`    // what installs the fix on Windows, such as KB5133464
 }
 type Policy struct {
 	HighEPSS                      float64

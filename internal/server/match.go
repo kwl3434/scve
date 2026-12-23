@@ -18,6 +18,7 @@ import (
 	"github.com/kwl3434/scve/internal/match"
 	"github.com/kwl3434/scve/internal/repo"
 	"github.com/kwl3434/scve/internal/risk"
+	"github.com/kwl3434/scve/internal/winhost"
 )
 
 type finding struct {
@@ -99,6 +100,9 @@ func (q *request) ingest() any {
 		allow_patch=?,stateful=?,engine=?,auto_updates=?,recorded='[]' WHERE id=?`,
 		h.Hostname, h.Pretty, eco, h.AgentVersion, stamp(q.now), jsonText(p), pi.AllowPatch, pi.Stateful, pi.Engine,
 		jsonText(p.AutoUpdates), id)
+	if p.RebootRequired != nil {
+		q.exec("UPDATE hosts SET reboot_required=? WHERE id=?", *p.RebootRequired, id)
+	}
 	q.exec("UPDATE plan_hosts SET awaiting_inventory=0 WHERE host_id=? AND awaiting_inventory<>0", id)
 	if !q.match(id, p) {
 		q.wait(h, eco)
@@ -331,6 +335,22 @@ func (q *request) stillMatching(p agent.Payload) (keys map[[2]string]bool, ok bo
 	return keys, true
 }
 
+// windowsOffers lists the builds that Windows Update offers a host, and
+// whether they come from the company or from Microsoft.
+func windowsOffers(p agent.Payload, builds map[string]string) (offered []string, location string) {
+	for _, r := range p.Repos {
+		location = r.Location
+	}
+	for _, o := range p.Offers {
+		b := builds[o.Name]
+		if b == "" && len(o.Versions) > 0 {
+			b = o.Versions[0]
+		}
+		offered = append(offered, b)
+	}
+	return offered, location
+}
+
 func inventoryPackages(list []agent.Package) []inventory.Package {
 	out := make([]inventory.Package, 0, len(list))
 	for _, v := range list {
@@ -342,7 +362,8 @@ func inventoryPackages(list []agent.Package) []inventory.Package {
 // match stores the findings of a host. It changes nothing and returns false
 // when the vulnerability data for the system of the host cannot be loaded.
 func (q *request) match(id int64, p agent.Payload) bool {
-	os := p.Host.OS()
+	h := p.Host
+	os := h.OS()
 	eco, _ := os.Ecosystem()
 	for _, v := range p.Packages {
 		if v.Name == "" || v.Version == "" {
@@ -351,7 +372,11 @@ func (q *request) match(id int64, p agent.Payload) bool {
 	}
 	pkgs := inventoryPackages(p.Packages)
 	names := inventory.PackageNames(pkgs)
-	idx := indexes(p, names)
+	windows := h.ID == "windows"
+	var idx []*repo.Index
+	if !windows {
+		idx = indexes(p, names)
+	}
 	db, kev, epss, err := q.feeds.LoadFor([]string{eco}, names)
 	if err != nil {
 		return false
@@ -386,6 +411,11 @@ func (q *request) match(id int64, p agent.Payload) bool {
 			except[x["cve_id"]] = true
 		}
 	}
+	available := func(f finding) string { return repo.Availability(f.Finding, eco, idx) }
+	if windows {
+		offered, location := windowsOffers(p, db.UpdateBuilds(eco))
+		available = func(f finding) string { return winhost.Availability(f.Finding, eco, offered, location) }
+	}
 	prepare := func(f finding) (finding, row) {
 		key := [3]string{f.place(), f.Package, f.ID}
 		r := old[key]
@@ -412,7 +442,7 @@ func (q *request) match(id int64, p agent.Payload) bool {
 		}
 		f.EPSS = epss[m.ID]
 		risk.Prioritize(&f.Finding, cvss, f.First, policy)
-		f.Fix = repo.Availability(f.Finding, eco, idx)
+		f.Fix = available(f)
 		q.save(f, r)
 	}
 	for _, f := range extra.findings {

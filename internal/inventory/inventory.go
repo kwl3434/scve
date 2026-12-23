@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kwl3434/scve/internal/rpmdb"
+	"github.com/kwl3434/scve/internal/vulndb"
 )
 
 type OS struct{ ID, IDLike, VersionID, VersionCodename, PrettyName string }
@@ -17,6 +18,9 @@ type OS struct{ ID, IDLike, VersionID, VersionCodename, PrettyName string }
 // Release suffixes follow https://ossf.github.io/osv-schema/.
 // Bucket names: https://storage.googleapis.com/osv-vulnerabilities/ecosystems.txt
 func (o OS) Ecosystem() (string, bool) {
+	if o.ID == "windows" {
+		return "Windows:" + o.VersionID, strings.HasPrefix(o.VersionID, "Server ")
+	}
 	major, minor, _ := strings.Cut(o.VersionID, ".")
 	n, err := strconv.Atoi(major)
 	if err != nil || n <= 0 {
@@ -90,6 +94,11 @@ func PackageNames(pkgs []Package) map[string]bool {
 		names[p.Name] = true
 		if p.SourceName != "" {
 			names[p.SourceName] = true
+		}
+		if p.Manager == "windows" {
+			for _, name := range vulndb.WindowsNames {
+				names[name] = true
+			}
 		}
 	}
 	return names

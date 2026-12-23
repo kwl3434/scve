@@ -179,6 +179,23 @@ func evaluate(v vulndb.Vuln, release string, t target) (hit bool, fix string, sc
 	return
 }
 
+// updateFor names the update that installs a fixed version.
+func updateFor(v vulndb.Vuln, release, name, fixed string) string {
+	for _, a := range v.Affected {
+		if a.Update == "" || a.Package.Ecosystem != release || a.Package.Name != name {
+			continue
+		}
+		for _, r := range a.Ranges {
+			for _, e := range r.Events {
+				if e.Fixed != "" && e.Fixed == fixed {
+					return a.Update
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func Match(osInfo inventory.OS, pkgs []inventory.Package, db *vulndb.DB, kev map[string]vulndb.KEV, epss map[string]float64) ([]Finding, error) {
 	eco, ok := osInfo.ImageEcosystem()
 	if !ok || db == nil {
@@ -195,7 +212,14 @@ func Match(osInfo inventory.OS, pkgs []inventory.Package, db *vulndb.DB, kev map
 	positions := map[[2]string]int{}
 	for _, p := range pkgs {
 		for _, release := range releases {
-			for _, t := range targets(osInfo.ID, p) {
+			ts := targets(osInfo.ID, p)
+			if osInfo.ID == "windows" {
+				ts = []target{{vulndb.WindowsPackage, p.Version}}
+				if db.IsHotpatch(release, p.Version) {
+					ts[0].name = vulndb.WindowsHotpatch
+				}
+			}
+			for _, t := range ts {
 				for _, v := range db.Lookup(release, t.name) {
 					hit, fix, score, err := evaluate(v, release, t)
 					if err != nil {
@@ -218,6 +242,9 @@ func Match(osInfo inventory.OS, pkgs []inventory.Package, db *vulndb.DB, kev map
 						}
 						if err := groups[i].merge(eco, v.ID, fix, score); err != nil {
 							return nil, err
+						}
+						if u := updateFor(v, release, t.name, groups[i].FixedVersion); u != "" {
+							groups[i].Update = u
 						}
 					}
 				}

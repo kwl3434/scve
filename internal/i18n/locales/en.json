@@ -134,8 +134,8 @@
   "cache": "Local repository indexes · %d",
   "status": "File  Updated (UTC)  Bytes  SHA-256",
   "saved": "Saved database files in %s.",
-  "osHint": "Check os-release under --root and use a supported Linux distribution.",
-  "unsupported": "Cannot identify a supported Linux release. Check the distribution and version in os-release or the SBOM.",
+  "osHint": "Check os-release under --root and use a supported Linux distribution, or Windows Server 2016 or later.",
+  "unsupported": "Cannot identify a supported system. scve supports Linux distributions named in the manual (check os-release or the SBOM) and Windows Server 2016 and later.",
   "rpmListHint": "Cannot read the RPM inventory. Use --rpm-list to specify a file with tab-separated package names, versions, architectures and source RPMs.",
   "ecoHint": "Could not identify a supported release. Specify the OSV ecosystem with --ecosystem for db update.",
   "inventoryHint": "Check --root, os-release and the dpkg status file. For RPM scans, supply --rpm-list.",
@@ -220,5 +220,8 @@
   "containerSystem": "scve does not know the packages of this system (%s).",
   "containerPackages": "This image has no operating system packages.",
   "containerRead": "The files of this container could not be read. Run as root.",
-  "containerError": "Cannot list the running processes. Containers can only be found on Linux."
+  "containerError": "Cannot list the running processes. Containers can only be found on Linux.",
+  "windowsSearch": "Windows Update could not be asked, so it is not known which fixes are offered: %s",
+  "windowsReboot": "A restart is already pending on this host.",
+  "windowsUpdate": "%s (build %s) fixes %d findings."
 }

@@ -134,8 +134,8 @@
   "cache": "ローカルに保存されたパッケージ一覧 %d 件",
   "status": "ファイル  更新日時 (UTC)  サイズ (バイト)  SHA-256",
   "saved": "脆弱性データを %s に保存しました。",
-  "osHint": "--root 配下の os-release と、対象の Linux がサポートされているかを確認してください。",
-  "unsupported": "対応する Linux のリリースを特定できません。os-release または SBOM に記載されたディストリビューション名とバージョンを確認してください。",
+  "osHint": "--rootの下のos-releaseを確認し、対応するLinuxディストリビューション、またはWindows Server 2016以降を使用してください。",
+  "unsupported": "対応しているシステムか確認できません。マニュアルにあるLinuxディストリビューション（os-releaseまたはSBOMを確認）とWindows Server 2016以降に対応しています。",
   "rpmListHint": "RPM 一覧を読み込めません。--root のパスを確認してください。--rpm-list で指定するファイルには、パッケージ名、バージョン、アーキテクチャ、ソース RPM をタブ区切りで記載してください。",
   "ecoHint": "対応するディストリビューションを特定できません。db update の --ecosystem で OSV のエコシステムを指定してください。",
   "inventoryHint": "--root のパス、os-release、dpkg の status ファイルを確認してください。RPM のスキャンには --rpm-list が必要です。",
@@ -220,5 +220,8 @@
   "containerSystem": "このシステム (%s) のパッケージには対応していません。",
   "containerPackages": "このイメージにはOSパッケージがありません。",
   "containerRead": "このコンテナのファイルを読み取れません。rootで実行してください。",
-  "containerError": "実行中のプロセスを確認できません。コンテナはLinuxでのみ検出できます。"
+  "containerError": "実行中のプロセスを確認できません。コンテナはLinuxでのみ検出できます。",
+  "windowsSearch": "Windows Updateに問い合わせできないため、提供されている修正は不明です: %s",
+  "windowsReboot": "このホストはすでに再起動待ちです。",
+  "windowsUpdate": "%s（ビルド %s）で%d件が解決します。"
 }

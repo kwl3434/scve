@@ -20,7 +20,7 @@ import (
 const AutoUpdatesUnknown = "unknown"
 
 // KnownAutoUpdaters lists the updater names an inventory may report.
-var KnownAutoUpdaters = []string{"unattended-upgrades", "apt-daily-upgrade.timer", "dnf-automatic.timer", "dnf-automatic-install.timer", "yum-cron"}
+var KnownAutoUpdaters = []string{"unattended-upgrades", "apt-daily-upgrade.timer", "dnf-automatic.timer", "dnf-automatic-install.timer", "yum-cron", "windows-update"}
 
 // DetectAutoUpdates checks only the host's package manager family. Mounted
 // roots must never query the system manager of the machine inspecting them.

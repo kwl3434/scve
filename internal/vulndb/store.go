@@ -78,7 +78,7 @@ func language(bucket string) bool {
 
 func supported(bucket string) bool {
 	switch bucket {
-	case "Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat", "Alpine":
+	case "Debian", "Ubuntu", "Rocky Linux", "AlmaLinux", "Red Hat", "Alpine", "Windows":
 		return true
 	}
 	return false
@@ -98,6 +98,14 @@ func buckets(ecosystems []string) (map[string][]string, error) {
 			return nil, fs.ErrInvalid
 		}
 		name := "osv/" + bucket + ".zip"
+		if bucket == "Windows" {
+			// One set of documents describes every release.
+			if !slices.Contains(windowsEcosystems(), eco) {
+				return nil, fs.ErrInvalid
+			}
+			out[name] = windowsEcosystems()
+			continue
+		}
 		if !slices.Contains(out[name], eco) {
 			out[name] = append(out[name], eco)
 		}
@@ -120,6 +128,11 @@ func (s Store) LoadFor(ecosystems []string, packages map[string]bool) (*DB, map[
 	names, err := buckets(ecosystems)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	for name := range names {
+		if name == "osv/Windows.zip" {
+			names[name] = slices.DeleteFunc(slices.Clone(ecosystems), func(eco string) bool { return !strings.HasPrefix(eco, "Windows:") })
+		}
 	}
 	root, err := os.OpenRoot(s.Dir)
 	if err != nil {
@@ -238,9 +251,12 @@ func (t *stage) save(name string, r io.Reader, z *zip.Reader) error {
 		for _, release := range all {
 			if found[release] {
 				releases = append(releases, release)
-			} else if !t.optional[release] {
+			} else if !t.optional[release] && !strings.HasPrefix(release, "Windows:") {
 				return fmt.Errorf("no OSV records for %s", release)
 			}
+		}
+		if len(releases) == 0 && name == "osv/Windows.zip" {
+			return fmt.Errorf("no records for Windows Server")
 		}
 		if len(releases) == 0 {
 			delete(t.pending, name)
@@ -488,6 +504,12 @@ func (s Store) Update(ctx context.Context, client *http.Client, ecosystems []str
 		}
 		for _, name := range slices.Sorted(maps.Keys(names)) {
 			bucket, _, _ := strings.Cut(names[name][0], ":")
+			if bucket == "Windows" {
+				if err := t.updateWindows(ctx, &c, name); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := fetch(name, OSVURL+url.PathEscape(bucket)+"/all.zip"); err != nil {
 				return err
 			}

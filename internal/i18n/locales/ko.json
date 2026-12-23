@@ -134,8 +134,8 @@
   "cache": "로컬 저장소 색인 %d개",
   "status": "파일  갱신 시각(UTC)  크기(바이트)  SHA-256",
   "saved": "취약점 자료를 %s 폴더에 저장했습니다.",
-  "osHint": "--root 아래의 os-release 파일에서 배포판 이름과 버전을 확인하세요.",
-  "unsupported": "지원하는 Linux 배포판을 찾지 못했습니다. os-release 파일이나 SBOM에 적힌 배포판 이름과 버전을 확인하세요.",
+  "osHint": "--root 아래의 os-release를 확인하고 지원하는 리눅스 배포판이나 Windows Server 2016 이상을 사용하세요.",
+  "unsupported": "지원하는 시스템인지 확인할 수 없습니다. 설명서에 있는 리눅스 배포판(os-release나 SBOM 확인)과 Windows Server 2016 이상을 지원합니다.",
   "rpmListHint": "RPM 목록을 읽지 못했습니다. 패키지 이름, 버전, 아키텍처, 소스 RPM을 탭으로 구분한 파일을 --rpm-list로 지정하세요.",
   "ecoHint": "지원하는 배포판을 확인하지 못했습니다. db update 실행 시 --ecosystem으로 OSV 배포판을 지정하세요.",
   "inventoryHint": "--root 경로와 os-release, dpkg 상태 파일을 확인하세요. RPM 검사에는 --rpm-list로 목록을 지정하세요.",
@@ -220,5 +220,8 @@
   "containerSystem": "이 시스템(%s)의 패키지는 scve가 지원하지 않습니다.",
   "containerPackages": "이 이미지에는 운영체제 패키지가 없습니다.",
   "containerRead": "이 컨테이너의 파일을 읽을 수 없습니다. root로 실행하세요.",
-  "containerError": "실행 중인 프로세스를 확인할 수 없습니다. 컨테이너는 리눅스에서만 찾을 수 있습니다."
+  "containerError": "실행 중인 프로세스를 확인할 수 없습니다. 컨테이너는 리눅스에서만 찾을 수 있습니다.",
+  "windowsSearch": "Windows Update에 물어볼 수 없어 받을 수 있는 수정판을 알 수 없습니다: %s",
+  "windowsReboot": "이 서버는 이미 재부팅을 기다리고 있습니다.",
+  "windowsUpdate": "%s(빌드 %s)로 %d건이 해결됩니다."
 }
