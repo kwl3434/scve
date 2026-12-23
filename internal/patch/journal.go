@@ -89,6 +89,10 @@ func makeDurable(dir string, flush func(string) error) error {
 	return flush(parent)
 }
 
+// WriteFile replaces a journal file of another engine as a whole. On Windows
+// it tries again while a virus scanner holds the file.
+func WriteFile(path string, data []byte) error { return writeAtomic(path, data, syncDir) }
+
 func writeAtomic(path string, data []byte, flush func(string) error) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".tx-*.tmp")

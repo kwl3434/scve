@@ -106,17 +106,7 @@ func (e *Engine) save(tx *Tx) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(e.Dir, ".tx-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(b)
-	err = errors.Join(err, f.Sync(), f.Close())
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), e.file(tx.ID))
+	return patch.WriteFile(e.file(tx.ID), b)
 }
 
 func (e *Engine) all() ([]Tx, error) {
