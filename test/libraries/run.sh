@@ -32,7 +32,33 @@ has("PyPI", "jinja2", "CVE-2024-22195", "/py/", fix="needs-rebuild")
 has("PyPI", "urllib3", "CVE-2023-43804", "/py/", fix="needs-rebuild")
 has("npm", "lodash", "CVE-2021-23337", "/node", fix="needs-rebuild")
 has("Maven", "org.apache.logging.log4j:log4j-core", "CVE-2021-44228", "/java/app.war", fix="needs-rebuild", kev=True, priority="urgent")
+for where, n in sorted(collections.Counter(f["location"] for f in found if f["ecosystem"] == "Go").items()):
+    print("Go", n, where)
 owned = [f for f in found if f["location"] == "/usr/lib/python3/dist-packages"]
 assert not owned, owned[:3]
 print("ok")
+PY
+# Every Go program outside the packages of the operating system must be known.
+python3 - "$work/report.json" <<'PY'
+import json, os, subprocess, sys
+notes = json.load(open(sys.argv[1]))
+known = {f["location"] for f in notes["library_findings"]}
+skip = ("/proc", "/sys", "/dev", "/run", "/snap", "/mnt", "/var/lib/docker", "/var/lib/containerd", "/var/lib/containers")
+for top, dirs, files in os.walk("/"):
+    dirs[:] = [d for d in dirs if os.path.join(top, d) not in skip and d not in (".cache", ".git", ".m2", ".npm", ".gradle") and not os.path.join(top, d).endswith("go/pkg/mod")]
+    for name in files:
+        ext = os.path.splitext(name)[1]
+        p = os.path.join(top, name)
+        if not ext or os.path.islink(p) or p in known:
+            continue
+        try:
+            st = os.stat(p)
+            if st.st_size < 256 << 10:
+                continue
+            with open(p, "rb") as f:
+                if f.read(4) != b"\x7fELF" or b".go.buildinfo" not in f.read():
+                    continue
+        except OSError:
+            continue
+        print("GO WITH EXTENSION", oct(st.st_mode), p)
 PY
