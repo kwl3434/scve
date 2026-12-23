@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,8 +68,13 @@ func TestChangeWindows(t *testing.T) {
 	start := time.Now()
 	err = h.Remove(t.Context(), build)
 	t.Logf("remove %s in %s: %v", build, time.Since(start).Round(time.Second), err)
+	if err != nil && strings.Contains(err.Error(), "Permanent") {
+		// The images of GitHub were cleaned up with /ResetBase. This is the
+		// failure that scve must report on such a server.
+		t.Skip("the cumulative update of this machine is permanent; the removal itself is not tested")
+	}
 	if err != nil {
-		t.Error("the cumulative update could not be removed")
+		t.Fatal("the cumulative update could not be removed")
 	}
 	if u, err = h.Search(t.Context()); err != nil || !u.RebootPending {
 		t.Errorf("no restart is pending after the removal: %v", err)
