@@ -32,7 +32,7 @@ case "$1" in
     result 'passed (unsupported OS)'
     step=scan
     run_scve 3 scan
-    grep -Fq 'Cannot identify a supported Linux release' /results/scan.log
+    grep -Fq 'Cannot identify a supported system' /results/scan.log
     result 'passed (unsupported OS)'
     exit 0
     ;;
