@@ -316,6 +316,30 @@ scve は外部ミラーへ通信せず、設定ファイルの URL からリポ�
 - **検索しないもの:** ボリューム、停止中のコンテナ、実行中のコンテナがないイメージ
 - **scve はコンテナを変更しません。** 新しいイメージをビルドまたは取得し、そのイメージでコンテナを起動し直してください。表には緊急と高のみ、JSON にはすべてを出力します。
 
+### Windows Server
+
+Windows Server 2016、2019、2022、23H2、2025 で不足しているセキュリティ更新を検出します。システムのビルド番号を、Microsoft が CVE ごとに公表しているビルドと比較します。Releases ページから `scve_…_windows_amd64.zip` を取得し、管理者として実行してください。
+
+```powershell
+.\scve.exe db update
+.\scve.exe scan
+```
+
+- **データ:** Microsoft セキュリティ レスポンス センターの月次文書を使います。初回はすべて取得するため 1 分以上かかり、以降は変更分だけを取得します。オフライン環境では Linux と同じくデータフォルダーをコピーします。名前は `Windows:Server 2022` のように指定します。
+- **結果:** CVE ごとに、修正する更新プログラム（例: KB5133464）を表示します。通常は累積更新プログラム 1 つでほぼすべて解決します。
+- **修正版の提供状況:** Windows Update エージェントに提供中の更新を問い合わせます。WSUS サーバーは社内リポジトリ、Microsoft は外部リポジトリとして扱います。
+- **ホットパッチ:** ホットパッチを使うホストは、ホットパッチのビルドと比較します。
+- **対象外:** .NET、SQL Server、Exchange など独自の更新がある製品、一般のアプリケーション、Windows 10 と 11
+
+管理サーバーと使う場合は、管理者だけが変更できるフォルダーに `scve.exe` を置き、登録してからサービスとしてインストールします。
+
+```powershell
+& 'C:\Program Files\scve\scve.exe' agent enroll --server https://manager:8443 --token TOKEN --fingerprint FINGERPRINT
+& 'C:\Program Files\scve\scve.exe' agent install-service
+```
+
+エージェントの設定は管理者だけが開ける `C:\ProgramData\scve` に保存され、記録はアプリケーション イベントログに残ります。`agent remove-service` でサービスを削除します。プログラムにはまだコード署名がないため、Windows が警告することがあります。
+
 ---
 
 ## 6. 単一サーバーでのパッチ適用とロールバック

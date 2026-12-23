@@ -316,6 +316,30 @@ scve는 외부 미러에 접속하지 않고 저장소 URL만으로 위치를 �
 - **찾지 않는 것:** 볼륨, 멈춘 컨테이너, 실행 중인 컨테이너가 없는 이미지
 - **scve는 컨테이너를 바꾸지 않습니다.** 새 이미지를 만들거나 받은 뒤 그 이미지로 컨테이너를 다시 시작하세요. 표에는 긴급과 높음만 나오고, JSON에는 모두 나옵니다.
 
+### Windows Server
+
+Windows Server 2016, 2019, 2022, 23H2, 2025에서 빠진 보안 업데이트를 찾습니다. 시스템의 빌드 번호를 Microsoft가 CVE마다 발표한 빌드와 비교합니다. Releases 페이지에서 `scve_…_windows_amd64.zip`을 받아 관리자 권한으로 실행하세요.
+
+```powershell
+.\scve.exe db update
+.\scve.exe scan
+```
+
+- **데이터:** Microsoft 보안 대응 센터의 월별 문서를 씁니다. 처음에는 모두 받느라 1분 넘게 걸리고, 다음부터는 바뀐 것만 받습니다. 폐쇄망에서는 리눅스와 같이 데이터 폴더를 옮기면 됩니다. 이름은 `Windows:Server 2022`처럼 씁니다.
+- **결과:** CVE마다 해결하는 업데이트(예: KB5133464)를 보여 줍니다. 보통 누적 업데이트 하나로 거의 모두 해결됩니다.
+- **수정판 제공 여부:** Windows Update 에이전트에 받을 수 있는 업데이트를 물어봅니다. WSUS 서버는 내부 저장소로, Microsoft는 외부 저장소로 표시합니다.
+- **핫패치:** 핫패치를 쓰는 서버는 핫패치 빌드와 비교합니다.
+- **다루지 않는 것:** .NET, SQL Server, Exchange처럼 업데이트가 따로 있는 제품, 일반 프로그램, Windows 10과 11
+
+관리 서버와 함께 쓰려면 관리자만 바꿀 수 있는 폴더에 `scve.exe`를 두고, 등록한 뒤 서비스로 설치하세요.
+
+```powershell
+& 'C:\Program Files\scve\scve.exe' agent enroll --server https://manager:8443 --token TOKEN --fingerprint FINGERPRINT
+& 'C:\Program Files\scve\scve.exe' agent install-service
+```
+
+에이전트 설정은 관리자만 열 수 있는 `C:\ProgramData\scve`에 저장되고, 기록은 이벤트 뷰어의 응용 프로그램 로그에 남습니다. `agent remove-service`로 서비스를 제거합니다. 아직 프로그램에 코드 서명이 없어 Windows가 경고할 수 있습니다.
+
 ---
 
 ## 6. 단일 서버 패치와 되돌리기

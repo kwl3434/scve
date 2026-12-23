@@ -493,6 +493,7 @@ function HostPanel({
                       </div>
                       <div className="mono small">
                         {f.package} {f.installed_version} → {f.fixed_version || t('noFixDash')}
+                        {f.update ? ` (${f.update})` : ''}
                       </div>
                       <PlaceLine {...f} />
                       <div className="upgrade-badges">

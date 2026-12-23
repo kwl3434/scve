@@ -306,7 +306,10 @@ function CveView({ cveId }: { cveId: string }) {
                             <PlaceLine {...f} />
                           </td>
                           <td className="mono">{f.installed_version}</td>
-                          <td className="mono">{f.fixed_version || t('noFixDash')}</td>
+                          <td className="mono">
+                            {f.fixed_version || t('noFixDash')}
+                            {f.update ? ` (${f.update})` : ''}
+                          </td>
                           <td>
                             <FixBadge fix={f.fix} />
                           </td>

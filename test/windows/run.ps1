@@ -59,7 +59,7 @@ try {
   }
   Get-Service scve-agent | Format-Table Name, Status, StartType
   $hosts | Format-List hostname, os, ecosystem, agent_version, auto_updates, reboot_required
-  $all = @(Invoke-RestMethod "$url/api/v1/findings.json" -WebSession $web @skip)
+  $all = (Invoke-WebRequest "$url/api/v1/findings.json" -WebSession $web @skip).Content | ConvertFrom-Json -NoEnumerate
   "manager: $($all.Count) findings"
   if ($hosts.Count -ne 1 -or $hosts[0].ecosystem -ne $report.host.ecosystem) { throw 'the host is missing' }
   if ($all.Count -ne $report.findings.Count) { throw "the manager has $($all.Count) findings, the scan $($report.findings.Count)" }

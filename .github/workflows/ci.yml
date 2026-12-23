@@ -103,6 +103,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go build -o "$env:RUNNER_TEMP\scve.exe" ./cmd/scve
-      - run: go test -count=1 ./internal/winhost ./internal/inventory ./internal/vulndb
+      - run: go test -count=1 ./internal/auth ./internal/winhost ./internal/inventory ./internal/vulndb
       - name: Find missing updates, with the agent as a service
         run: ./test/windows/run.ps1 "$env:RUNNER_TEMP\scve.exe"

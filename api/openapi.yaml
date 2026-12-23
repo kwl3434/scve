@@ -1072,6 +1072,7 @@ components:
         patch: {"$ref": "#/components/schemas/PatchInfo"}
         auto_updates: {$ref: '#/components/schemas/AutoUpdates'}
         libraries: {type: array, description: Omitted when not asked for or not readable, items: {$ref: '#/components/schemas/Library'}}
+        reboot_required: {type: boolean, description: Sent by Windows hosts}
         containers: {type: array, description: Omitted when not asked for or not readable, items: {$ref: '#/components/schemas/Image'}}
       required: ["schema", "host", "packages", "repos", "offers"]
     Result:
@@ -1175,6 +1176,7 @@ components:
         fixed_version:
           type: string
           description: Highest known fix across matching records.
+        update: {type: string, description: Windows update with the fix such as KB5133464}
         kev: {type: boolean}
         epss: {type: number, minimum: 0, maximum: 1}
         priority:

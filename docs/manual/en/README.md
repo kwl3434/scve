@@ -316,6 +316,30 @@ Below the table, scve prints totals by priority, totals by fix availability, and
 - **Not searched:** volumes, stopped containers, and images without a running container.
 - **scve never changes a container.** Build or pull a newer image and start the container again from it. The table shows urgent and high findings; JSON has all of them.
 
+### Windows Server
+
+scve finds missing security updates on Windows Server 2016, 2019, 2022, 23H2 and 2025. It compares the build number of the system with the builds that Microsoft names for each CVE. Download `scve_…_windows_amd64.zip` from the Releases page and run as administrator:
+
+```powershell
+.\scve.exe db update
+.\scve.exe scan
+```
+
+- **Data:** the monthly documents of the Microsoft Security Response Center. The first update downloads all of them and takes a minute or more; later ones load only what changed. For offline use, copy the data directory as on Linux; the ecosystem name is for example `Windows:Server 2022`.
+- **Result:** every CVE with the update that fixes it, such as KB5133464. One cumulative update usually fixes nearly all of them.
+- **Fix availability:** scve asks the Windows Update Agent what it offers. A WSUS server counts as an internal repository, Microsoft as an external one.
+- **Hotpatch:** hosts on the hotpatch line are compared with the hotpatches.
+- **Not covered:** .NET, SQL Server, Exchange and other products with updates of their own, applications, and Windows 10 and 11.
+
+With a manager, put `scve.exe` in a folder that only administrators can change, enroll, and install the agent as a service:
+
+```powershell
+& 'C:\Program Files\scve\scve.exe' agent enroll --server https://manager:8443 --token TOKEN --fingerprint FINGERPRINT
+& 'C:\Program Files\scve\scve.exe' agent install-service
+```
+
+The agent keeps its settings in `C:\ProgramData\scve`, which only administrators can open, and writes to the Application event log. `agent remove-service` removes the service. The program is not signed yet; Windows may warn about it.
+
 ---
 
 ## 6. Patching and rollback on one server
