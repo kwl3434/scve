@@ -13,6 +13,9 @@ import (
 // Compare epoch, upstream version and revision/release independently.
 // Numeric runs are unbounded, so never convert them to machine integers.
 func CompareVersions(ecosystem, a, b string) (int, error) {
+	if order := languageOrder(ecosystem); order != nil {
+		return order(a, b)
+	}
 	family, _, _ := strings.Cut(ecosystem, ":")
 	compare := debPart
 	switch family {

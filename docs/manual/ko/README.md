@@ -118,6 +118,12 @@ HTTPS 통신이 가능한 서버에서 현재 OS 릴리스의 취약점 데이�
 sudo scve db update
 ```
 
+언어 라이브러리도 확인하려면(`scve scan --libraries` 참고) `--libraries`를 붙이세요. 운영체제용 데이터와 함께 Python, Node.js, Go, Java용 데이터를 받습니다(약 280MB, 저장 용량 약 100MB). 갱신할 때마다 붙이지 않으면 이 데이터는 예전 상태로 남습니다.
+
+```sh
+sudo scve db update --libraries
+```
+
 폐쇄망 반입용 번들을 만들거나 관리 서버용으로 여러 배포판 데이터를 받으려면 `--ecosystem`을 지정하세요.
 
 ```sh
@@ -201,6 +207,9 @@ scve scan --sbom sbom.cdx.json
 # 마운트된 루트 경로와 내보낸 RPM 목록으로 스캔
 rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n' > rpm-qa.txt
 scve scan --root /mnt/host --rpm-list rpm-qa.txt
+
+# 프로그램에 들어 있는 Python, Node.js, Go, Java 라이브러리도 찾기
+sudo scve scan --libraries
 ```
 
 `scve scan`은 취약점이 발견되어도 종료 코드 `0`을 반환합니다(사용법 오류는 `2`, 실행 오류는 `3`).
@@ -270,6 +279,23 @@ scve는 외부 미러에 접속하지 않고 저장소 URL만으로 위치를 �
   "notes": []
 }
 ```
+
+#### 언어 라이브러리
+
+`scve scan --libraries`는 프로그램이 함께 가져온 라이브러리를 서버 파일에서 찾아, 발견한 위치와 함께 두 번째 표에 보여 줍니다(JSON에서는 `library_findings`).
+
+| 종류 | 읽는 것 |
+|---|---|
+| Python | 가상 환경을 포함한 모든 `site-packages`의 `*.dist-info`, `*.egg-info` |
+| Node.js | `node_modules` |
+| Go | 컴파일된 프로그램에 들어 있는 모듈 목록과 빌드에 쓴 Go 버전 |
+| Java | `.jar`, `.war`, `.ear` 안의 `pom.properties`(겹쳐 들어 있는 파일 포함) |
+
+- **scve는 이 라이브러리를 바꾸지 않습니다.** 프로그램 담당자가 업데이트하고 시험한 뒤 다시 배포해야 하며, 라이브러리의 큰 버전을 올려야 할 때도 많습니다.
+- **운영체제가 설치한 파일은 제외합니다.** 배포판은 자체 버전 번호로 취약점을 고치므로 첫 번째 표에서 다룹니다.
+- 찾지 않는 곳: 컨테이너, 네트워크·가상 파일 시스템, 내려받기 캐시(`.m2`, `.npm`, `.cache`)
+- `pom.properties`가 없는 Java 라이브러리는 알아보지 못합니다.
+- `root`로 실행하세요. 읽지 못한 파일 수는 안내 문구로 알려 줍니다.
 
 ---
 

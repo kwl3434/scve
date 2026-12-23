@@ -15,6 +15,8 @@ type Finding struct {
 	Priority         string    `json:"priority"`
 	Due              time.Time `json:"due"`
 	Fix              string    `json:"fix"`
+	Ecosystem        string    `json:"ecosystem,omitempty"` // of a language package; OS packages leave it out
+	Location         string    `json:"location,omitempty"`  // where a language package was found
 }
 type Policy struct {
 	HighEPSS                      float64

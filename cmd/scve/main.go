@@ -15,6 +15,7 @@ import (
 	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/i18n"
 	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/library"
 	"github.com/kwl3434/scve/internal/patch"
 	"github.com/kwl3434/scve/internal/vulndb"
 )
@@ -23,7 +24,7 @@ func main() { os.Exit(run(os.Args[1:])) }
 
 type options struct {
 	lang, root, data, rpm, sbom, out string
-	json, offline                    bool
+	json, offline, libraries         bool
 	suffixes, ecosystems             []string
 }
 
@@ -85,12 +86,15 @@ func run(args []string) int {
 		fs.StringVar(&o.out, "out", "", "")
 		fs.BoolVar(&o.json, "json", false, "")
 		fs.Func("internal-suffix", "", repeat(&o.suffixes))
+		fs.BoolVar(&o.libraries, "libraries", false, "")
 	case "doctor":
 		fs.BoolVar(&o.offline, "offline", false, "")
 	case "db update":
 		fs.Func("ecosystem", "", repeat(&o.ecosystems))
+		fs.BoolVar(&o.libraries, "libraries", false, "")
 	case "db import":
 		fs.Func("ecosystem", "", repeat(&o.ecosystems))
+		fs.BoolVar(&o.libraries, "libraries", false, "")
 		if len(args) == 0 || args[0] == "" || args[0][0] == '-' {
 			return usage()
 		}
@@ -99,7 +103,7 @@ func run(args []string) int {
 	default:
 		return usage()
 	}
-	if fs.Parse(args) != nil || fs.NArg() != 0 || o.sbom != "" && o.rpm != "" {
+	if fs.Parse(args) != nil || fs.NArg() != 0 || o.sbom != "" && (o.rpm != "" || o.libraries) {
 		return usage()
 	}
 	o.lang = i18n.Lang(o.lang)
@@ -130,6 +134,9 @@ func run(args []string) int {
 				break
 			}
 			o.ecosystems = []string{eco}
+		}
+		if o.libraries {
+			o.ecosystems = append(o.ecosystems, library.Ecosystems...)
 		}
 		if command == "db import" {
 			if store.Import(source, o.ecosystems) != nil {

@@ -118,6 +118,12 @@ HTTPS 接続できるサーバーで、現在の OS リリース向けデータ�
 sudo scve db update
 ```
 
+言語ライブラリも確認する場合（`scve scan --libraries` を参照）は `--libraries` を付けます。OS 用のデータに加えて Python、Node.js、Go、Java 用のデータを取得します（約 280 MB、保存容量は約 100 MB）。更新のたびに付けないと、このデータは古いままになります。
+
+```sh
+sudo scve db update --libraries
+```
+
 オフライン配布用バンドルの作成や管理サーバー向けに、特定のエコシステムを指定して取得することもできます。
 
 ```sh
@@ -201,6 +207,9 @@ scve scan --sbom sbom.cdx.json
 # マウントしたルートと出力済み RPM 一覧をスキャン
 rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n' > rpm-qa.txt
 scve scan --root /mnt/host --rpm-list rpm-qa.txt
+
+# アプリケーションに含まれる Python、Node.js、Go、Java のライブラリも検出
+sudo scve scan --libraries
 ```
 
 `scve scan` は脆弱性が検出されても終了コード `0` で終了します（引数エラーは `2`、実行エラーは `3`）。
@@ -270,6 +279,23 @@ scve は外部ミラーへ通信せず、設定ファイルの URL からリポ�
   "notes": []
 }
 ```
+
+#### 言語ライブラリ
+
+`scve scan --libraries` は、アプリケーションに同梱されたライブラリをサーバーのファイルから探し、見つけた場所とともに 2 つ目の表に表示します（JSON では `library_findings`）。
+
+| 種類 | 読み取る対象 |
+|---|---|
+| Python | 仮想環境を含むすべての `site-packages` の `*.dist-info` と `*.egg-info` |
+| Node.js | `node_modules` |
+| Go | コンパイル済みプログラム内のモジュール一覧と、ビルドに使った Go のバージョン |
+| Java | `.jar`、`.war`、`.ear` 内の `pom.properties`（入れ子のファイルを含む） |
+
+- **scve はこれらのライブラリを変更しません。** アプリケーションの担当者が更新し、テストしてから再度デプロイする必要があり、ライブラリのメジャーバージョンを上げる必要があることも多くあります。
+- **OS がインストールしたファイルは除外します。** ディストリビューションは独自のバージョン番号で修正するため、最初の表で扱います。
+- 検索しない場所: コンテナ、ネットワーク・仮想ファイルシステム、ダウンロードキャッシュ（`.m2`、`.npm`、`.cache`）
+- `pom.properties` のない Java ライブラリは認識できません。
+- `root` で実行してください。読み取れなかったファイルの数は注記に表示されます。
 
 ---
 

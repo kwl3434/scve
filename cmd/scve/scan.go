@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/library"
 	"github.com/kwl3434/scve/internal/match"
 	"github.com/kwl3434/scve/internal/repo"
 	"github.com/kwl3434/scve/internal/vulndb"
@@ -29,6 +30,8 @@ type Report struct {
 	Repos    []Repository    `json:"repos"`
 	Findings []match.Finding `json:"findings"`
 	Notes    []string        `json:"notes"`
+	// Libraries is null unless the scan asked for language packages.
+	Libraries []match.Finding `json:"library_findings,omitzero"`
 }
 
 type Repository struct {
@@ -165,14 +168,25 @@ func (o options) scan(store vulndb.Store) string {
 	for i, f := range r.Findings {
 		r.Findings[i].Fix = repo.Availability(f, eco, indexes)
 	}
-	slices.SortStableFunc(r.Findings, func(a, b match.Finding) int {
+	order := func(a, b match.Finding) int {
 		return cmp.Or(
 			cmp.Compare(slices.Index(priorities, a.Priority), slices.Index(priorities, b.Priority)),
 			a.Due.Compare(b.Due),
 			cmp.Compare(a.Package, b.Package),
 			cmp.Compare(a.ID, b.ID),
+			cmp.Compare(a.Location, b.Location),
 		)
-	})
+	}
+	slices.SortStableFunc(r.Findings, order)
+	if o.libraries {
+		var notes []string
+		var problem string
+		if r.Libraries, notes, problem = o.scanLibraries(store); problem != "" {
+			return problem
+		}
+		slices.SortStableFunc(r.Libraries, order)
+		r.Notes = append(r.Notes, notes...)
+	}
 	var buf bytes.Buffer
 	if o.json {
 		if json.NewEncoder(&buf).Encode(r) != nil {
@@ -204,6 +218,64 @@ func width(s string) int {
 	return n
 }
 
+// scanLibraries finds language packages and matches each ecosystem with its own
+// data: one advisory can describe packages of several ecosystems.
+func (o options) scanLibraries(store vulndb.Store) (findings []match.Finding, notes []string, problem string) {
+	res, err := library.Scan(o.root)
+	if err != nil {
+		return nil, nil, "libraryError"
+	}
+	byEco := map[string][]match.Library{}
+	for _, l := range res.Libraries {
+		byEco[l.Ecosystem] = append(byEco[l.Ecosystem], l)
+	}
+	findings = []match.Finding{}
+	for _, eco := range library.Ecosystems {
+		if len(byEco[eco]) == 0 {
+			continue
+		}
+		names := map[string]bool{}
+		for _, l := range byEco[eco] {
+			names[l.Name] = true
+		}
+		db, kev, epss, err := store.LoadFor([]string{eco}, names)
+		if err != nil {
+			return nil, nil, "libraryHint"
+		}
+		found, err := match.Libraries(byEco[eco], db, kev, epss)
+		if err != nil {
+			return nil, nil, "matchError"
+		}
+		findings = append(findings, found...)
+	}
+	notes = append(notes, o.t("libraryCount", len(res.Libraries)))
+	if res.OwnerUnknown {
+		notes = append(notes, o.t("libraryOwner"))
+	}
+	if res.Unreadable > 0 {
+		notes = append(notes, o.t("libraryUnreadable", res.Unreadable))
+	}
+	return findings, notes, ""
+}
+
+func align(buf *bytes.Buffer, rows [][]string) {
+	widths := make([]int, len(rows[0]))
+	for _, row := range rows {
+		for i, s := range row {
+			widths[i] = max(widths[i], width(s))
+		}
+	}
+	for _, row := range rows {
+		for i, s := range row {
+			buf.WriteString(s)
+			if i < len(row)-1 {
+				buf.WriteString(strings.Repeat(" ", widths[i]-width(s)+2))
+			}
+		}
+		buf.WriteByte('\n')
+	}
+}
+
 func (o options) table(buf *bytes.Buffer, r Report) {
 	rows := [][]string{{o.t("priority"), o.t("due"), o.t("package"), o.t("installed"), o.t("finding-id"), o.t("fixed"), o.t("availability")}}
 	counts := map[string]int{}
@@ -220,21 +292,7 @@ func (o options) table(buf *bytes.Buffer, r Report) {
 			}
 		}
 	}
-	widths := make([]int, len(rows[0]))
-	for _, row := range rows {
-		for i, s := range row {
-			widths[i] = max(widths[i], width(s))
-		}
-	}
-	for _, row := range rows {
-		for i, s := range row {
-			buf.WriteString(s)
-			if i < len(row)-1 {
-				buf.WriteString(strings.Repeat(" ", widths[i]-width(s)+2))
-			}
-		}
-		buf.WriteByte('\n')
-	}
+	align(buf, rows)
 	var groups []string
 	for _, keys := range [][]string{priorities, fixes} {
 		var fields []string
@@ -245,6 +303,15 @@ func (o options) table(buf *bytes.Buffer, r Report) {
 	}
 	groups = append(groups, o.t("upgrades", len(upgrades), len(fixedCVEs)))
 	fmt.Fprintln(buf, strings.Join(groups, "  |  "))
+	if r.Libraries != nil {
+		fmt.Fprintf(buf, "\n%s\n", o.t("libraries"))
+		rows := [][]string{{o.t("priority"), o.t("due"), o.t("ecosystem"), o.t("package"), o.t("installed"), o.t("finding-id"), o.t("fixed"), o.t("location")}}
+		for _, f := range r.Libraries {
+			rows = append(rows, []string{o.t(f.Priority), f.Due.UTC().Format("2006-01-02 15:04"), f.Ecosystem, f.Package, f.InstalledVersion, f.ID, cmp.Or(f.FixedVersion, "-"), f.Location})
+		}
+		align(buf, rows)
+		fmt.Fprintln(buf, o.t("libraryAdvice"))
+	}
 	for _, note := range r.Notes {
 		fmt.Fprintln(buf, note)
 	}
