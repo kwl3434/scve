@@ -79,7 +79,7 @@ func (o options) scanContainer(store vulndb.Store, g container.Group) ContainerR
 			note("containerData", eco)
 			break
 		}
-		found, err := match.Match(info, pkgs, db, kev, epss)
+		found, err := match.Match(info, inventory.WithoutKernel(pkgs), db, kev, epss)
 		if err != nil {
 			note("matchError")
 			break

@@ -118,10 +118,7 @@ func (e *Engine) Workloads(ctx context.Context, cluster string) ([]Workload, err
 			return nil, err
 		}
 		v := Workload{Namespace: w.Metadata.Namespace, Kind: kind, Name: w.Metadata.Name,
-			Wanted: w.wanted(kind), Available: w.Status.AvailableReplicas}
-		if kind == "daemonset" {
-			v.Available = w.Status.NumberAvailable
-		}
+			Wanted: w.wanted(kind), Available: w.available(kind)}
 		for _, c := range w.containers {
 			v.Containers = append(v.Containers, WorkloadContainer{c.Name, c.Image, c.always()})
 		}

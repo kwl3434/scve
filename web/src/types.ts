@@ -363,6 +363,10 @@ export interface Deployment {
   image: string;
   timeout: string;
   soak: string;
+  /** The person accepted a workload that was not healthy. */
+  repair?: boolean;
+  /** Deployments that the gateway handles before this waiting one. */
+  ahead?: number;
   state: DeploymentState;
   reason: string;
   params?: string[] | null;

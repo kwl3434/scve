@@ -73,6 +73,7 @@ type webCluster struct {
 	waiting string                  // waiting reason of an unready pod
 	argo    bool                    // managed by Argo CD
 	broken  string                  // every question fails with this text
+	denied  string                  // every change fails with this text
 	hangs   bool                    // every question waits for its time limit
 	more    int                     // other workloads in the list
 	asked   func(verb string)       // called before each answer, may wait
@@ -177,6 +178,9 @@ func (c *webCluster) kubectl(ctx context.Context, _ []byte, args ...string) ([]b
 		out = map[string]any{"items": []any{map[string]any{"metadata": map[string]any{"name": "web-0", "uid": fmt.Sprint(len(c.patches))},
 			"status": map[string]any{"containerStatuses": []any{status}}}}}
 	case "patch":
+		if c.denied != "" {
+			return fail(c.denied)
+		}
 		var p struct {
 			Spec struct {
 				Template struct {
@@ -733,6 +737,18 @@ func TestDeploymentRefused(t *testing.T) {
 			g.m.state[id] = "running"
 			return id
 		}, kube.ReasonInterrupt},
+		{"no right to change", func(g *gatewayHost) string {
+			g.web.denied = `Error from server (Forbidden): deployments.apps "web" is forbidden: User "secret-user" cannot patch`
+			return g.deploy(nil)
+		}, kube.ReasonForbidden},
+		{"sign-in expired", func(g *gatewayHost) string {
+			g.web.broken = "error: You must be logged in to the server (Unauthorized)"
+			return g.deploy(nil)
+		}, kube.ReasonLogin},
+		{"not healthy", func(g *gatewayHost) string {
+			g.web.ready = func(string) bool { return false }
+			return g.deploy(nil)
+		}, kube.ReasonUnhealthy},
 		{"not allowed", func(g *gatewayHost) string {
 			g.allowDeploy(false)
 			return g.deploy(nil)
@@ -746,8 +762,13 @@ func TestDeploymentRefused(t *testing.T) {
 			g := newGateway(t)
 			id := tc.prepare(g)
 			g.run(g.reported(id, 1))
-			if r := g.ends(id, kube.StateRefused, tc.why); r.Reason == "" {
+			r := g.ends(id, kube.StateRefused, tc.why)
+			if r.Reason == "" {
 				t.Errorf("no reason: %+v", r)
+			}
+			// Our own words, never those of the cluster.
+			if want := []string{"patch deployment"}; tc.why == kube.ReasonForbidden && !slices.Equal(r.Params, want) {
+				t.Errorf("params %q, want %q", r.Params, want)
 			}
 			g.wantPatches()
 			if n := len(g.eng.requests()); n != 0 {
@@ -755,6 +776,17 @@ func TestDeploymentRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRepairFromManager(t *testing.T) {
+	g := newGateway(t)
+	g.web.ready = func(image string) bool { return image == "corp/web:2" }
+	id := g.deploy(func(d *jobsig.Deploy) { d.Repair = true })
+	g.run(g.reported(id, 1))
+	if r := g.ends(id, kube.StateDone, ""); !slices.Contains(r.Notes, kube.NoteRepair) {
+		t.Errorf("notes %q", r.Notes)
+	}
+	g.wantPatches("corp/web:2")
 }
 
 // Nothing about these is told to the manager.

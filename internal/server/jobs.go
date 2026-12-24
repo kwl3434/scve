@@ -89,8 +89,9 @@ func (q *request) matchVersion() string {
 	cfg := q.settings()
 	version := jsonText(m) + jsonText(cfg.Policy) + jsonText(cfg.Discovery)
 	if cfg.Discovery.Containers {
-		// Index the images of inventories matched before migration 13.
-		version += "images/v1"
+		// v1: index the images of inventories matched before migration 13.
+		// v2: leave out the kernel packages of images.
+		version += "images/v2"
 	}
 	return auth.Hash(version)
 }

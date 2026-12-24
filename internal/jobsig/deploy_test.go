@@ -114,6 +114,10 @@ func TestParseDeployIsStrict(t *testing.T) {
 		add(`"Image":"evil:1"`),
 		add(`"image":"evil:1"`),
 		add(`"extra":true`),
+		add(`"repair":null`),
+		add(`"repair":"yes"`),
+		add(`"soak":null`),
+		strings.Replace(deployDoc, `"image":"`, `"image":null,"x":"`, 1),
 		strings.Replace(deployDoc, `"image"`, `"Image"`, 1),
 		strings.Replace(deployDoc, `"machine_id"`, `"Machine_ID"`, 1),
 	} {
@@ -136,6 +140,7 @@ func TestCheckDeployAccepts(t *testing.T) {
 		{"image by digest", func(d *jobsig.Deploy) { d.Image = "reg:5000/web@sha256:" + strings.Repeat("a", 64) }},
 		{"shortest", func(d *jobsig.Deploy) { d.Timeout, d.Soak = "1m", "0s" }},
 		{"longest", func(d *jobsig.Deploy) { d.Timeout, d.Soak = "60m", "60m" }},
+		{"repair", func(d *jobsig.Deploy) { d.Repair = true }},
 		{"in hours", func(d *jobsig.Deploy) { d.Timeout, d.Soak = "1h0m0s", "1h" }},
 	} {
 		d := readDeploy(t, deployDoc)
@@ -203,6 +208,7 @@ func TestCheckDeployRefuses(t *testing.T) {
 		{"long soak", func(d *jobsig.Deploy) { d.Soak = "61m" }},
 		{"undo without a journal", func(d *jobsig.Deploy) { undoOf(d); d.Tx = "" }},
 		{"undo with a path", func(d *jobsig.Deploy) { undoOf(d); d.Tx = "../../x" }},
+		{"undo as a repair", func(d *jobsig.Deploy) { undoOf(d); d.Repair = true }},
 		{"undo with an image", func(d *jobsig.Deploy) { undoOf(d); d.Image = "web:3" }},
 	} {
 		d := readDeploy(t, deployDoc)
@@ -222,5 +228,23 @@ func TestCheckDeployRefuses(t *testing.T) {
 		if err := jobsig.CheckDeploy(d, machine, deployNow, nil); err == nil || !jobsig.Silent(err) {
 			t.Errorf("machine %q: %v", machine, err)
 		}
+	}
+}
+
+// Agents before v0.9 refuse a repair instead of reading it as an ordinary
+// deployment, and an ordinary one looks as it did for them.
+func TestRepairIsOnlyWrittenWhenAsked(t *testing.T) {
+	d := readDeploy(t, deployDoc)
+	plain, err := jobsig.EncodeDeploy(d)
+	if err != nil || strings.Contains(string(plain), "repair") {
+		t.Errorf("%s, %v", plain, err)
+	}
+	d.Repair = true
+	doc, err := jobsig.EncodeDeploy(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := jobsig.ParseDeploy(doc); err != nil || !got.Repair {
+		t.Errorf("%s: %+v, %v", doc, got, err)
 	}
 }

@@ -65,6 +65,14 @@ export function silent(c: Cluster, now = Date.now()): boolean {
 const workloadOf = (c: Cluster, seen: { namespace: string; kind: string; name: string }) =>
   c.workloads.find(w => w.namespace === seen.namespace && w.kind === seen.kind && w.name === seen.name);
 
+export const UNHEALTHY = 'kube.reason.unhealthy';
+
+/** A person must confirm that the new image is meant as a repair. */
+export function needsRepair(seen: Target, list: Cluster[]): boolean {
+  const c = list.find(x => x.host_id === seen.cluster.host_id && x.context === seen.cluster.context);
+  return !!c && workloadOf(c, seen.workload)?.refusal === UNHEALTHY;
+}
+
 /**
  * Why the server would not start this deployment now, or ''. The checks and
  * their order are those of internal/server/deployments.go.
@@ -79,7 +87,7 @@ export function deployRefusal(seen: Target, list: Cluster[], stopped: boolean, a
   const w = workloadOf(c, seen.workload);
   const container = w?.containers.find(x => x.name === seen.container.name);
   if (!w || !container) return 'err404';
-  if (w.refusal) return 'deployErrRefused';
+  if (w.refusal && w.refusal !== UNHEALTHY) return 'deployErrRefused';
   if (container.image !== seen.container.image) return 'deployErrChanged';
   if (again && !container.always) return 'deployErrAlways';
   return w.deployment ? 'deployErrBusy' : '';
@@ -98,7 +106,7 @@ export function undoRefusal(d: Deployment, list: Cluster[], stopped: boolean): M
   if (c.context !== d.context) return 'deployErrUndo';
   const w = workloadOf(c, d);
   // An unhealthy workload is a reason to go back.
-  if (w?.refusal && w.refusal !== 'kube.reason.unhealthy') return 'deployErrRefused';
+  if (w?.refusal && w.refusal !== UNHEALTHY) return 'deployErrRefused';
   if (w?.containers.find(x => x.name === d.container)?.image !== d.image) {
     // The gateway sends its list a moment after the result.
     return (parseTime(c.listed_at) ?? 0) < (parseTime(d.updated_at) ?? 0) ? 'deployUndoWait' : 'deployErrUndo';
@@ -183,7 +191,7 @@ export function deploymentResult(d: Deployment): Result {
   const undo = d.action === 'undo';
   switch (d.state) {
     case 'sent':
-      return { tone: 'info', icon: 'clock', label: 'deployWaiting', text: 'deployWaitingText' };
+      return { tone: 'info', icon: 'clock', label: 'deployWaiting', text: d.ahead ? 'deployQueuedText' : 'deployWaitingText' };
     case 'running':
       return { tone: 'info', icon: 'clock', label: 'running',
         text: undo || d.events?.some(e => e.state === 'rolling-back') ? 'deployBackText' : 'deployRunningText' };

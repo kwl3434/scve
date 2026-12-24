@@ -104,6 +104,34 @@ func PackageNames(pkgs []Package) map[string]bool {
 	return names
 }
 
+// KernelPackage reports whether a package holds the kernel itself, its modules
+// or its headers. A container runs on the kernel of its host, so nothing in
+// these packages can be attacked there. Tools built from the same source, such
+// as perf, are ordinary programs and not meant.
+func KernelPackage(name string) bool {
+	switch name {
+	case "linux-libc-dev", "linux-image", "linux-headers", "kernel", "kernel-core", "kernel-headers", "kernel-cross-headers":
+		return true
+	}
+	for _, prefix := range []string{"linux-image-", "linux-headers-", "linux-modules-", "linux-kbuild-", "linux-libc-dev-", "kernel-modules", "kernel-devel"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithoutKernel returns the packages of an image that can matter in it.
+func WithoutKernel(pkgs []Package) []Package {
+	out := make([]Package, 0, len(pkgs))
+	for _, p := range pkgs {
+		if !KernelPackage(p.Name) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (p *Package) defaults() {
 	if p.SourceName == "" {
 		p.SourceName = p.Name

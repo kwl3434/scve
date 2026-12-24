@@ -481,3 +481,22 @@ func TestCollectDpkgStatusLinkOutsideRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestWithoutKernel(t *testing.T) {
+	kernel := []string{"linux-libc-dev", "linux-libc-dev-arm64-cross", "linux-headers-6.1.0-27-amd64", "linux-image-amd64", "linux-modules-6.8.0-50-generic",
+		"kernel", "kernel-core", "kernel-headers", "kernel-devel", "kernel-modules-core"}
+	other := []string{"libc6", "libc6-dev", "linux-perf", "util-linux", "libatm1", "linux-firmware", "linux-base", "kernel-tools", "perf", "bpftool", "libselinux1"}
+	var pkgs []inventory.Package
+	for _, name := range append(kernel, other...) {
+		pkgs = append(pkgs, inventory.Package{Name: name})
+	}
+	left := inventory.WithoutKernel(pkgs)
+	if len(left) != len(other) {
+		t.Fatalf("%d packages left: %v", len(left), left)
+	}
+	for i, p := range left {
+		if p.Name != other[i] {
+			t.Errorf("%s left, want %s", p.Name, other[i])
+		}
+	}
+}

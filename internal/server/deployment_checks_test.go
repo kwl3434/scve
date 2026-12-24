@@ -10,6 +10,7 @@ import (
 	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/container"
 	"github.com/kwl3434/scve/internal/kube"
+	"github.com/kwl3434/scve/internal/store"
 )
 
 func TestUndoWorkloadChecks(t *testing.T) {
@@ -294,4 +295,168 @@ func TestUnsupportedWorkloadImages(t *testing.T) {
 	}
 	g.start(from("api", "corp/api:1", "corp/api:2"))
 	answers(t, "undo after refreshed list", g.undo(g.alice, id), 201, "")
+}
+
+func TestRepairOfUnhealthyWorkload(t *testing.T) {
+	g := newGate(t)
+	id, job := g.start(nil)
+	g.finish(job, "done", "corp/web:1", "corp/web:2")
+	g.runs("web", "corp/web:2")
+	answers(t, "undo", g.undo(g.alice, id), 201, "")
+	x, _ := g.listed("web")
+	g.finish(str(x, "id"), "rollback-failed", "corp/web:2", "corp/web:1")
+	g.items[0]["refusal"] = kube.ReasonUnhealthy
+	g.runs("web", "corp/web:1")
+	again := func(repair any) resp { return g.alice.do("POST", "/deployments", g.ask(with("repair", repair))) }
+	answers(t, "not confirmed", again(false), 409, "workload_refused")
+	answers(t, "not a boolean", again("yes"), 400, "")
+	g.items[0]["refusal"] = kube.ReasonGitOps
+	g.report(nil)
+	answers(t, "managed by another tool", again(true), 409, "workload_refused")
+	g.items[0]["refusal"] = kube.ReasonUnhealthy
+	g.report(nil)
+	r := again(true)
+	answers(t, "repair", r, 201, "")
+	x, doc := g.listed("web")
+	if !doc.Repair || doc.Image != "corp/web:2" {
+		t.Errorf("signed: %+v", doc)
+	}
+	g.claim(str(x, "id"))
+	done := g.result(str(x, "id"), "done", "corp/web:1", "corp/web:2")
+	done["notes"] = []string{kube.NoteRepair}
+	g.tell(str(x, "id"), done)
+	d := g.admin.getMap("/deployments/" + str(asMap(t, r.body), "id"))
+	if !boolean(d, "repair") || boolean(d, "can_undo") {
+		t.Errorf("after the repair: repair %v, can undo %v; the previous image was broken", d["repair"], d["can_undo"])
+	}
+}
+
+// Asked for a repair, but the gateway found the workload healthy.
+func TestUndoAfterNeedlessRepair(t *testing.T) {
+	g := newGate(t)
+	id, job := g.start(with("repair", true))
+	g.finish(job, "done", "corp/web:1", "corp/web:2")
+	g.runs("web", "corp/web:2")
+	answers(t, "undo", g.undo(g.alice, id), 201, "")
+	if _, doc := g.listed("web"); doc.Repair || doc.Action != "undo" {
+		t.Errorf("signed: %+v", doc)
+	}
+}
+
+// The time that a gateway spends on earlier deployments does not use up the
+// time of the next one.
+func TestDeploymentsWaitForEachOther(t *testing.T) {
+	g := newGate(t)
+	g.items = append(g.items, service("api", "corp/api:1", ""), service("late", "corp/late:1", ""))
+	g.report(nil)
+	_, web := g.start(nil)
+	api, _ := g.start(from("api", "corp/api:1", "corp/api:2"))
+	late, _ := g.start(from("late", "corp/late:1", "corp/late:2"))
+	ahead := func(id string) string { return str(g.admin.getMap("/deployments/"+id), "ahead") }
+	if a, b := ahead(api), ahead(late); a != "1" || b != "2" {
+		t.Errorf("%s and %s ahead, want 1 and 2", a, b)
+	}
+	g.claim(web)
+	for range 4 { // 20 minutes, with the reports of a busy gateway
+		g.wait(5 * time.Minute)
+		g.report(nil)
+	}
+	if a, b := g.state(api), ahead(api); a != "sent" || b != "1" {
+		t.Fatalf("behind a running deployment: %s, %s ahead", a, b)
+	}
+	g.tell(web, g.result(web, "done", "corp/web:1", "corp/web:2"))
+	g.wait(time.Minute)
+	x, doc := g.listed("api")
+	if now := g.e.clock.Now(); !doc.IssuedAt.Equal(now) || !doc.NotAfter.Equal(now.Add(15*time.Minute)) {
+		t.Errorf("may start from %s to %s", doc.IssuedAt, doc.NotAfter)
+	}
+	if ahead(api) != "0" || ahead(late) != "1" {
+		t.Error("the first deployment still counts")
+	}
+	g.finish(str(x, "id"), "done", "corp/api:1", "corp/api:2")
+	// Now the gateway is gone: the usual 15 minutes, from its last sign.
+	g.wait(15*time.Minute - time.Second)
+	if s := g.state(late); s != "sent" {
+		t.Errorf("before the end: %s", s)
+	}
+	g.wait(time.Second)
+	if n := len(g.agent.getItems("/agent/deploys")); n != 0 || g.state(late) != "expired" {
+		t.Errorf("at the end: %d listed, %s", n, g.state(late))
+	}
+}
+
+func TestDeploymentQueueEnds(t *testing.T) {
+	g := newGate(t)
+	g.items = append(g.items, service("api", "corp/api:1", ""))
+	g.report(nil)
+	_, web := g.start(nil)
+	api, job := g.start(from("api", "corp/api:1", "corp/api:2"))
+	g.claim(web)
+	for range 47 {
+		g.wait(5 * time.Minute)
+		g.report(nil)
+	}
+	if s := g.claimable(api); s != "sent" {
+		t.Errorf("after 3:55 hours: %s", s)
+	}
+	g.wait(5 * time.Minute)
+	g.report(nil)
+	if s := g.claim(job); s != "expired" {
+		t.Errorf("after 4 hours: %s", s)
+	}
+}
+
+// claimable is the state of a deployment after the agent has asked for its list.
+func (g *gate) claimable(id string) string {
+	g.t.Helper()
+	g.agent.getItems("/agent/deploys")
+	return g.state(id)
+}
+
+// The headers of the kernel are no way into a container.
+func TestImageKernelPackages(t *testing.T) {
+	g := newGate(t)
+	g.admin.want("PATCH", "/settings", object{"discovery": object{"containers": true}}, 200)
+	p := toPayload(t, payloadMap(t, debian12, mH1, nH1))
+	send := func() string {
+		t.Helper()
+		p.Containers = []agent.Image{{ID: "debian", Version: "12", Packages: p.Packages, Containers: []container.Container{{ID: "web", Image: "corp/web:1"}}}}
+		if err := g.e.trySend(g.cfg[mH1], p); err != nil {
+			t.Fatal(err)
+		}
+		f, _ := toItems(t, g.workload(g.alice, "web")["containers"])[0]["findings"].(object)
+		return str(f, "urgent") + "/" + str(f, "high") + "/" + str(f, "normal")
+	}
+	if got := send(); got != "2/3/5" {
+		t.Fatalf("findings %s", got)
+	}
+	// What an earlier version found is gone, and nobody is said to have fixed it.
+	db, err := store.Open(g.e.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO findings(host_id,place,package,cve_id,data)
+		SELECT host_id,place,'linux-libc-dev',cve_id,json_set(data,'$.package','linux-libc-dev') FROM findings WHERE place<>'' LIMIT 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := send(); got != "2/3/5" {
+		t.Errorf("after the update: %s", got)
+	}
+	var left, removed, fixed int
+	err = db.QueryRow(`SELECT (SELECT count(*) FROM findings WHERE package='linux-libc-dev'),
+		(SELECT count(*) FROM history WHERE package='linux-libc-dev' AND status='removed'),
+		(SELECT count(*) FROM history WHERE package='linux-libc-dev' AND status='fixed')`).Scan(&left, &removed, &fixed)
+	if cerr := db.Close(); err != nil || cerr != nil || left != 0 || removed != 1 || fixed != 0 {
+		t.Errorf("old finding: %d left, %d removed, %d fixed, %v %v", left, removed, fixed, err, cerr)
+	}
+	for i, v := range p.Packages {
+		if v.Source == "" {
+			p.Packages[i].Source = v.Name // the data is about the source
+		}
+		p.Packages[i].Name = "linux-headers-" + strings.TrimPrefix(v.Name, "lib")
+	}
+	if got := send(); got != "0/0/0" {
+		t.Errorf("kernel packages: %s", got)
+	}
 }

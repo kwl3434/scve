@@ -29,12 +29,15 @@ type Deploy struct {
 	Timeout   string    `json:"timeout"`
 	Soak      string    `json:"soak"`
 	Tx        string    `json:"tx,omitempty"`
+	// Repair: a person accepted that the workload is not healthy now. An
+	// agent that does not know this field refuses the document.
+	Repair bool `json:"repair,omitempty"`
 }
 
 var deployKeys = map[string]bool{
 	"schema": true, "id": true, "machine_id": true, "issued_at": true, "not_after": true,
 	"action": true, "namespace": true, "kind": true, "name": true, "container": true,
-	"expected": true, "image": true, "timeout": true, "soak": true, "tx": true,
+	"expected": true, "image": true, "timeout": true, "soak": true, "tx": true, "repair": true,
 }
 
 func EncodeDeploy(d Deploy) ([]byte, error) { return json.Marshal(d) }
@@ -45,7 +48,7 @@ func ParseDeploy(doc []byte) (Deploy, error) {
 		return Deploy{}, &Error{Key: ReasonMalformed, Detail: err.Error()}
 	}
 	// A missing or null image must not ask for a restart by accident.
-	var fields map[string]*string
+	var fields map[string]any
 	if json.Unmarshal(doc, &fields) != nil || d.Action == "redeploy" && fields["image"] == nil {
 		return Deploy{}, &Error{Key: ReasonMalformed}
 	}
@@ -85,7 +88,7 @@ func CheckDeploy(d Deploy, machineID string, now time.Time, seen map[string]bool
 			return fail(ReasonMalformed, "invalid redeploy")
 		}
 	case "undo":
-		if !kube.ValidTxID(d.Tx) || d.Image != "" {
+		if !kube.ValidTxID(d.Tx) || d.Image != "" || d.Repair {
 			return fail(ReasonMalformed, "invalid undo")
 		}
 	default:

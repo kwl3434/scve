@@ -279,7 +279,7 @@ describe('Deploy dialog', () => {
     expect(call.headers['X-CSRF-Token']).toBe(CSRF);
     expect(call.body).toEqual({
       host_id: 1, namespace: 'shop', kind: 'deployment', name: 'web', container: 'app',
-      expected: WEB, image: NEW, timeout: '10m', soak: '1m', comment: 'CVE fix', other_repository: false,
+      expected: WEB, image: NEW, timeout: '10m', soak: '1m', comment: 'CVE fix', other_repository: false, repair: false,
     });
   });
 
@@ -331,6 +331,45 @@ describe('Deploy dialog', () => {
     fireEvent.click(deploy);
     await waitFor(() => expect(calls.find(c => c.method === 'POST')?.body)
       .toMatchObject({ image: 'third.corp/web:1.4.2', other_repository: true }));
+  });
+
+  describe('for a workload that is not healthy', () => {
+    const sick = { ...gateway, workloads: [workload('web', WEB, {}, { available: 1, refusal: 'kube.reason.unhealthy' })] };
+
+    it('deploys only after the check mark', async () => {
+      const calls = open('/kubernetes', { ...started, 'GET /clusters': { body: [sick] } });
+      expect((await row('web')).getByText('The workload is not healthy now.')).toBeTruthy();
+      const { dialog, image, deploy } = await openDialog('web');
+      expect(dialog.getByText(/that one is not healthy either/)).toBeTruthy();
+      change(image, NEW);
+      expect(deploy.disabled).toBe(true);
+      fireEvent.click(dialog.getByRole('checkbox', { name: 'Deploy the new image as a repair' }));
+      fireEvent.click(deploy);
+      await waitFor(() => expect(calls.find(c => c.method === 'POST')?.body).toMatchObject({ image: NEW, repair: true }));
+    });
+
+    it('asks when it stops being healthy just before sending', async () => {
+      let list = gateway;
+      const calls = open('/kubernetes', { ...started, 'GET /clusters': () => ({ body: [list] }) });
+      const { dialog, image, deploy } = await openDialog('web');
+      change(image, NEW);
+      expect(dialog.queryByRole('checkbox')).toBeNull();
+      list = sick;
+      fireEvent.click(deploy);
+      const box = await dialog.findByRole('checkbox', { name: 'Deploy the new image as a repair' });
+      expect(calls.some(c => c.method === 'POST')).toBe(false);
+      expect(deploy.disabled).toBe(true);
+      fireEvent.click(box);
+      expect(deploy.disabled).toBe(false);
+    });
+
+    it('is not offered to auditors or without permission', async () => {
+      open('/kubernetes', { 'GET /clusters': { body: [{ ...sick, allow_deploy: false }] } });
+      expect((await row('web')).queryByRole('button')).toBeNull();
+      cleanup();
+      open('/kubernetes', { 'GET /clusters': { body: [sick] } }, 'auditor');
+      expect((await row('web')).queryByRole('button')).toBeNull();
+    });
   });
 
   it('sends nothing when the gateway serves another cluster by now', async () => {
@@ -736,6 +775,22 @@ describe('Deployment detail', () => {
     expect(screen.getByRole('alert').textContent).toContain('web-1/app 컨테이너가 계속 다시 시작합니다(2번).');
   });
 
+  it('says how many deployments come first', async () => {
+    detail({ state: 'sent', ahead: 2 });
+    expect(await screen.findByText(/^Waiting for 2 earlier deployments/)).toBeTruthy();
+    expect(screen.queryByText(/It can start until/)).toBeNull();
+  });
+
+  it('names the way out when the previous image does not run either', async () => {
+    detail({ action: 'undo', undo_of: 6, state: 'rollback-failed', reason: 'kube.reason.restarts', params: ['web-1/app', '2'] });
+    expect((await screen.findByRole('alert')).textContent).toContain('deploy an image that worked from the workload list');
+  });
+
+  it('tells an old gateway from a broken repair', async () => {
+    detail({ repair: true, state: 'refused', reason: 'job.reason.malformed' });
+    expect((await screen.findByRole('alert')).textContent).toContain('too old for repairs');
+  });
+
   it('shows a finished undo as a success', async () => {
     detail({ action: 'undo', undo_of: 6, state: 'rolled-back', before_image: NEW, image: WEB });
     expect(await screen.findByText('The previous image runs again.')).toBeTruthy();
@@ -827,9 +882,9 @@ describe('image names and texts', () => {
 
   it('has a text for every reason and note of the agent', () => {
     const keys = [
-      ...['kubectl', 'workload', 'container', 'image', 'same', 'gitops', 'owned', 'paused', 'on-delete', 'unhealthy', 'empty',
+      ...['kubectl', 'forbidden', 'login', 'workload', 'container', 'image', 'same', 'gitops', 'owned', 'paused', 'on-delete', 'unhealthy', 'empty',
         'pull-policy', 'digest', 'rollout', 'restarts', 'not-ready', 'changed', 'interrupted'].map(k => 'kube.reason.' + k),
-      ...['helm', 'no-readiness', 'pinned', 'one-replica'].map(k => 'kube.note.' + k),
+      ...['helm', 'no-readiness', 'pinned', 'one-replica', 'repair'].map(k => 'kube.note.' + k),
       ...['allow-deploy-off', 'kubeconfig', 'changed'].map(k => 'deploy.reason.' + k),
       ...['malformed', 'schema', 'id', 'replayed', 'not-yet-valid', 'expired', 'lifetime', 'replay-list'].map(k => 'job.reason.' + k),
     ];

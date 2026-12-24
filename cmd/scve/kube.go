@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,7 @@ func kubeMain(args []string) int {
 		fs.DurationVar(&r.Soak, "soak", 5*time.Minute, "")
 		fs.BoolVar(&plan, "plan", false, "")
 		fs.BoolVar(&yes, "yes", false, "")
+		fs.BoolVar(&r.Repair, "repair", false, "")
 	case "undo":
 		fs.BoolVar(&yes, "yes", false, "")
 	case "list":
@@ -121,7 +123,8 @@ func kubeMain(args []string) int {
 			for _, n := range tx.Notes {
 				fmt.Println(o.kubeText(n, []string{tx.Restore}))
 			}
-			if tx.State == kube.StateDone {
+			// Before a repair there was no image worth going back to.
+			if tx.State == kube.StateDone && !slices.Contains(tx.Notes, kube.NoteRepair) {
 				fmt.Println(o.t("kube.undoHint", tx.ID))
 			}
 		}

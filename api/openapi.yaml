@@ -661,7 +661,8 @@ paths:
         workload or container returns 404. Conflicts return 409 with emergency_stop,
         deploy_off, gateway_silent, workload_refused, image_changed, same_image,
         not_always, other_repository or busy. A gateway becomes silent after
-        more than 15 minutes without a report. The agent has 15 minutes to start.
+        more than 15 minutes without a report. The agent has 15 minutes to start,
+        not counting the time in which it works on earlier deployments (4 hours at most).
       security: [{"cookie": [], "csrf": []}, {"bearer": []}]
       requestBody:
         required: true
@@ -683,6 +684,7 @@ paths:
                 soak: {type: string, description: Go duration from 0 to 60m}
                 comment: {type: string}
                 other_repository: {type: boolean, default: false, description: Confirm a repository change}
+                repair: {type: boolean, default: false, description: Accept a workload that is not healthy now}
       responses:
         '201': {$ref: '#/components/responses/Deployment'}
         default: {$ref: '#/components/responses/Error'}
@@ -1004,11 +1006,13 @@ components:
         action: {enum: [redeploy, undo]}
         undo_of: {type: [integer, 'null']}
         undone_by: {type: [integer, 'null']}
-        can_undo: {type: boolean, description: Latest completed redeploy with a journal. Gateway and workload checks still apply.}
+        can_undo: {type: boolean, description: Latest completed redeploy with a journal, unless the workload was not healthy before it. Gateway and workload checks still apply.}
         before_image: {type: string}
         image: {type: string}
         timeout: {type: string}
         soak: {type: string}
+        repair: {type: boolean, description: The workload was allowed to be unhealthy. There is no undo then.}
+        ahead: {type: integer, description: Deployments that the gateway handles before this waiting one}
         state: {$ref: '#/components/schemas/DeploymentState'}
         reason: {type: string}
         params: {type: array, items: {type: string}}

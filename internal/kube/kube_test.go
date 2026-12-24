@@ -291,6 +291,89 @@ func TestStuckStatefulSet(t *testing.T) {
 	}
 }
 
+// After a way back that failed, the working image must be able to return.
+func TestRepair(t *testing.T) {
+	broken := func(kind string) (*cluster, Request) {
+		c, r := newCluster(t), ask("shop:2")
+		c.kind, r.Kind = kind, kind
+		c.ready = func(image string, _ int) bool { return image == "shop:2" }
+		if kind == "statefulset" {
+			c.stuck = "broken"
+		}
+		return c, r
+	}
+	for _, kind := range []string{"deployment", "statefulset", "daemonset"} {
+		c, r := broken(kind)
+		if tx, err := setup(t, c).Deploy(t.Context(), r); err != nil || tx.State != StateRefused || tx.Reason != ReasonUnhealthy || len(c.patches) != 0 {
+			t.Errorf("%s without repair: %s %s, %v", kind, tx.State, tx.Reason, err)
+		}
+		r.Repair = true
+		r.Expected = "shop:1"
+		tx, err := setup(t, c).Deploy(t.Context(), r)
+		if err != nil || tx.State != StateDone || c.image != "shop:2" || !slices.Contains(tx.Notes, NoteRepair) {
+			t.Errorf("%s: %s %s, %v", kind, tx.State, tx.Reason, err)
+		}
+		if want := map[string]int{"statefulset": 1}[kind]; c.deleted != want {
+			t.Errorf("%s: %d pods deleted, want %d", kind, c.deleted, want)
+		}
+	}
+	// Pods that never pulled an image have no digest.
+	c, r := broken("deployment")
+	c.digest, r.Repair = map[string]string{}, true
+	if tx, err := setup(t, c).Deploy(t.Context(), r); err != nil || tx.State != StateDone || tx.Restore != "shop:1" {
+		t.Errorf("no digest: %s %s %s, %v", tx.State, tx.Reason, tx.Restore, err)
+	}
+	// The new image is broken too: the previous one returns, and nobody
+	// is told that it works.
+	c, r = broken("statefulset")
+	c.ready, r.Repair = func(string, int) bool { return false }, true
+	if tx, err := setup(t, c).Deploy(t.Context(), r); err != nil || tx.State != StateRollbackFailed || c.image != "shop:1" {
+		t.Errorf("no repair: %s %s %s, %v", tx.State, tx.Reason, c.image, err)
+	}
+	// Every other refusal stays.
+	c, r = broken("deployment")
+	c.notes, r.Repair = m{"argocd.argoproj.io/tracking-id": "x"}, true
+	if tx, err := setup(t, c).Deploy(t.Context(), r); err != nil || tx.Reason != ReasonGitOps || len(c.patches) != 0 {
+		t.Errorf("Argo CD: %s %s, %v", tx.State, tx.Reason, err)
+	}
+	// A healthy workload is not treated as a broken one.
+	c, r = newCluster(t), ask("shop:2")
+	r.Repair = true
+	if tx, err := setup(t, c).Deploy(t.Context(), r); err != nil || tx.State != StateDone || slices.Contains(tx.Notes, NoteRepair) {
+		t.Errorf("healthy: %s %v, %v", tx.State, tx.Notes, err)
+	}
+}
+
+// When every pod breaks, people wait for the way back.
+func TestShortOutage(t *testing.T) {
+	c := newCluster(t)
+	c.ready = func(image string, n int) bool { return image == "shop:1" || n < 5 }
+	r := ask("shop:2")
+	r.Soak = 10 * time.Minute
+	tx, err := setup(t, c).Deploy(t.Context(), r)
+	if err != nil || tx.State != StateRolledBack || tx.Reason != ReasonNotReady {
+		t.Fatalf("%s %s, %v", tx.State, tx.Reason, err)
+	}
+	at := map[string]time.Time{}
+	for _, ev := range tx.Events {
+		at[ev.State] = ev.Time
+	}
+	if d := at[StateRollingBack].Sub(at[StateChecking]); d > 30*time.Second {
+		t.Errorf("put back %s after the last healthy moment", d)
+	}
+	// A pod that moves to another node is a new one, which gets its time.
+	c = newCluster(t)
+	c.onAsk = func(c *cluster) {
+		if len(c.patches) == 1 && c.asks == 5 {
+			c.uid++
+		}
+	}
+	c.ready = func(image string, n int) bool { return image == "shop:1" || n < 5 || n > 12 }
+	if tx, err := setup(t, c).Deploy(t.Context(), r); err != nil || tx.State != StateDone {
+		t.Errorf("moved: %s %s, %v", tx.State, tx.Reason, err)
+	}
+}
+
 // Ctrl+C while the new image starts must not leave it half done.
 func TestInterrupted(t *testing.T) {
 	c := newCluster(t)

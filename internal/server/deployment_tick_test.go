@@ -22,7 +22,7 @@ func TestDeploymentMinuteTick(t *testing.T) {
 			q.exec(`INSERT INTO deployments(job_id,hostname,context,namespace,kind,name,container,action,
 				before_image,image,state,document,signature,created_by,created_by_uid,created_at,not_after,updated_at,comment)
 				VALUES(?,'gateway','prod','shop','deployment',?,'app','redeploy','web:1','web:2',?,'','','admin',1,?,?,?,'')`,
-				d.name, d.name, d.state, stamp(now.Add(-15*time.Minute)), stamp(d.deadline), stamp(now))
+				d.name, d.name, d.state, stamp(d.deadline.Add(-15*time.Minute)), stamp(d.deadline), stamp(now))
 		}
 		q.tick()
 		for _, d := range q.rows("SELECT name,state FROM deployments") {

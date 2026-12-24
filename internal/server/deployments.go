@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/kwl3434/scve/internal/jobsig"
@@ -18,7 +19,9 @@ const latestChange = `(h.host_id IS NOT NULL AND h.action='redeploy' AND h.state
 
 const deploymentQuery = `SELECT h.*,
  (SELECT u.id FROM deployments u WHERE u.undo_of=h.id AND u.state='rolled-back' ORDER BY u.id DESC LIMIT 1) AS undone_by,
- ` + latestChange + ` AS latest_change
+ ` + latestChange + ` AS latest_change,
+ (SELECT count(*) FROM deployments a WHERE h.state='sent' AND a.host_id=h.host_id
+  AND (a.state='running' OR a.state='sent' AND a.id<h.id)) AS ahead
  FROM deployments h WHERE ` + visible
 
 func (q *request) deployment(id any) row {
@@ -26,7 +29,59 @@ func (q *request) deployment(id any) row {
 	if d == nil {
 		fail(404)
 	}
+	q.showDeadline(d)
 	return d
+}
+
+// A gateway works through its deployments one at a time. The time that it
+// spends on earlier ones does not count against the next, up to a limit: nobody
+// expects a start long after the click.
+const queueLimit = 4 * time.Hour
+
+// startDeadline is the end of the time in which a waiting deployment can start.
+func (q *request) startDeadline(d row) time.Time {
+	created := when(d["created_at"])
+	from := created
+	if d["host_id"] != "" {
+		busy := q.one(`SELECT state,updated_at FROM deployments WHERE host_id=? AND id<>? AND started_at<>''
+			ORDER BY state='running' DESC,updated_at DESC LIMIT 1`, d["host_id"], d["id"])
+		signs := []string{busy["updated_at"]}
+		if busy["state"] == jobRunning {
+			// Its reports show that the gateway is still at work.
+			signs = append(signs, q.one("SELECT reported_at FROM clusters WHERE host_id=?", d["host_id"])["reported_at"])
+		}
+		for _, s := range signs {
+			if t := when(s); t.After(from) {
+				from = t
+			}
+		}
+	}
+	end := from.Add(jobsig.DeployStart)
+	if limit := created.Add(queueLimit); end.After(limit) {
+		return limit
+	}
+	return end
+}
+
+func (q *request) showDeadline(d row) {
+	if d["state"] == jobSent {
+		d["not_after"] = stamp(q.startDeadline(d))
+	}
+}
+
+// renewDeployment signs a waiting instruction again when its own time ends
+// before the deadline. The agent accepts only 15 minutes, and asks the server
+// once more before it starts.
+func (q *request) renewDeployment(d row) {
+	if q.now.Before(when(d["not_after"]).Add(-time.Minute)) {
+		return
+	}
+	doc := deploymentDoc(d)
+	doc.IssuedAt, doc.NotAfter = q.now, q.now.Add(jobsig.DeployStart)
+	data, err := jobsig.EncodeDeploy(doc)
+	check(err)
+	d["document"], d["signature"], d["not_after"] = string(data), string(jobsig.Sign(q.signer, data)), stamp(doc.NotAfter)
+	q.exec("UPDATE deployments SET document=?,signature=?,not_after=? WHERE id=?", data, []byte(d["signature"]), d["not_after"], d["id"])
 }
 
 func (q *request) deployments(action string) any {
@@ -83,6 +138,7 @@ func (q *request) deploymentList() any {
 	args = append(args, q.param("limit", 100, 1000))
 	out := []object{}
 	for _, d := range q.rows(query+" ORDER BY h.id DESC LIMIT ?", args...) {
+		q.showDeadline(d)
 		out = append(out, deploymentView(d))
 	}
 	return out
@@ -95,12 +151,13 @@ func deploymentDoc(d row) jobsig.Deploy {
 }
 
 func canUndo(d row) bool {
-	return d["latest_change"] == "1" && d["undone_by"] == "" && kube.ValidTxID(d["tx"])
+	// The gateway says when the image before was the broken one.
+	return d["latest_change"] == "1" && d["undone_by"] == "" && kube.ValidTxID(d["tx"]) && !strings.Contains(d["notes"], `"`+kube.NoteRepair+`"`)
 }
 
 func deploymentView(d row) object {
 	doc := deploymentDoc(d)
-	o := object{"timeout": doc.Timeout, "soak": doc.Soak, "can_undo": canUndo(d)}
+	o := object{"timeout": doc.Timeout, "soak": doc.Soak, "repair": doc.Repair, "ahead": number(d["ahead"]), "can_undo": canUndo(d)}
 	for _, k := range []string{"id", "host_id", "owner_team_id", "created_by_uid", "undo_of", "undone_by"} {
 		o[k] = nil
 		if d[k] != "" {
@@ -131,6 +188,7 @@ type deployInput struct {
 	Soak            string  `json:"soak"`
 	Comment         string  `json:"comment"`
 	OtherRepository bool    `json:"other_repository"`
+	Repair          bool    `json:"repair"`
 }
 
 func (q *request) startDeployment(old row) any {
@@ -163,11 +221,11 @@ func (q *request) startDeployment(old row) any {
 			fail(400)
 		}
 		doc = jobsig.Deploy{Action: "redeploy", Namespace: b.Namespace, Kind: b.Kind, Name: b.Name,
-			Container: b.Container, Expected: b.Expected, Image: *b.Image, Timeout: b.Timeout, Soak: b.Soak}
+			Container: b.Container, Expected: b.Expected, Image: *b.Image, Timeout: b.Timeout, Soak: b.Soak, Repair: b.Repair}
 		target = cmp.Or(doc.Image, doc.Expected)
 	} else {
 		doc = deploymentDoc(old)
-		doc.Action, doc.Expected, doc.Image, doc.Tx = "undo", old["image"], "", old["tx"]
+		doc.Action, doc.Expected, doc.Image, doc.Tx, doc.Repair = "undo", old["image"], "", old["tx"], false
 		target, undoOf = old["before_image"], number(old["id"])
 	}
 	id, err := jobsig.NewID()
@@ -222,8 +280,9 @@ func (q *request) checkWorkload(cluster row, doc jobsig.Deploy, other bool) {
 			if c.Name != doc.Container {
 				continue
 			}
-			// Like Engine.UndoRequest, allow restoring a broken rollout.
-			if w.Refusal != "" && !(doc.Action == "undo" && w.Refusal == kube.ReasonUnhealthy) {
+			// Like the engine, allow restoring a broken rollout, and a
+			// repair that a person asked for.
+			if w.Refusal != "" && !(w.Refusal == kube.ReasonUnhealthy && (doc.Action == "undo" || doc.Repair)) {
 				q.deployConflict("workload_refused")
 			}
 			if doc.Expected != c.Image {
@@ -286,7 +345,7 @@ func (q *request) changeDeployment(d row, state, action string) {
 
 func (q *request) expireDeployments() {
 	for _, d := range q.rows("SELECT * FROM deployments WHERE state='sent'") {
-		if !q.now.Before(when(d["not_after"])) {
+		if !q.now.Before(q.startDeadline(d)) {
 			q.changeDeployment(d, jobExpired, "deployment-expired")
 		}
 	}
