@@ -1,7 +1,7 @@
 {
- "updated": "2026-12-23 10:11 UTC",
- "commit": "91716fa5a171ca9bc279df1967613ffb530830d8",
- "run_url": "https://github.com/kwl3434/scve/actions/runs/51298231434",
+ "updated": "2026-12-24 06:59 UTC",
+ "commit": "ac79ecd4655bf542b403b57511757974ae37d649",
+ "run_url": "https://github.com/kwl3434/scve/actions/runs/51526754409",
  "apps": [
   "nginx",
   "apache",
@@ -60,7 +60,7 @@
    },
    "node": {
     "code": "P",
-    "detail": "passed: 1:26.12.1-1.module_el8.10.0+4394+94ef1078 → 1:26.13.1-1.module_el8.10.0+4401+d0946b35, manual and automatic rollback"
+    "detail": "passed: 1:26.12.1-1.module_el8.10.0+4394+94ef1078 → 1:26.15.1-2.module_el8.10.0+4437+bd924d7c, manual and automatic rollback"
    }
   },
   "alma-9": {
@@ -189,8 +189,8 @@
     "detail": "passed: 1:21.0.3.0.9-1.el8 → 1:21.0.13.1.2-1.1.el8_10, manual and automatic rollback"
    },
    "node": {
-    "code": "N",
-    "detail": "nothing to fix in 1:26.12.1-1.module+el8.10.0+40468+7c6d81a0 (exit 2, see node-plan.log)"
+    "code": "P",
+    "detail": "passed: 1:26.12.1-1.module+el8.10.0+40468+7c6d81a0 → 1:26.15.1-2.module+el8.10.0+40559+e90fc429, manual and automatic rollback"
    }
   },
   "rocky-9": {
