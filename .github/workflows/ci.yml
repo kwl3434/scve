@@ -51,6 +51,12 @@ jobs:
           go-version-file: go.mod
       - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
       - run: sh packaging/build.sh 0.0.0-ci.${{ github.run_number }} "$RUNNER_TEMP/dist"
+      - name: Checksums fit the names that GitHub gives release files
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          test "$(ls *.deb *.rpm | wc -l)" = 4
+          test -z "$(ls | tr -d 'A-Za-z0-9._\n-')"
+          sha256sum -c SHA256SUMS
       - name: Install and run the .deb on the runner
         run: |
           sudo apt-get install -y "$RUNNER_TEMP"/dist/scve_*_amd64.deb

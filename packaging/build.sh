@@ -22,5 +22,13 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "
 cp LICENSE README.md README.ko.md README.ja.md "$work/$name/"
 (cd "$work" && zip -qr "$out/$name.zip" "$name")
 rm -rf packaging/.build
-(cd "$out" && sha256sum * > SHA256SUMS)
+# GitHub turns "~" in the name of a release file into ".". Use its names, or
+# "sha256sum -c SHA256SUMS" does not find the packages of a beta version.
+(
+  cd "$out"
+  for f in *~*; do
+    [ ! -e "$f" ] || mv "$f" "$(printf %s "$f" | tr '~' .)"
+  done
+  sha256sum * > SHA256SUMS
+)
 ls -la "$out"
