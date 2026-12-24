@@ -18,6 +18,7 @@ export function useEmergencyStop() {
   const state = status.data;
   const label = t(state?.on ? 'releaseStop' : 'emergencyStop');
   return {
+    on: !!state?.on,
     button: admin && state && (
       <button className="btn btn-sm emergency-control" aria-label={label} title={label}
         onClick={() => setTarget(!state.on)}>

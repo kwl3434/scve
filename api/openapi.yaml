@@ -7,8 +7,10 @@ info:
     Remediators can only access their teams' hosts. Auditors can read all data.
     User, team, token and settings administration requires a session.
     JSON bodies reject duplicate keys, incorrect case and unknown fields.
-    Limits are 1 MiB for JSON, 32 MiB decoded for gzip inventories and 1 GiB for uploads.
-    Enrollment tokens expire after 24 hours. Agent tokens only authorize inventory and their own host's job endpoints.
+    Limits are 1 MiB for ordinary JSON, 32 MiB decoded for gzip inventories, 8 MiB decoded
+    for gzip workload reports, 16 MiB for deployment event reports (8 MiB after
+    trimming text) and 1 GiB for uploads.
+    Enrollment tokens expire after 24 hours. Agent tokens only authorize agent endpoints for their own host.
     Sign-in is temporarily locked after 5 failures for a name or 30 for an IP within
     a rolling 15-minute inactivity window. Sessions last 7 days or until server restart.
     Times use UTC. The default findings page holds 100 items.
@@ -517,6 +519,215 @@ paths:
           content:
             application/json: {"schema": {"type": "object", "properties": {"id": {"type": "string"}, "state": {"type": "string"}}}}
         default: {"$ref": "#/components/responses/Error"}
+  /agent/workloads:
+    post:
+      summary: Report the gateway's Kubernetes workloads (agent token)
+      description: |
+        Send at startup, every five minutes and after deployment. Send an empty list
+        for an empty cluster. On error omit workloads and send a short problem to
+        keep the last list for this context. Send off=true without workloads when
+        removing the gateway. Changing context or removing the gateway cancels
+        pending instructions and preserves history. An unsupported image is
+        listed but cannot be deployed. Other containers can still be deployed.
+      security: [{"bearer": []}]
+      parameters:
+        - {in: header, name: Content-Encoding, required: true, schema: {const: gzip}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [schema]
+              properties:
+                schema: {const: scve.workloads/v1}
+                context: {type: string}
+                allow_deploy: {type: boolean, default: false}
+                problem: {type: string}
+                off: {type: boolean}
+                workloads:
+                  type: array
+                  maxItems: 5000
+                  items: {$ref: '#/components/schemas/Workload'}
+      responses:
+        '200': {description: Workload report accepted}
+        default: {$ref: '#/components/responses/Error'}
+  /agent/deploys:
+    get:
+      summary: Signed deployments for this gateway (agent token)
+      description: Running deployments are for recovery only. Verify the signature over the exact bytes before parsing.
+      security: [{"bearer": []}]
+      responses:
+        '200':
+          description: Running and sent deployment instructions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, state, job, sig]
+                  properties:
+                    id: {type: string}
+                    state: {enum: [sent, running]}
+                    job:
+                      type: string
+                      contentEncoding: base64
+                      contentMediaType: application/json
+                      contentSchema: {$ref: '#/components/schemas/DeploymentInstruction'}
+                      description: Exact bytes of the scve.deploy/v1 document
+                    sig: {type: string, contentEncoding: base64, description: Ed25519 signature over job bytes}
+        default: {$ref: '#/components/responses/Error'}
+  /agent/deploys/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[0-9a-f]{32}$'}}
+    get:
+      summary: Claim a deployment before starting (agent token)
+      description: |
+        A sent deployment becomes running only before its deadline and after
+        checking the emergency stop, gateway and creator's current rights.
+        An undo must still refer to the latest finished change. Otherwise the
+        deployment expires or is cancelled. Another host's instruction returns 404.
+      security: [{"bearer": []}]
+      responses:
+        '200': {$ref: '#/components/responses/DeploymentStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /agent/deploys/{id}/events:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[0-9a-f]{32}$'}}
+    post:
+      summary: Report deployment steps and the final outcome (agent token)
+      description: |
+        Events are unique by time, state and key. Only a refusal can arrive before
+        claim. A late result replaces lost. Other final states never change.
+        A duplicate does not reset the silence timer. The request body is limited
+        to 16 MiB. After shortening long diagnostics the report must fit in 8 MiB.
+      security: [{"bearer": []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                state: {enum: [done, refused, rolled-back, rollback-failed], description: Omit while running}
+                reason: {type: string}
+                params: {type: array, items: {type: string}}
+                before: {type: string}
+                after: {type: string}
+                tx: {type: string}
+                notes: {type: array, items: {type: string}}
+                events: {type: array, items: {$ref: '#/components/schemas/DeploymentEvent'}}
+      responses:
+        '200': {$ref: '#/components/responses/DeploymentStatus'}
+        '413': {description: Deployment report exceeds a size limit}
+        default: {$ref: '#/components/responses/Error'}
+  /clusters:
+    get:
+      summary: Workloads and image findings on visible gateways
+      description: |
+        Findings count open CVE and package pairs once across visible hosts.
+        An image without a registry uses Docker Hub and a missing tag defaults
+        to latest. A null count means no matching inventory could be fully
+        checked, including when OS or library vulnerability data is missing.
+        Zero counts mean a check found no open findings.
+      responses:
+        '200':
+          description: Clusters and their last successful lists
+          content:
+            application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Cluster'}}}
+        default: {$ref: '#/components/responses/Error'}
+  /deployments:
+    get:
+      summary: Visible deployment history, newest first
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
+        - {in: query, name: host_id, schema: {type: integer, minimum: 1}}
+        - {in: query, name: namespace, schema: {type: string}}
+        - {in: query, name: kind, schema: {enum: [deployment, statefulset, daemonset]}}
+        - {in: query, name: name, schema: {type: string}}
+      responses:
+        '200':
+          description: Matching deployments
+          content:
+            application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Deployment'}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      summary: Start a deployment as an administrator or a remediator of the gateway
+      description: |
+        Invalid names, images or durations return 400. An invisible or missing host,
+        workload or container returns 404. Conflicts return 409 with emergency_stop,
+        deploy_off, gateway_silent, workload_refused, image_changed, same_image,
+        not_always, other_repository or busy. A gateway becomes silent after
+        more than 15 minutes without a report. The agent has 15 minutes to start.
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [host_id, namespace, kind, name, container, expected, image, timeout, soak]
+              properties:
+                host_id: {type: integer, minimum: 1}
+                namespace: {type: string}
+                kind: {enum: [deployment, statefulset, daemonset]}
+                name: {type: string}
+                container: {type: string}
+                expected: {type: string, description: Exact image seen by the person starting the deployment}
+                image: {type: string, description: Empty to pull the same tag again when always is true}
+                timeout: {type: string, description: Go duration from 1m to 60m}
+                soak: {type: string, description: Go duration from 0 to 60m}
+                comment: {type: string}
+                other_repository: {type: boolean, default: false, description: Confirm a repository change}
+      responses:
+        '201': {$ref: '#/components/responses/Deployment'}
+        default: {$ref: '#/components/responses/Error'}
+  /deployments/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: integer}}
+    get:
+      summary: One deployment with events in time order
+      responses:
+        '200': {$ref: '#/components/responses/Deployment'}
+        default: {$ref: '#/components/responses/Error'}
+  /deployments/{id}/undo:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: integer}}
+    post:
+      summary: Put the previous image back
+      description: |
+        Only the latest completed change can be undone. It must be a done redeploy
+        with a journal on this gateway. The emergency stop, gateway permissions,
+        report age, listed image and busy checks still apply. An unhealthy
+        workload can be restored. All other workload refusals still block undo.
+        A successful undo ends as rolled-back. The original shows undone_by.
+        An ineligible deployment returns 409 with cannot_undo.
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, properties: {comment: {type: string}}}
+      responses:
+        '201': {$ref: '#/components/responses/Deployment'}
+        default: {$ref: '#/components/responses/Error'}
+  /deployments/{id}/cancel:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: integer}}
+    post:
+      summary: Cancel a sent deployment or mark a silent one lost
+      description: |
+        A running deployment cannot be stopped. After timeout plus soak plus
+        45 minutes without a new event it can be marked lost. Earlier requests
+        return 409 with running. Final deployments return 409 with finished.
+      security: [{"cookie": [], "csrf": []}, {"bearer": []}]
+      responses:
+        '200': {$ref: '#/components/responses/Deployment'}
+        default: {$ref: '#/components/responses/Error'}
   /policy:
     get:
       summary: "Patch policy (all roles)"
@@ -665,6 +876,19 @@ paths:
         default: {"$ref": "#/components/responses/Error"}
 components:
   responses:
+    DeploymentStatus:
+      description: State of this gateway's instruction
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              id: {type: string}
+              state: {$ref: '#/components/schemas/DeploymentState'}
+    Deployment:
+      description: Deployment record
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Deployment'}}
     Error:
       description: Invalid request, missing credentials, denied access, missing resource or service failure
       content:
@@ -678,6 +902,129 @@ components:
     csrf: {type: apiKey, in: header, name: X-CSRF-Token}
     bearer: {type: http, scheme: bearer}
   schemas:
+    WorkloadContainer:
+      type: object
+      required: [name, image, always]
+      properties:
+        name: {type: string}
+        image: {type: string}
+        always: {type: boolean}
+    Workload:
+      type: object
+      required: [namespace, kind, name, wanted, available, containers]
+      properties:
+        namespace: {type: string}
+        kind: {enum: [deployment, statefulset, daemonset]}
+        name: {type: string}
+        wanted: {type: integer, minimum: 0}
+        available: {type: integer, minimum: 0}
+        refusal: {type: string}
+        params: {type: [array, 'null'], items: {type: string}}
+        containers:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/WorkloadContainer'}
+    Cluster:
+      type: object
+      properties:
+        host_id: {type: integer}
+        hostname: {type: string}
+        context: {type: string}
+        allow_deploy: {type: boolean}
+        problem: {type: string}
+        reported_at: {type: string, format: date-time}
+        listed_at: {type: [string, 'null'], format: date-time}
+        workloads:
+          type: array
+          items:
+            $ref: '#/components/schemas/Workload'
+            properties:
+              deployment:
+                type: [object, 'null']
+                properties:
+                  id: {type: integer}
+                  state: {enum: [sent, running]}
+              containers:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkloadContainer'
+                  properties:
+                    findings:
+                      type: [object, 'null']
+                      properties:
+                        urgent: {type: integer}
+                        high: {type: integer}
+                        normal: {type: integer}
+    DeploymentInstruction:
+      type: object
+      additionalProperties: false
+      required: [schema, id, machine_id, issued_at, not_after, action, namespace, kind, name, container, expected, image, timeout, soak]
+      properties:
+        schema: {const: scve.deploy/v1}
+        id: {type: string, pattern: '^[0-9a-f]{32}$'}
+        machine_id: {type: string}
+        issued_at: {type: string, format: date-time}
+        not_after: {type: string, format: date-time, description: Start deadline exactly 15 minutes after issue}
+        action: {enum: [redeploy, undo]}
+        namespace: {type: string}
+        kind: {enum: [deployment, statefulset, daemonset]}
+        name: {type: string}
+        container: {type: string}
+        expected: {type: string}
+        image: {type: string, description: Empty for undo or pulling the current tag again}
+        timeout: {type: string}
+        soak: {type: string}
+        tx: {type: string, description: Journal ID of the original deployment}
+      if: {properties: {action: {const: undo}}}
+      then: {required: [tx], properties: {image: {const: ''}}}
+      else: {not: {required: [tx]}}
+    DeploymentState:
+      enum: [sent, running, done, refused, rolled-back, rollback-failed, cancelled, expired, lost]
+    DeploymentEvent:
+      type: object
+      required: [time, state]
+      properties:
+        time: {type: string, format: date-time}
+        state: {type: string}
+        key: {type: string}
+        params: {type: array, items: {type: string}}
+    Deployment:
+      type: object
+      properties:
+        id: {type: integer}
+        job_id: {type: string}
+        host_id: {type: [integer, 'null']}
+        hostname: {type: string}
+        owner_team_id: {type: [integer, 'null']}
+        context: {type: string}
+        namespace: {type: string}
+        kind: {enum: [deployment, statefulset, daemonset]}
+        name: {type: string}
+        container: {type: string}
+        action: {enum: [redeploy, undo]}
+        undo_of: {type: [integer, 'null']}
+        undone_by: {type: [integer, 'null']}
+        can_undo: {type: boolean, description: Latest completed redeploy with a journal. Gateway and workload checks still apply.}
+        before_image: {type: string}
+        image: {type: string}
+        timeout: {type: string}
+        soak: {type: string}
+        state: {$ref: '#/components/schemas/DeploymentState'}
+        reason: {type: string}
+        params: {type: array, items: {type: string}}
+        notes: {type: array, items: {type: string}}
+        tx: {type: string}
+        created_by: {type: string}
+        created_by_uid: {type: integer}
+        created_at: {type: string, format: date-time}
+        not_after: {type: string, format: date-time}
+        started_at: {type: string, description: UTC timestamp or empty before claim}
+        updated_at: {type: string, format: date-time}
+        comment: {type: string}
+        events:
+          type: array
+          description: Only in deployment detail
+          items: {$ref: '#/components/schemas/DeploymentEvent'}
     NamedID:
       type: object
       properties:

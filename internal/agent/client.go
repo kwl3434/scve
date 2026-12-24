@@ -32,7 +32,10 @@ type Config struct {
 	AllowPatch bool `json:"allow_patch"`
 	// AllowRestart is the second local switch on Windows, where an update
 	// needs a restart: scve agent allow-restart on.
-	AllowRestart bool `json:"allow_restart,omitempty"`
+	AllowRestart bool   `json:"allow_restart,omitempty"`
+	Kubeconfig   string `json:"kubeconfig,omitempty"`
+	KubeContext  string `json:"kube_context,omitempty"`
+	AllowDeploy  bool   `json:"allow_deploy,omitempty"`
 }
 
 // PublicKey decodes the pinned server key; ok is false without a valid key.

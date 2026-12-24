@@ -15,6 +15,7 @@ import (
 
 	"github.com/kwl3434/scve/internal/auth"
 	"github.com/kwl3434/scve/internal/handover"
+	"github.com/kwl3434/scve/internal/kube"
 	"github.com/kwl3434/scve/internal/patch"
 	"github.com/kwl3434/scve/internal/winpatch"
 )
@@ -81,6 +82,7 @@ const upgradePoll = time.Minute
 // RunOptions configures dependencies for RunWith (used by Run with zero values
 // in production, and with fakes in tests).
 type RunOptions struct {
+	Kube       *kube.Engine                                                                           // nil = use the host kubeconfig, if configured
 	Collector  *Collector                                                                             // nil = Collector{Root: "/"}
 	LoadLocal  func() (patch.LocalConfig, error)                                                      // nil = patch.LoadLocalConfig(patch.LocalConfigPath)
 	Engine     Engine                                                                                 // non-nil enables the job loop even off Linux
@@ -171,6 +173,8 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 	if seenFile == "" {
 		seenFile = SeenPath()
 	}
+	gate := gateway{path: path, fake: opt.Kube, now: now, logf: logf, seen: &Jobs{SeenFile: seenFile, Now: now, Logf: logf}}
+	gate.configure(c, client)
 
 	var jobs *Jobs
 	var eng *patch.Engine
@@ -193,6 +197,7 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 			return err
 		}
 		p.Libraries, p.Containers = found.Libraries, found.Containers
+		gate.machine = p.Host.MachineID
 		if jobs != nil {
 			p.Patch = jobs.Status()
 			jobs.MachineID = p.Host.MachineID
@@ -252,38 +257,34 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 		if eng != nil {
 			jobs.journal = eng
 		}
-		recoverFn := opt.Recover
-		if recoverFn == nil && eng != nil {
-			recoverFn = eng.Recover
-		}
-		var txs []patch.Tx
-		if recoverFn != nil {
-			txs, err = recoverFn(ctx)
-			if err != nil {
-				return err
-			}
-		}
-		// A recovered job transaction reports its final state for that job.
-		// When recovery needs a human, the agent stops before any inventory:
-		// the final report is still sent, but not the post-job inventory.
-		stop := patch.RecoveryCode(txs, nil) != 0
+	}
+	// Recover local changes before any inventory can wait on the manager.
+	recoverFn := opt.Recover
+	if recoverFn == nil && eng != nil {
+		recoverFn = eng.Recover
+	}
+	var txs []patch.Tx
+	if recoverFn != nil {
+		txs, err = recoverFn(ctx)
+	}
+	gate.recover(ctx)
+	if err != nil {
+		return err
+	}
+	// When patch recovery needs a human, send the final reports and
+	// stop before the post-job inventory.
+	stop := patch.RecoveryCode(txs, nil) != 0
+	if jobs != nil {
 		if stop {
 			jobs.afterFinal = nil
 		}
 		if _, ok := c.PublicKey(); ok {
 			jobs.Recovered(ctx, txs)
 		}
-		if stop {
-			return errors.New("patch recovery needs intervention")
-		}
-	} else if opt.Recover != nil {
-		txs, err := opt.Recover(ctx)
-		if err != nil {
-			return err
-		}
-		if patch.RecoveryCode(txs, nil) != 0 {
-			return errors.New("patch recovery needs intervention")
-		}
+	}
+	if stop {
+		gate.flush(ctx)
+		return errors.New("patch recovery needs intervention")
 	}
 
 	invDelay := func() time.Duration {
@@ -307,6 +308,7 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 				client = HTTPClient(reloaded.Fingerprint)
 			}
 			c = reloaded
+			gate.configure(c, client)
 			if jobs != nil {
 				if cfg, lerr := loadLocal(); lerr != nil {
 					logf("local checks configuration invalid: %v", lerr)
@@ -349,10 +351,14 @@ func RunWith(ctx context.Context, path string, once bool, interval time.Duration
 				nextPoll = time.Time{}
 			}
 		}
+		nextDeploy := gate.poll(ctx)
 		if once {
 			return nil
 		}
 		next := nextInv
+		if !nextDeploy.IsZero() && nextDeploy.Before(next) {
+			next = nextDeploy
+		}
 		if !nextPoll.IsZero() && nextPoll.Before(next) {
 			next = nextPoll
 		}

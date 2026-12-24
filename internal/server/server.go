@@ -176,6 +176,7 @@ type request struct {
 	importRequired                          []string
 	importEcosystems                        []string
 	auditDetail                             object
+	duplicateReport                         bool
 	errorCode                               string
 	pendingMail                             *enrollmentMail
 	newUrgent                               []urgentKey
@@ -451,7 +452,7 @@ func (s *Server) dispatch(r *http.Request, path, upload string) (*request, any, 
 		}
 		if upload != "" {
 			q.audit(q.actor, q.via, "import-start", path)
-		} else if r.Method != "GET" {
+		} else if r.Method != "GET" && !q.duplicateReport {
 			q.auditWrite(result)
 		}
 	})
@@ -473,16 +474,20 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, path string) (
 	}
 	limit := int64(1 << 20)
 	if r.Method == "POST" {
-		switch path {
-		case "session", "agent/enroll":
+		switch {
+		case path == "session" || path == "agent/enroll":
 			media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || media != "application/json" {
 				return "", 415
 			}
-		case "agent/inventory", "vulndb/import":
+		case path == "agent/inventory" || path == "agent/workloads" || path == "vulndb/import" ||
+			strings.HasPrefix(path, "agent/deploys/") && strings.HasSuffix(path, "/events"):
 			err := s.transaction(r.Context(), func(q *request) {
 				q.Request, q.path = r, path
 				q.authenticate()
+				if strings.HasPrefix(path, "agent/deploys/") {
+					q.agentDeployment()
+				}
 				if path == "vulndb/import" && (q.role != "admin" || q.scope != "") {
 					fail(403)
 				}
@@ -494,7 +499,16 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, path string) (
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<30)
 				return s.stageImport(r)
 			}
-			limit = 34 << 20
+			switch path {
+			case "agent/inventory":
+				limit = 34 << 20
+			case "agent/workloads":
+				limit = 9 << 20
+			default:
+				// ReadToken buffers a whole string before it can be shortened.
+				r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
+				return "", readDeploymentReport(r)
+			}
 		}
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
@@ -521,6 +535,12 @@ func (q *request) route() any {
 		return q.ingest()
 	}
 	if q.scope == "agent" {
+		if q.path == "agent/workloads" {
+			return q.workloads()
+		}
+		if q.path == "agent/deploys" || strings.HasPrefix(q.path, "agent/deploys/") {
+			return q.agentDeploys()
+		}
 		if q.path == "agent/settings" && method == "GET" {
 			return object{"discovery": q.settings().Discovery}
 		}
@@ -534,7 +554,7 @@ func (q *request) route() any {
 	}
 	base, id, has := strings.Cut(q.path, "/")
 	var action string
-	if base == "plans" {
+	if base == "plans" || base == "deployments" {
 		var hasAction bool
 		id, action, hasAction = strings.Cut(id, "/")
 		if hasAction && action == "" {
@@ -570,6 +590,12 @@ func (q *request) route() any {
 		}
 	case "hosts":
 		return q.hosts()
+	case "clusters":
+		if !has && method == "GET" {
+			return q.clusters()
+		}
+	case "deployments":
+		return q.deployments(action)
 	case "policy":
 		if !has {
 			return q.policyAPI()

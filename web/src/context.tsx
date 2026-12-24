@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Loaded } from './hooks';
+import type { Misplaced } from './kubernetes';
 import type { Hold, Host, PatchPolicy, Plan, Session, Today } from './types';
 
 export interface PolicyDraft {
@@ -13,6 +14,13 @@ interface ManagerData {
   hosts: Loaded<Host[]>;
   plans: Loaded<Plan[]>;
   holds: Loaded<Hold[]>;
+  /** The emergency stop is on. */
+  stopped: boolean;
+  /** The Kubernetes gateway on the screen, also after a look at a deployment. */
+  gatewayId?: number;
+  setGatewayId: (hostId: number) => void;
+  misplaced: Record<string, Misplaced>;
+  rememberMisplaced: (id: number, warning: Misplaced) => void;
   policyDraft?: PolicyDraft;
   setPolicyDraft: (draft?: PolicyDraft) => void;
 }

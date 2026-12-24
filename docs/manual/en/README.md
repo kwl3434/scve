@@ -532,7 +532,7 @@ scve k8s undo ID
 - **When someone else changes the workload meanwhile**, scve leaves it alone and says so.
 - The previous image is remembered by its digest. A tag that nodes pull every time is put back as a digest, because it can already point to the new image.
 
-Exit codes: `0` done, `3` refused or not confirmed, `4` went back to the previous image, `5` could not go back, `1` other errors. The manager does not start these deployments; the records are kept on the computer that ran the command.
+Exit codes: `0` done, `3` refused or not confirmed, `4` went back to the previous image, `5` could not go back, `1` other errors. The records are kept on the computer that ran the command. To start deployments from the manager instead, see [Deploy to Kubernetes from the manager](#deploy-to-kubernetes-from-the-manager).
 
 ---
 
@@ -894,6 +894,36 @@ What scve does with one server:
 **Health checks** are read from `C:\ProgramData\scve\checks.json`, in the same format as on Linux. A `unit` is the name of a Windows service, such as `W3SVC`. Hooks are not supported.
 
 **Where updates come from:** the Windows Update Agent of the server, from WSUS or, when the policy allows external repositories, from Microsoft. Turn off automatic installation in Windows, or Windows may update a server outside the plan. An update with licence terms is refused: a person must accept them in Windows Update.
+
+### Deploy to Kubernetes from the manager
+
+The manager can show the workloads of a cluster and deploy a fixed image to one container at a time. It never gets access to the cluster: one enrolled Linux host per cluster, the *gateway*, runs `kubectl` for it. Both switches exist only on that host and are off by default.
+
+```sh
+# On the gateway: kubectl must be installed. Let the agent list workloads
+sudo scve agent kubernetes --kubeconfig /etc/scve/kubeconfig --context prod
+# Also let the manager change images through this host
+sudo scve agent allow-deploy on
+
+# Take it back
+sudo scve agent allow-deploy off
+sudo scve agent kubernetes off
+```
+
+- **The kubeconfig** must belong to root, and only root may write to the file and its directory. Give its account no more than it needs: `get` and `list` for Deployments, StatefulSets, DaemonSets and Pods, `patch` for the three workload kinds, and `delete` for Pods if you deploy StatefulSets.
+- **Enrolling again** or changing the kubeconfig or context turns deployments off until you allow them again.
+- **What leaves the host:** names, images, pod counts and states. No environment variables, secrets or annotations.
+
+Open **Patching & rollback → Kubernetes**. Workloads are reported every 5 minutes, with the open findings of each image when an agent reported containers with that image; otherwise the number is shown as not known.
+
+1. Choose **Deploy image**, enter the fixed image and start it. Administrators can do this, and remediators for the hosts of their teams. No plan or schedule starts a deployment.
+2. Watch the steps. The same checks and refusals apply as for `scve k8s redeploy`, and scve puts the previous image back when the new one does not stay healthy.
+3. **Put the previous image back** undoes the latest finished deployment of a workload.
+
+- A deployment that has not begun after 15 minutes expires. It can be cancelled until it begins, not afterwards.
+- The emergency stop prevents new deployments, also of a previous image.
+- If somebody changed the image after the last report, the gateway refuses and changes nothing.
+- If the agent is interrupted, it puts the previous image back when it starts again. If it finds a change that is not its own, it leaves the workload alone and asks a person to look.
 
 ---
 

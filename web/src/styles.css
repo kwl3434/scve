@@ -3689,6 +3689,12 @@ details.panel-details summary:hover {
 .rollback-table td:nth-child(2) { min-width: 240px; }
 .rollback-table td, .rollback-table th, .group-table th { white-space: normal; overflow-wrap: anywhere; }
 .rollback-table .version-chain { margin-top: 8px; }
+.kube-table td { min-width: 110px; }
+.kube-table td, .kube-table tbody th { white-space: normal; overflow-wrap: anywhere; }
+.kube-table tbody th { min-width: 140px; }
+.kube-table .kube-image { min-width: 220px; }
+.kube-table .kube-action { min-width: 180px; max-width: 320px; }
+.kube-refusal { max-width: 40ch; }
 .ver-pill, .tl-content, .hc-item, .rollout-card, .approval-card { min-width: 0; overflow-wrap: anywhere; }
 .tl-output { white-space: pre-wrap; }
 .hc-item:only-child { grid-column: 1 / -1; }

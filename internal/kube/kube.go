@@ -57,6 +57,7 @@ const (
 	ReasonRestarts   = "kube.reason.restarts"
 	ReasonNotReady   = "kube.reason.not-ready"
 	ReasonChanged    = "kube.reason.changed"
+	ReasonExpected   = "deploy.reason.changed"
 	ReasonInterrupt  = "kube.reason.interrupted"
 	NoteHelm         = "kube.note.helm"
 	NoteNoReadiness  = "kube.note.no-readiness"
@@ -81,6 +82,11 @@ type Kubectl func(ctx context.Context, stdin []byte, args ...string) ([]byte, er
 // Run is the kubectl of PATH.
 func Run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "kubectl", args...)
+	// A credential helper may keep the output pipes open after kubectl
+	// has been killed on the agent's deadline.
+	if _, ok := ctx.Deadline(); ok {
+		cmd.WaitDelay = time.Second
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
@@ -102,6 +108,8 @@ type Request struct {
 	Name      string        `json:"name"`
 	Container string        `json:"container"`
 	Image     string        `json:"image"` // "" = the same tag again
+	Expected  string        `json:"expected,omitempty"`
+	Origin    string        `json:"origin,omitempty"`
 	Timeout   time.Duration `json:"timeout"`
 	Soak      time.Duration `json:"soak"`
 }
@@ -115,20 +123,26 @@ type Event struct {
 
 // Tx is the journal of one deployment.
 type Tx struct {
-	Schema   int       `json:"schema"`
-	ID       string    `json:"id"`
-	State    string    `json:"state"`
-	Request  Request   `json:"request"`
-	Before   string    `json:"before"`  // image in the workload
-	Restore  string    `json:"restore"` // the same image by digest
-	After    string    `json:"after"`
-	Always   bool      `json:"always"`   // the nodes ask for the tag every time
-	Template string    `json:"template"` // hash of the pod template after the change
-	Notes    []string  `json:"notes,omitempty"`
-	Reason   string    `json:"reason,omitempty"`
-	Params   []string  `json:"params,omitempty"`
-	Events   []Event   `json:"events"`
-	Started  time.Time `json:"started"`
+	Schema       int             `json:"schema"`
+	ID           string          `json:"id"`
+	State        string          `json:"state"`
+	Request      Request         `json:"request"`
+	Before       string          `json:"before"`  // image in the workload
+	Restore      string          `json:"restore"` // the same image by digest
+	After        string          `json:"after"`
+	Always       bool            `json:"always"`            // the nodes ask for the tag every time
+	Template     string          `json:"template"`          // hash of the pod template after the change
+	Patched      bool            `json:"patched,omitempty"` // distinguishes a restart from an unstarted patch
+	PreviousPods map[string]bool `json:"previous_pods,omitempty"`
+	BackTemplate string          `json:"back_template,omitempty"`
+	UndoOrigin   string          `json:"undo_origin,omitempty"`
+	Gateway      string          `json:"gateway,omitempty"`
+	Manager      string          `json:"manager,omitempty"`
+	Notes        []string        `json:"notes,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Params       []string        `json:"params,omitempty"`
+	Events       []Event         `json:"events"`
+	Started      time.Time       `json:"started"`
 }
 
 type Engine struct {
@@ -137,6 +151,8 @@ type Engine struct {
 	Now     func() time.Time
 	Sleep   func(context.Context, time.Duration) error
 	Log     func(Event) // progress for people; may be nil
+	Gateway string      // binds agent journals to the local cluster setting
+	Manager string      // destination for results, even after re-enrollment
 }
 
 func (e *Engine) now() time.Time {
@@ -398,11 +414,11 @@ func digestOf(p pods, name, image string) string {
 
 // Plan checks everything without a change.
 func (e *Engine) Plan(ctx context.Context, r Request) (*Tx, error) {
-	tx := &Tx{Request: r}
-	if kinds[r.Kind] != r.Kind || !objectName.MatchString(r.Name) || r.Namespace != "" && !objectName.MatchString(r.Namespace) {
+	tx := &Tx{Request: r, Gateway: e.Gateway, Manager: e.Manager}
+	if r.Kind == "" || kinds[r.Kind] != r.Kind || !objectName.MatchString(r.Name) || r.Namespace != "" && !objectName.MatchString(r.Namespace) {
 		return tx, problem(ReasonWorkload, r.Kind+"/"+r.Name)
 	}
-	if r.Image != "" && (!imageName.MatchString(r.Image) || strings.HasPrefix(r.Image, "-")) {
+	if r.Image != "" && !ValidImage(r.Image) {
 		return tx, problem(ReasonImage, r.Image)
 	}
 	w, err := e.get(ctx, r)
@@ -415,6 +431,9 @@ func (e *Engine) Plan(ctx context.Context, r Request) (*Tx, error) {
 		tx.Request.Container = r.Container
 	}
 	c := w.container(r.Container)
+	if r.Expected != "" && (c == nil || c.Image != r.Expected) {
+		return tx, problem(ReasonExpected)
+	}
 	if c == nil {
 		var names []string
 		for _, c := range w.containers {
@@ -426,37 +445,20 @@ func (e *Engine) Plan(ctx context.Context, r Request) (*Tx, error) {
 	if r.Image == "" {
 		tx.After = c.Image
 		// Only this policy makes every node look for a newer image of a tag.
-		if c.ImagePullPolicy != "Always" || strings.Contains(c.Image, "@") {
+		if !c.always() {
 			return tx, problem(ReasonPull, c.Image)
 		}
-	} else if r.Image == c.Image {
+	} else if r.Image == c.Image || r.Expected != "" && NormalizeImage(r.Image) == NormalizeImage(c.Image) {
 		return tx, problem(ReasonSame, c.Image)
 	}
-	if tool := gitOps(w); tool != "" {
-		return tx, problem(ReasonGitOps, tool)
-	}
-	for _, o := range w.Metadata.OwnerReferences {
-		if o.Controller {
-			return tx, problem(ReasonOwned, o.Kind+"/"+o.Name)
-		}
-	}
-	if w.Spec.Paused {
-		return tx, problem(ReasonPaused)
-	}
-	if w.Spec.UpdateStrategy.Type == "OnDelete" || w.Spec.UpdateStrategy.RollingUpdate.Partition > 0 {
-		return tx, problem(ReasonOnDelete)
-	}
-	if w.wanted(r.Kind) == 0 {
-		return tx, problem(ReasonEmpty)
-	}
-	if !w.settled(r.Kind) {
-		return tx, problem(ReasonUnhealthy)
+	if key, params := w.refusal(r.Kind); key != "" {
+		return tx, problem(key, params...)
 	}
 	p, err := e.pods(ctx, tx.Request, w)
 	if err != nil {
 		return tx, err
 	}
-	if tx.Restore = digestOf(p, r.Container, c.Image); tx.Restore == "" {
+	if tx.Restore = digestOf(p, r.Container, c.Image); tx.Restore == "" || r.Expected != "" && !ValidImage(tx.Restore) {
 		return tx, problem(ReasonDigest)
 	}
 	if w.Metadata.Labels["app.kubernetes.io/managed-by"] == "Helm" || w.Metadata.Annotations["meta.helm.sh/release-name"] != "" {
@@ -468,7 +470,7 @@ func (e *Engine) Plan(ctx context.Context, r Request) (*Tx, error) {
 	if w.wanted(r.Kind) == 1 && r.Kind != "deployment" {
 		tx.Notes = append(tx.Notes, NoteOneReplica)
 	}
-	tx.Always, tx.Template = c.ImagePullPolicy == "Always" && !strings.Contains(c.Image, "@"), w.template
+	tx.Always, tx.Template = c.always(), w.template
 	return tx, nil
 }
 
@@ -487,10 +489,13 @@ func (e *Engine) step(tx *Tx, state, key string, params ...string) error {
 	tx.State = state
 	ev := Event{e.now().UTC(), state, key, params}
 	tx.Events = append(tx.Events, ev)
+	if err := e.save(tx); err != nil {
+		return err
+	}
 	if e.Log != nil {
 		e.Log(ev)
 	}
-	return e.save(tx)
+	return nil
 }
 
 func (e *Engine) end(tx *Tx, state string, cause error) error {
@@ -511,8 +516,29 @@ func (e *Engine) change(ctx context.Context, tx *Tx, image, template string, res
 	if err != nil {
 		return nil, err
 	}
+	expected := ""
+	if tx.State == StateStarted {
+		expected = r.Expected
+	} else if tx.State == StateDone && tx.UndoOrigin != "" {
+		expected = tx.After
+	}
+	if expected != "" {
+		if c := w.container(r.Container); c == nil || c.Image != expected {
+			return nil, problem(ReasonExpected)
+		}
+		if key, params := w.refusal(r.Kind); key != "" && !(tx.State == StateDone && key == ReasonUnhealthy) {
+			return nil, problem(key, params...)
+		}
+	}
 	if w.template != template {
 		return nil, problem(ReasonChanged)
+	}
+	// Until the last check succeeds an undo may be refused. Keep the
+	// completed deployment intact in that case.
+	if tx.State == StateDone {
+		if err := e.step(tx, StateRollingBack, ""); err != nil {
+			return nil, err
+		}
 	}
 	pod := map[string]any{"spec": map[string]any{"containers": []any{map[string]string{"name": r.Container, "image": image}}}}
 	if restart {
@@ -526,13 +552,41 @@ func (e *Engine) change(ctx context.Context, tx *Tx, image, template string, res
 		return nil, err
 	}
 	b, err := e.Kubectl(ctx, nil, r.args("patch", r.Kind, r.Name, "--type=strategic", "--field-manager="+fieldManagerName, "-p", string(doc), "-o", "json")...)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		var changed *workload
+		changed, err = parse(b, r.Name)
+		if err == nil {
+			return changed, nil
+		}
 	}
-	return parse(b, r.Name)
+	// A lost patch response does not tell us whether the write happened.
+	current, readErr := e.get(ctx, r)
+	if readErr != nil {
+		return nil, errUnconfirmed
+	}
+	if current.template != template {
+		if expected != "" && strings.Contains(err.Error(), "(Conflict)") {
+			if c := current.container(r.Container); c == nil || c.Image != expected {
+				return nil, problem(ReasonExpected)
+			}
+		}
+		return nil, errUnknownChange
+	}
+	return nil, err
 }
 
 const poll = 5 * time.Second
+
+// ValidPodFailure limits rollout details to a pod name and a known
+// waiting reason. Other status text can contain arbitrary data.
+func ValidPodFailure(detail string) bool {
+	name, reason, _ := strings.Cut(detail, ": ")
+	switch reason {
+	case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError":
+		return objectName.MatchString(name)
+	}
+	return false
+}
 
 // watch waits until the rollout has settled and stays so for the soak time.
 //
@@ -559,33 +613,37 @@ func (e *Engine) watch(ctx context.Context, tx *Tx, known map[string]bool, soak 
 			}
 			continue
 		}
-		misses = 0
 		if w.template != tx.Template {
 			return problem(ReasonChanged)
 		}
 		for _, c := range w.Status.Conditions {
 			if c.Type == "Progressing" && c.Status == "False" && w.Status.ObservedGeneration >= w.Metadata.Generation {
+				if e.Gateway != "" {
+					return problem(ReasonRollout, "rollout failed")
+				}
 				return problem(ReasonRollout, c.Message)
 			}
 		}
 		p, err := e.pods(ctx, r, w)
-		if err != nil && ctx.Err() == nil {
-			if misses++; misses > 5 {
+		if err != nil {
+			if misses++; misses > 5 || ctx.Err() != nil {
 				return err
 			}
+			if e.sleep(ctx, poll) != nil {
+				return problem(ReasonInterrupt)
+			}
+			continue
 		}
+		misses = 0
 		now := e.now()
 		for _, pod := range p.Items {
 			if pod.Metadata.DeletionTimestamp != "" || known[pod.Metadata.UID] {
 				continue
 			}
 			for _, s := range pod.Status.ContainerStatuses {
-				if w := s.State.Waiting; w != nil {
-					switch w.Reason {
-					case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError":
-						if now.Sub(start) > 30*time.Second {
-							return problem(ReasonRollout, pod.Metadata.Name+": "+w.Reason)
-						}
+				if w := s.State.Waiting; w != nil && now.Sub(start) > 30*time.Second {
+					if detail := pod.Metadata.Name + ": " + w.Reason; ValidPodFailure(detail) {
+						return problem(ReasonRollout, detail)
 					}
 				}
 				// Two restarts of a new pod: it does not come up, or not for long.
@@ -646,9 +704,19 @@ func (e *Engine) Deploy(ctx context.Context, r Request) (*Tx, error) {
 	}
 	w, err := e.change(ctx, tx, tx.After, tx.Template, r.Image == "")
 	if err != nil {
+		if err == errUnconfirmed {
+			return tx, err
+		}
+		if err == errUnknownChange {
+			return tx, e.end(tx, StateRollbackFailed, problem(ReasonChanged))
+		}
 		return tx, e.end(tx, StateRefused, err)
 	}
-	tx.Template = w.template
+	tx.Template, tx.Patched = w.template, true
+	tx.BackTemplate = w.withImage(tx.Request.Container, tx.target())
+	if r.Kind == "statefulset" {
+		tx.PreviousPods = known
+	}
 	if err := e.save(tx); err != nil {
 		return tx, errors.Join(err, e.restore(tx, known, err))
 	}
@@ -667,12 +735,18 @@ func (e *Engine) removeStuck(ctx context.Context, tx *Tx, before map[string]bool
 	if err != nil {
 		return err
 	}
+	if w.template != tx.Template {
+		return problem(ReasonChanged)
+	}
 	p, err := e.pods(ctx, tx.Request, w)
 	if err != nil {
 		return err
 	}
 	for _, pod := range p.Items {
 		if before[pod.Metadata.UID] || pod.Metadata.DeletionTimestamp != "" {
+			continue
+		}
+		if len(pod.Spec.Containers) > 0 && !slices.ContainsFunc(pod.Spec.Containers, func(c container) bool { return c.Name == tx.Request.Container && c.Image == tx.After }) {
 			continue
 		}
 		if len(pod.Status.ContainerStatuses) > 0 && !slices.ContainsFunc(pod.Status.ContainerStatuses, func(s podStatus) bool { return !s.Ready }) {
@@ -710,8 +784,6 @@ func (e *Engine) newID() string {
 // restore puts the previous image back. It is never cut short by Ctrl+C.
 // before are the pods from before the deployment, nil when it had succeeded.
 func (e *Engine) restore(tx *Tx, before map[string]bool, cause error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
 	var p *Problem
 	if errors.As(cause, &p) {
 		tx.Reason, tx.Params = p.Key, p.Params
@@ -720,31 +792,7 @@ func (e *Engine) restore(tx *Tx, before map[string]bool, cause error) error {
 			return e.end(tx, StateRollbackFailed, cause)
 		}
 	}
-	if err := e.step(tx, StateRollingBack, tx.Reason, tx.Params...); err != nil {
-		return err
-	}
-	known, err := e.uids(ctx, tx.Request)
-	if err != nil {
-		return e.end(tx, StateRollbackFailed, err)
-	}
-	w, err := e.change(ctx, tx, tx.target(), tx.Template, false)
-	if err != nil {
-		return e.end(tx, StateRollbackFailed, err)
-	}
-	tx.Template = w.template
-	if before != nil && tx.Request.Kind == "statefulset" {
-		if err := e.removeStuck(ctx, tx, before); err != nil {
-			return e.end(tx, StateRollbackFailed, err)
-		}
-	}
-	if tx.target() != tx.Before {
-		tx.Notes = append(tx.Notes, NotePinned)
-	}
-	reason, params := tx.Reason, tx.Params
-	if err := e.watch(ctx, tx, known, 0); err != nil {
-		return e.end(tx, StateRollbackFailed, err)
-	}
-	return e.step(tx, StateRolledBack, reason, params...)
+	return e.rollback(context.Background(), tx, before, nil, false)
 }
 
 // target is the image that undoes a change. The original text is kept, except
@@ -758,24 +806,48 @@ func (tx *Tx) target() string {
 
 // Undo puts the previous image of a finished deployment back.
 func (e *Engine) Undo(ctx context.Context, id string) (*Tx, error) {
+	return e.UndoRequest(ctx, id, Request{})
+}
+
+// UndoRequest also checks the target named by the signed instruction and
+// records which deployment should receive the result on recovery.
+func (e *Engine) UndoRequest(ctx context.Context, id string, r Request) (*Tx, error) {
 	old, err := e.load(id)
 	if err != nil {
 		return nil, err
 	}
-	if old.State != StateDone {
+	if old.State != StateDone || old.Gateway != e.Gateway {
 		return old, problem(ReasonChanged)
+	}
+	if r.Origin != "" {
+		o := old.Request
+		if o.Context != r.Context || o.Namespace != r.Namespace || o.Kind != r.Kind || o.Name != r.Name || o.Container != r.Container {
+			return old, problem(ReasonChanged)
+		}
 	}
 	w, err := e.get(ctx, old.Request)
 	if err != nil {
 		return old, err
 	}
-	if c := w.container(old.Request.Container); w.template != old.Template || c == nil {
+	c := w.container(old.Request.Container)
+	if r.Expected != "" && (c == nil || c.Image != r.Expected) {
+		return old, problem(ReasonExpected)
+	}
+	if w.template != old.Template || c == nil {
 		return old, problem(ReasonChanged)
 	}
+	if r.Origin != "" {
+		if key, params := w.refusal(r.Kind); key != "" && key != ReasonUnhealthy {
+			return old, problem(key, params...)
+		}
+		old.UndoOrigin = r.Origin
+		old.Request.Timeout = r.Timeout
+	}
+	old.PreviousPods = nil
 	return old, e.restore(old, nil, nil)
 }
 
-var txID = regexp.MustCompile(`^[0-9TZ]{16}-[0-9a-f]{8}$`)
+var txID = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$`)
 
 func (e *Engine) load(id string) (*Tx, error) {
 	if !txID.MatchString(id) {

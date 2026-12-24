@@ -92,12 +92,16 @@ func (q *request) authenticate() {
 			q.via = "ai"
 		}
 		if t["kind"] == "agent" {
-			// Agent credentials send inventory, ask what to look for, and read
-			// or report their own host's jobs, nothing else.
-			if (q.path != "agent/inventory" || q.Method != "POST") && (q.path != "agent/settings" || q.Method != "GET") && q.path != "agent/jobs" && !strings.HasPrefix(q.path, "agent/jobs/") {
+			// Only the agent's own host can receive instructions and report results.
+			switch {
+			case (q.path == "agent/inventory" || q.path == "agent/workloads") && q.Method == "POST",
+				q.path == "agent/settings" && q.Method == "GET",
+				q.path == "agent/jobs" || strings.HasPrefix(q.path, "agent/jobs/"),
+				q.path == "agent/deploys" || strings.HasPrefix(q.path, "agent/deploys/"):
+				return
+			default:
 				fail(403)
 			}
-			return
 		}
 		q.uid = number(t["created_by"])
 	} else {

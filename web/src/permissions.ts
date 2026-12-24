@@ -10,6 +10,7 @@ export type Screen =
   | 'approvals'
   | 'rollouts'
   | 'rollbacks'
+  | 'kubernetes'
   | 'policy'
   | 'assets'
   | 'repos'

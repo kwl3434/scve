@@ -77,6 +77,34 @@ export const ERROR_KEYS: Record<number, MessageKey> = {
   429: 'err429',
 };
 
+/** For names from outside: __proto__ or constructor must not find anything. */
+export function own<T>(map: Record<string, T>, name: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(map, name) ? map[name] : undefined;
+}
+
+/** Codes of 409 answers for Kubernetes deployments. */
+export const DEPLOY_ERROR_KEYS: Record<string, MessageKey> = {
+  emergency_stop: 'deployErrStop',
+  deploy_off: 'deployErrOff',
+  gateway_silent: 'deployErrSilent',
+  workload_refused: 'deployErrRefused',
+  image_changed: 'deployErrChanged',
+  same_image: 'deployErrSame',
+  not_always: 'deployErrAlways',
+  other_repository: 'deployErrRepository',
+  busy: 'deployErrBusy',
+  cannot_undo: 'deployErrUndo',
+  running: 'deployErrRunning',
+  finished: 'deployErrFinished',
+};
+
+/** The agent reports one of these English texts when it cannot list workloads. */
+export const GATEWAY_PROBLEM_KEYS: Record<string, MessageKey> = {
+  'invalid or unsafe kubeconfig': 'gatewayKubeconfig',
+  'cannot read Kubernetes workloads': 'gatewayWorkloads',
+  'workload report exceeds 8 MiB': 'gatewayTooLarge',
+};
+
 export const ALL_DYNAMIC_KEYS: MessageKey[] = [
   ...Object.values(PRIORITY_KEYS),
   ...Object.values(FIX_KEYS),
@@ -89,4 +117,6 @@ export const ALL_DYNAMIC_KEYS: MessageKey[] = [
   ...Object.values(VIA_KEYS),
   ...Object.values(UPDATE_STATUS_KEYS),
   ...Object.values(ERROR_KEYS),
+  ...Object.values(DEPLOY_ERROR_KEYS),
+  ...Object.values(GATEWAY_PROBLEM_KEYS),
 ];

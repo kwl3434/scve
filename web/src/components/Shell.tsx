@@ -5,6 +5,7 @@ import { useApi } from '../hooks';
 import { canView, asRole, type Screen } from '../permissions';
 import { navigate, pathFor, type Route } from '../router';
 import { ROLE_KEYS } from '../keys';
+import type { Misplaced } from '../kubernetes';
 import { formatUtc, parseTime } from '../format';
 import type { Theme } from '../theme';
 import type { Hold, Host, Plan, Today, VulnDB } from '../types';
@@ -28,6 +29,7 @@ export const NAV_ITEMS: NavItem[] = [
   { screen: 'approvals', label: 'navApprovals', short: 'mobileApprovals', icon: 'check' },
   { screen: 'rollouts', label: 'navRollouts', short: 'mobileRollouts', icon: 'upgrades' },
   { screen: 'rollbacks', label: 'navRollbacks', short: 'mobileRollbacks', icon: 'rollback' },
+  { screen: 'kubernetes', label: 'navKubernetes', short: 'navKubernetes', icon: 'cluster' },
   { screen: 'assets', label: 'navAssets', short: 'mobileAssets', icon: 'assets' },
   { screen: 'repos', label: 'navRepos', short: 'navRepos', icon: 'repos' },
   { screen: 'policy', label: 'navPolicy', short: 'navPolicy', icon: 'admin' },
@@ -39,7 +41,7 @@ export const NAV_ITEMS: NavItem[] = [
 
 const NAV_GROUPS: { label: MessageKey; screens: Screen[] }[] = [
   { label: 'navGroupOverview', screens: ['today', 'risk', 'cve'] },
-  { label: 'navGroupPatching', screens: ['approvals', 'rollouts', 'rollbacks'] },
+  { label: 'navGroupPatching', screens: ['approvals', 'rollouts', 'rollbacks', 'kubernetes'] },
   { label: 'navGroupInventory', screens: ['assets', 'repos', 'policy'] },
 ];
 const MOBILE_TABS: Screen[] = ['today', 'approvals', 'rollouts', 'rollbacks'];
@@ -96,6 +98,9 @@ export function Shell({
   const plans = useApi<Plan[]>('/plans', 15000);
   const holds = useApi<Hold[]>('/holds', 30000);
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>();
+  const [gatewayId, setGatewayId] = useState<number>();
+  const [misplaced, setMisplaced] = useState<Record<string, Misplaced>>({});
+  const rememberMisplaced = (id: number, warning: Misplaced) => setMisplaced(prev => ({ ...prev, [id]: warning }));
   const vulndb = useApi<VulnDB>('/vulndb', 30000);
   // Hosts that waited for vulnerability data appear without a page reload.
   const [hostsExpected, setHostsExpected] = useState(false);
@@ -280,7 +285,8 @@ export function Shell({
           <main id="main-content" className="main-content" tabIndex={-1} ref={mainRef}>
             {emergency.banner}
             <DataNotice vulndb={vulndb} />
-            <ManagerContext.Provider value={{ today, hosts, plans, holds, policyDraft, setPolicyDraft }}>
+            <ManagerContext.Provider value={{ today, hosts, plans, holds, stopped: emergency.on,
+              gatewayId, setGatewayId, misplaced, rememberMisplaced, policyDraft, setPolicyDraft }}>
               {children}
             </ManagerContext.Provider>
           </main>
