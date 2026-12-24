@@ -6,9 +6,9 @@
 
 # scve
 
-scve는 리눅스 서버에서 취약한 패키지를 찾아 얼마나 급한지 순서를 매기고, 서버가 이미 쓰는 저장소에서 고친 버전을 설치합니다. 패치 뒤 서비스가 멈추면 스스로 이전 버전으로 되돌립니다.
+scve는 리눅스 서버에서 취약한 패키지를 찾아 얼마나 급한지 순서를 매기고, 서버가 이미 쓰는 저장소에서 고친 버전을 설치합니다. 패치 뒤 서비스가 멈추면 스스로 이전 버전으로 되돌립니다. Windows Server의 보안 업데이트를 설치하고 고친 이미지를 Kubernetes에 배포할 수도 있으며, 이때도 검사에 실패하면 되돌립니다.
 
-> **상태:** 취약점 찾기, 관리 서버, 자동 되돌리기가 있는 패치, 단계별 배포까지 완성했고 **충분히 시험했습니다.** 변경이 있을 때마다 리눅스 12개 배포판에서 실제 앱 6개(nginx, Apache, OpenSSL, curl, Java, Node.js)로 패치, 수동 되돌리기, 상태 검사 실패 뒤 자동 되돌리기를 시험합니다. 여러 서버에 나눠 배포하는 단계별 배포도 실제 리눅스 서버에서 시험했습니다. [검증 환경](#지원-배포판과-검증-환경)을 참고하세요.
+> **상태:** 취약점 찾기, 관리 서버, 자동 되돌리기가 있는 패치, 단계별 배포까지 완성했고 **충분히 시험했습니다.** 변경이 있을 때마다 리눅스 12개 배포판에서 실제 앱 6개(nginx, Apache, OpenSSL, curl, Java, Node.js)로 패치, 수동 되돌리기, 상태 검사 실패 뒤 자동 되돌리기를 시험합니다. 여러 서버에 나눠 배포하는 단계별 배포도 실제 리눅스 서버에서 시험했습니다. Windows Server 업데이트와 Kubernetes 배포는 나중에 추가되어 시험 범위가 더 좁습니다. [검증 환경](#지원-배포판과-검증-환경)을 참고하세요.
 >
 > **운영 서버에 설치하실 계획이라면 도와드립니다.** 설치, 상태 검사 설정, 첫 배포까지 지원할 수 있습니다: [이슈로 문의](https://github.com/kwl3434/scve/issues/new?template=1-install-support.yml)
 
@@ -73,24 +73,31 @@ sudo dnf install scve
 
 ## 하는 일
 
-- **찾기** — 설치된 패키지(dpkg, rpm, CycloneDX SBOM)를 읽어 OSV 취약점 정보와 맞춰 봅니다. `--libraries`를 붙이면 프로그램에 들어 있는 Python, Node.js, Go, Java 라이브러리도 찾습니다(찾기만 지원). `--containers`를 붙이면 서버에서 실행 중인 컨테이너(Docker, Podman, containerd, CRI-O)도 읽습니다(찾기만 지원). Windows Server에서는 빠진 보안 업데이트를 찾고, 승인을 받아 설치한 뒤 재부팅합니다. 상태 검사에 실패하면 업데이트를 제거합니다. `scve k8s redeploy`는 고친 이미지를 Kubernetes 워크로드에 배포하고, 정상 상태가 유지되지 않으면 이전 이미지로 되돌립니다.
+- **찾기** — 설치된 패키지(dpkg, rpm, CycloneDX SBOM)를 읽어 OSV 취약점 정보와 맞춰 봅니다. `--libraries`를 붙이면 프로그램에 들어 있는 Python, Node.js, Go, Java 라이브러리도 찾습니다(찾기만 지원). `--containers`를 붙이면 서버에서 실행 중인 컨테이너(Docker, Podman, containerd, CRI-O)도 읽습니다(찾기만 지원).
 - **순위 매기기** — CISA KEV(실제 공격에 쓰이는지)와 FIRST EPSS(공격될 확률)로 *긴급*, *높음*, *보통*과 조치 기한을 정합니다.
 - **패치** — apt나 dnf/yum으로 고친 버전을 설치합니다. 내부 저장소를 먼저 쓰고, 외부 공식 저장소는 서버가 닿을 수 있고 허용한 경우에만 씁니다. 취약점을 고치는 가장 낮은 버전을 고릅니다. 저장소에 모든 수정 버전이 없으면 닿을 수 있는 가장 높은 수정 버전까지 설치하고, 나머지는 저장소에 들여와야 한다고 알려 줍니다.
 - **되돌리기** — 패치 전후로 서비스를 검사합니다(systemd 상태, 포트, HTTP, 직접 정한 명령). 검사에 실패하면 이전 버전으로 되돌립니다. 데이터베이스처럼 데이터를 가진 서버는 자동으로 되돌리지 않고 사람이 보도록 표시합니다.
 - **관리** — 보안 담당자용 웹 관리 화면(한국어, 영어, 일본어)과 서버마다 설치하는 에이전트. 관리 서버가 각 서버에 임의 명령을 실행시킬 수는 없습니다.
 - **단계별 배포와 승인** — 우선순위와 그룹별로 패치 정책을 정하고, 계획을 승인하거나 시작 시각을 예약한 뒤 작업 허용 시간 안에서 서명된 작업을 단계별(카나리 → 10% → 50% → 전체)로 배포합니다. 한 대라도 실패하면 배포를 멈추고 자동 롤백 후 보류하며, 긴급 중지로 새 작업을 즉시 멈출 수 있습니다. 서버마다 패치 허용을 직접 켜야 동작합니다.
+- **Windows Server** — Windows Server 2016~2025에서 빠진 보안 업데이트를 찾습니다. 사람이 승인하면 누적 업데이트를 설치하고 재부팅하며, 상태 검사에 실패하면 업데이트를 다시 제거합니다. Windows가 모든 업데이트를 제거할 수 있는 것은 아니므로 먼저 스냅샷이나 백업을 만들어 두세요.
+- **Kubernetes** — 고친 이미지를 Deployment, StatefulSet, DaemonSet에 배포하고 지켜보다가, 정상 상태가 유지되지 않으면 이전 이미지로 되돌립니다. `scve k8s redeploy` 명령이나 웹 관리 화면(v0.8.0부터)에서 할 수 있습니다. 관리 서버는 클러스터 접속 권한을 갖지 않습니다. 등록된 리눅스 서버 한 대가 `kubectl`을 대신 실행하며, 그 서버에서 배포를 허용해야만 동작합니다.
 - **폐쇄망** — 취약점 정보를 내려받는 대신 파일로 가져올 수 있습니다.
 
 ## 지원 배포판과 검증 환경
 
 지원: Debian 12·13, Ubuntu 22.04·24.04·26.04, RHEL·AlmaLinux·Rocky Linux 8·9·10 (amd64·arm64 바이너리 제공, 시험은 amd64). Fedora, Oracle Linux 같은 다른 배포판은 `scve doctor`와 `scve scan`이 이유를 알려 주고 거부합니다.
 
+Windows Server 2016, 2019, 2022, 23H2, 2025(amd64): 운영체제 업데이트만 지원하며 응용 프로그램, .NET, SQL Server는 제외합니다.
+
 ### 변경마다 자동으로 하는 시험
 
 모든 풀 리퀘스트와 `main` 변경마다 다음을 실행합니다.
 
 - **단위 테스트**(`go vet`, `go test`)와 관리 화면 테스트, 리눅스 arm64 빌드
-- **패키지:** `.deb`를 만들어 GitHub Actions 실행 서버에 설치하고 제거
+- **패키지:** `.deb`를 만들어 GitHub Actions 실행 서버에 설치하고 제거, 실행 중인 관리 서버와 에이전트를 재시작 없이 업그레이드
+- **라이브러리와 컨테이너:** 오래된 Python, Node.js, Go, Java 라이브러리와 Docker, Podman에서 실행한 오래된 공개 이미지를 찾아내는지 확인
+- **Windows Server 2022·2025:** GitHub Actions 실행 서버에서 빠진 업데이트를 찾고, 관리 서버와 서비스로 등록한 에이전트를 통해서도 확인(이 시험에서는 업데이트를 설치하지 않음)
+- **Kubernetes:** 실제 클러스터(kind)에서 정상 이미지는 배포하고 되돌리며, 잘못된 이미지는 스스로 되돌리는지 확인. Deployment는 실제 관리 서버와 에이전트를 통해서도 시험하고, 도중에 에이전트를 강제로 꺼 봅니다.
 - **컨테이너 안의 실제 배포판:** 아래 각 배포판을 새 GitHub Actions 실행 서버(Ubuntu, amd64)의 권한 있는 Docker 컨테이너에서 systemd와 함께 띄웁니다. 앱 6개를 **그 배포판 저장소에 있는 가장 옛 버전**으로 설치합니다: nginx, Apache(`apache2`/`httpd`), OpenSSL, curl, Java(Debian 12는 OpenJDK 17, 나머지는 21), Node.js(RHEL 계열 8·9는 가장 새 모듈 묶음 nodejs:26). 그다음 `scve doctor`, `scve db update`(그 배포판의 실제 OSV 자료), `scve scan`을 돌리고, 앱마다 `scve fix --plan`, 상태 검사를 건 `scve fix`(nginx·Apache는 서비스와 웹 페이지, 나머지는 명령 실행), 수동 `scve rollback --last`, 설치 뒤 일부러 실패하는 상태 검사로 일으킨 **자동 되돌리기**를 시험합니다. 두 되돌리기 모두 옛 버전과 정상 동작하는 앱을 되살려야 통과입니다.
 
 최근 결과입니다. `main`이 바뀔 때마다, 그리고 매주 한 번(scve가 그대로여도 저장소는 바뀌므로) 자동으로 갱신됩니다. 칸에 마우스를 올리면 버전이 보이고, [버전이 적힌 표](https://github.com/kwl3434/scve/blob/test-results/distros/results.md)와 [시험 실행 기록](https://github.com/kwl3434/scve/actions/workflows/distros.yml?query=branch%3Amain)도 볼 수 있습니다.
@@ -110,7 +117,12 @@ WSL 2 리눅스 서버(Windows 11)에서:
 - nginx 수정 버전이 대부분 빠진 저장소를 쓰는 Rocky Linux 9.8: 닿을 수 있는 가장 높은 수정 버전까지 패치하고 나머지는 저장소 반입 필요로 알림, 수동·자동 되돌리기
 - 서명된 apt·dnf 저장소에서 Ubuntu·AlmaLinux에 scve 설치
 
-다음에 시험 범위에 넣을 것: 구독한 RHEL 서버, arm64 서버, SUSE. 패치는 리눅스에서만 동작합니다.
+가상 Windows Server 2022(Server Core, Hyper-V)에서 관리 서버를 통해:
+
+- 누적 업데이트를 승인하고 설치한 뒤, 재부팅 후 적용된 것을 확인
+- 재부팅 뒤 시험용 서비스가 실패하자 업데이트를 제거하고 다시 재부팅한 뒤 배포를 멈춤. 이전 빌드와 서비스가 정상으로 돌아옴
+
+아직 시험하지 않은 것: 구독한 RHEL 서버, arm64 서버, 2022가 아닌 Windows Server에서 재부팅을 포함한 업데이트 설치와 제거, WSUS, 관리형 Kubernetes 클러스터(EKS, AKS, GKE 등), CRI-O. SUSE는 지원할 예정입니다.
 
 ## 빌드
 
@@ -154,6 +166,21 @@ sudo scve agent enroll --server https://manager:8443 --token 토큰 --allow-patc
 sudo scve agent run
 ```
 
+고친 이미지를 Kubernetes에 배포하기(`kubectl`이 되는 컴퓨터 어디서나):
+
+```sh
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2 --plan
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2
+scve k8s undo ID
+```
+
+클러스터마다 등록된 리눅스 서버 한 대를 정해 관리 화면에서 배포하려면(v0.8.0부터) 그 서버에서 실행합니다:
+
+```sh
+sudo scve agent kubernetes --kubeconfig /etc/scve/kubeconfig --context prod
+sudo scve agent allow-deploy on
+```
+
 모든 옵션은 `scve`만 입력하면 나옵니다. `--lang ko`를 붙이면 한국어로 표시합니다.
 
 ### `scve fix` 종료 코드
@@ -169,7 +196,7 @@ sudo scve agent run
 
 ## 문서
 
-- [사용자 설명서](docs/manual/ko/README.md): 설치, 취약점 정보, 서버 점검, 패치와 되돌리기, 관리 서버와 에이전트, 단계별 배포, 문제 해결
+- [사용자 설명서](docs/manual/ko/README.md): 설치, 취약점 정보, 서버 점검, 패치와 되돌리기, Kubernetes, 관리 서버와 에이전트, 단계별 배포, Windows Server, 문제 해결
 
 ## 라이선스
 

@@ -6,9 +6,9 @@
 
 # scve
 
-scve finds vulnerable packages on Linux servers, ranks how urgent each one is, installs the fix from the repositories your servers already use, and rolls back on its own when a service stops working after the patch.
+scve finds vulnerable packages on Linux servers, ranks how urgent each one is, installs the fix from the repositories your servers already use, and rolls back on its own when a service stops working after the patch. It can also install security updates on Windows Server and deploy fixed images to Kubernetes, and undoes those too when a check fails.
 
-> **Status:** finding vulnerabilities, the manager server, patching with automatic rollback, and staged rollouts are complete and **thoroughly tested**. Every change is tested on 12 Linux releases with 6 real applications (nginx, Apache, OpenSSL, curl, Java, Node.js): patch, manual rollback and automatic rollback after a failed health check. Staged rollouts across several hosts were tested on real Linux hosts. See [how scve is tested](#supported-linux-releases-and-how-scve-is-tested).
+> **Status:** finding vulnerabilities, the manager server, patching with automatic rollback, and staged rollouts are complete and **thoroughly tested**. Every change is tested on 12 Linux releases with 6 real applications (nginx, Apache, OpenSSL, curl, Java, Node.js): patch, manual rollback and automatic rollback after a failed health check. Staged rollouts across several hosts were tested on real Linux hosts. Windows Server updates and Kubernetes deployments are newer and less widely tested. See [how scve is tested](#supported-linux-releases-and-how-scve-is-tested).
 >
 > **Installing scve on production servers? We can help** with installation, health checks and the first rollouts: [open an issue](https://github.com/kwl3434/scve/issues/new?template=1-install-support.yml).
 
@@ -73,24 +73,31 @@ Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](http
 
 ## What it does
 
-- **Find** — reads the installed packages (dpkg, rpm, or a CycloneDX SBOM) and matches them against OSV vulnerability data. With `--libraries` it also finds the Python, Node.js, Go and Java libraries that applications brought along (finding only). With `--containers` it also reads the running containers of the host (Docker, Podman, containerd, CRI-O; finding only). On Windows Server it finds missing security updates and can install them after approval, with a restart and, when a health check fails, removal. `scve k8s redeploy` deploys a fixed image to a Kubernetes workload and goes back to the previous one when it does not stay healthy.
+- **Find** — reads the installed packages (dpkg, rpm, or a CycloneDX SBOM) and matches them against OSV vulnerability data. With `--libraries` it also finds the Python, Node.js, Go and Java libraries that applications brought along (finding only). With `--containers` it also reads the running containers of the host (Docker, Podman, containerd, CRI-O; finding only).
 - **Rank** — marks each finding *urgent*, *high* or *normal* with a due date, using CISA KEV (exploited in the wild) and FIRST EPSS (exploit probability).
 - **Patch** — installs fixed versions with apt or dnf/yum. Internal repositories come first; official repositories are used only when the server can reach them and you allow it. It picks the smallest version that fixes the findings. When the repositories cannot reach every fix, it installs the highest fix they can reach and lists the rest as needing an import into your repository.
 - **Roll back** — checks your services before and after the patch (systemd state, ports, HTTP, your own commands) and restores the previous versions when a check fails. Database and other stateful hosts are never rolled back automatically; they are flagged for a person.
 - **Manage** — a web manager for the security team (English, Korean, Japanese) and an agent on each server. The server can never make a host run arbitrary commands.
 - **Roll out in stages** — define patch policies per priority and host group, review and approve plans (or schedule a start time), roll out signed jobs in rings (canary → 10% → 50% → all) inside maintenance windows, halt automatically with rollback and a hold on any failure, and stop all new jobs with an emergency stop. Patching is opt-in per host.
+- **Windows Server** — finds missing security updates on Windows Server 2016 to 2025. After a person approves, it installs the cumulative update and restarts; when a health check fails, it removes the update again. Windows cannot remove every update, so take a snapshot or backup first.
+- **Kubernetes** — deploys a fixed image to a Deployment, StatefulSet or DaemonSet, watches it, and puts the previous image back when it does not stay healthy: with `scve k8s redeploy`, or from the web manager (from v0.8.0). The manager never gets access to the cluster; one enrolled Linux host runs `kubectl` for it, and only after deployments were allowed on that host.
 - **Air-gapped networks** — vulnerability data can be imported from a file instead of downloaded.
 
 ## Supported Linux releases and how scve is tested
 
 Supported: Debian 12 and 13; Ubuntu 22.04, 24.04 and 26.04; RHEL, AlmaLinux and Rocky Linux 8, 9 and 10 (amd64 and arm64 binaries; tests run on amd64). Other distributions, such as Fedora and Oracle Linux, are refused with a clear message by `scve doctor` and `scve scan`.
 
+Windows Server 2016, 2019, 2022, 23H2 and 2025 (amd64): operating system updates only, not applications, .NET or SQL Server.
+
 ### Automatic tests on every change
 
 Every pull request and every change to `main` runs:
 
 - **Unit tests** (`go vet`, `go test`) and the web manager tests, plus a build for Linux arm64.
-- **Packages:** the `.deb` is built, installed and removed on a GitHub Actions runner.
+- **Packages:** the `.deb` is built, installed and removed on a GitHub Actions runner, and a running manager and agent are upgraded without a restart.
+- **Libraries and containers:** old Python, Node.js, Go and Java libraries, and old public images in Docker and Podman, must be found.
+- **Windows Server 2022 and 2025:** missing updates are found on GitHub Actions runners, also through a manager and the agent as a service. No update is installed in this test.
+- **Kubernetes:** in a real cluster (kind), good images are deployed and undone, and bad ones must go back on their own. The same runs through a real manager and agent for a Deployment, also with the agent killed in the middle.
 - **Real distributions in containers:** each release below boots systemd in a privileged Docker container on a fresh GitHub Actions runner (Ubuntu, amd64). Six applications are installed at the **oldest version the release's repositories offer**: nginx, Apache (`apache2`/`httpd`), OpenSSL, curl, Java (OpenJDK 17 on Debian 12, 21 elsewhere) and Node.js (the newest module stream on RHEL-family 8 and 9, nodejs:26). Then `scve doctor`, `scve db update` (real OSV data for the release) and `scve scan` run, and for each application: `scve fix --plan`, `scve fix` with health checks (the service and its web page for nginx and Apache, a command for the others), a manual `scve rollback --last`, and an **automatic rollback** forced by a health check that fails after the install. Both rollbacks must restore the old version and a working application.
 
 Latest results, updated automatically after every change to `main` and once a week (repositories change even when scve does not). Hover a cell for versions, or open the [table with versions](https://github.com/kwl3434/scve/blob/test-results/distros/results.md) and the [test runs](https://github.com/kwl3434/scve/actions/workflows/distros.yml?query=branch%3Amain):
@@ -110,7 +117,12 @@ On WSL 2 Linux hosts (Windows 11):
 - Rocky Linux 9.8 whose repositories lack most nginx fixes: scve patched to the highest fix available and reported the rest as needing an import, then rolled back by hand and automatically.
 - Installing scve itself from the signed apt and dnf repositories on Ubuntu and AlmaLinux.
 
-Coverage planned next: a subscribed RHEL host, arm64 hosts and SUSE. Patching works on Linux only.
+On a virtual Windows Server 2022 (Server Core, Hyper-V), through the manager:
+
+- A cumulative update was approved, installed and confirmed after the restart.
+- A test service that failed after the restart made scve remove the update, restart again and halt the rollout. The previous build and the service were back.
+
+Not tested yet: a subscribed RHEL host, arm64 hosts, installing and removing updates with a restart on Windows Server versions other than 2022, WSUS, managed Kubernetes clusters (such as EKS, AKS and GKE) and CRI-O. SUSE is planned.
 
 ## Build
 
@@ -154,6 +166,21 @@ sudo scve agent enroll --server https://manager:8443 --token TOKEN --allow-patch
 sudo scve agent run
 ```
 
+Deploy a fixed image to Kubernetes, on any computer where `kubectl` works:
+
+```sh
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2 --plan
+scve k8s redeploy deployment/web -n shop --container app --image registry.corp/web:1.4.2
+scve k8s undo ID
+```
+
+Or let the manager do it through one enrolled Linux host per cluster (from v0.8.0):
+
+```sh
+sudo scve agent kubernetes --kubeconfig /etc/scve/kubeconfig --context prod
+sudo scve agent allow-deploy on
+```
+
 Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` for Korean or Japanese output.
 
 ### Exit codes of `scve fix`
@@ -169,7 +196,7 @@ Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` fo
 
 ## Documents
 
-- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, manager and agents, staged rollouts, troubleshooting.
+- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, Kubernetes, manager and agents, staged rollouts, Windows Server, troubleshooting.
 
 ## License
 

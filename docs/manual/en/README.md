@@ -14,12 +14,13 @@ What scve does today:
 - **Patches and rolls back on one server.** Previews changes, saves previous package versions, installs updates from allowed repositories, restarts affected services, checks service health over a soak period, and automatically rolls back when a check fails.
 - **Provides a manager server and agents.** Collects host inventories over HTTPS into a central web manager (English, Korean, and Japanese) with role-based access, team ownership, exceptions, notifications, and an audit log.
 - **Rolls out patches in stages from the manager.** Uses patch policies per priority and group, approval workflows, maintenance windows, and rings (`canary → 10% → 50% → all`) with signed jobs, opt-in per host, automatic halt/rollback/hold on failure, and a global emergency stop.
+- **Updates Windows Server.** Finds missing security updates and installs the cumulative update after approval, with a restart and removal when a health check fails.
+- **Deploys fixed images to Kubernetes.** From the command line or the manager, and back to the previous image when the new one does not stay healthy.
 - **Works in air-gapped networks.** Vulnerability data can be imported from offline archives instead of downloaded from the internet.
 
 ### Planned
 
 - **Network relay (`scve relay`):** Planned.
-- **Windows host support:** Planned.
 
 ---
 
