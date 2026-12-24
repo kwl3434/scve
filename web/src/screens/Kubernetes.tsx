@@ -5,8 +5,8 @@ import { errorText, formatUtc, relativeTime } from '../format';
 import { useApi } from '../hooks';
 import { useI18n, type I18nValue, type MessageKey } from '../i18n';
 import { GATEWAY_PROBLEM_KEYS, own } from '../keys';
-import { deploymentResult, deployRefusal, kubeText, normalizeImage, overdue, repository, savedMisplaced, silent, stepName,
-  durationMs, storeMisplaced, undoRefusal, unfinished, validImage, type Target } from '../kubernetes';
+import { deploymentResult, deployRefusal, kubeText, needsRepair, normalizeImage, overdue, repository, savedMisplaced, silent, stepName,
+  durationMs, storeMisplaced, UNHEALTHY, undoRefusal, unfinished, validImage, type Target } from '../kubernetes';
 import { eventTime } from '../patch';
 import { canWrite } from '../permissions';
 import { navigate, pathFor } from '../router';
@@ -92,14 +92,17 @@ function WorkloadAction({ cluster: c, workload: w, container, onDeploy }: Target
   const running = w.deployment?.id;
   const refusal = w.refusal ? kubeText(w.refusal, t, w.params)
     : validImage(container.image) ? '' : kubeText('kube.reason.image', t, [container.image]);
+  // The notices above say why nothing can start through this gateway.
+  const closed = !writable || stopped || !c.allow_deploy || silent(c) || running;
+  // A new image can be the repair of a workload that is not healthy.
+  const deploy = !closed && (!refusal || w.refusal === UNHEALTHY) && <button className="btn btn-sm" aria-haspopup="dialog"
+    onClick={() => onDeploy({ cluster: c, workload: w, container })}>{t('deployImage')}</button>;
   if (refusal || running) return <div className="cell-stack">
     {refusal && <span className="small secondary">{refusal}</span>}
     {running && <button className="link-btn" onClick={() => show(running)}>{t('deployInProgress', { id: running })}</button>}
+    {deploy}
   </div>;
-  // The notices above say why nothing can start through this gateway.
-  if (!writable || stopped || !c.allow_deploy || silent(c)) return <>{t('dash')}</>;
-  return <button className="btn btn-sm" aria-haspopup="dialog"
-    onClick={() => onDeploy({ cluster: c, workload: w, container })}>{t('deployImage')}</button>;
+  return deploy || <>{t('dash')}</>;
 }
 
 function Workloads({ cluster: c, picker, onDeploy }: {
@@ -172,6 +175,7 @@ function DeployDialog({ target, clusters, onChecked, onClose, onFailed }: {
   const [image, setImage] = useState(container.image);
   const [again, setAgain] = useState(false);
   const [confirmed, setConfirmed] = useState('');
+  const [repair, setRepair] = useState(false);
   const [wait, setWait] = useState(10);
   const [soak, setSoak] = useState(5);
   const [comment, setComment] = useState('');
@@ -183,7 +187,8 @@ function DeployDialog({ target, clusters, onChecked, onClose, onFailed }: {
   // The check mark counts for this one repository, not for a later input.
   const other = !again && valid && repository(next) !== repository(container.image) ? repository(next) : '';
   const refusal = deployRefusal(target, clusters, stopped, again);
-  const ready = !refusal && (again || (valid && !same && (!other || confirmed === other)));
+  const broken = needsRepair(target, clusters);
+  const ready = !refusal && (!broken || repair) && (again || (valid && !same && (!other || confirmed === other)));
   const hint = again ? '' : !valid ? t('deployImageInvalid') : same ? t('deployErrSame') : '';
   const cancel = () => { if (!busy) onClose(); };
   const failed = (message: string) => {
@@ -201,7 +206,7 @@ function DeployDialog({ target, clusters, onChecked, onClose, onFailed }: {
       // The request names the gateway, not the cluster behind it. Ask now which
       // one that is: the list on the screen can be older.
       const latest = await api.get<Cluster[]>('/clusters');
-      if (deployRefusal(target, latest, stop.current, again)) {
+      if (deployRefusal(target, latest, stop.current, again) || (needsRepair(target, latest) && !repair)) {
         onChecked(latest);
         setBusy(false);
         return;
@@ -209,7 +214,7 @@ function DeployDialog({ target, clusters, onChecked, onClose, onFailed }: {
       const d = await api.post<Deployment>('/deployments', {
         host_id: cluster.host_id, namespace: w.namespace, kind: w.kind, name: w.name, container: container.name,
         expected: container.image, image: again ? '' : next, timeout: wait + 'm', soak: soak + 'm',
-        comment: comment.trim(), other_repository: !!other,
+        comment: comment.trim(), other_repository: !!other, repair: needsRepair(target, latest),
       });
       if (d.context === cluster.context) {
         toast.show(t('deployStarted', { id: d.id }));
@@ -258,6 +263,13 @@ function DeployDialog({ target, clusters, onChecked, onClose, onFailed }: {
           <input type="checkbox" checked={confirmed === other} disabled={busy}
             onChange={e => setConfirmed(e.target.checked ? other : '')} />
           <span className="break">{t('deployOtherRepository', { repo: other })}</span>
+        </label>
+      </div>}
+      {broken && !refusal && <div className="secret-box">
+        <span className="small">{t('deployRepairHint')}</span>
+        <label className="check-item">
+          <input type="checkbox" checked={repair} disabled={busy} onChange={e => setRepair(e.target.checked)} />
+          {t('deployRepair')}
         </label>
       </div>}
       <div className="form-grid">
@@ -458,9 +470,11 @@ function Outcome({ d }: { d: Deployment }) {
   return <div className={bad ? 'rollout-failure-box' : `status-banner${tone === 'ok' ? ' is-ok' : ''}`} role={bad ? 'alert' : 'status'}>
     <Icon name={icon} />
     <div className="rollout-failure-text">
-      <strong>{t(text, { time: formatUtc(d.not_after), id: d.undone_by ?? '' })}</strong>
+      <strong>{t(text, { time: formatUtc(d.not_after), id: d.undone_by ?? '', n: d.ahead ?? 0 })}</strong>
       {d.reason && <span className="rollout-failure-detail">{kubeText(d.reason, t, d.params)}</span>}
       {d.notes?.map(note => <span className="rollout-failure-detail" key={note}>{kubeText(note, t)}</span>)}
+      {d.state === 'rollback-failed' && <span className="rollout-failure-detail">{t('deployBackFailedHint')}</span>}
+      {d.repair && d.reason === 'job.reason.malformed' && <span className="rollout-failure-detail">{t('deployRepairOld')}</span>}
     </div>
   </div>;
 }

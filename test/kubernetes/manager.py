@@ -109,9 +109,11 @@ try:
                     "env": [{"name": "TOKEN", "value": SECRET}], "readinessProbe": {"httpGet": {"path": "/", "port": 80}, "periodSeconds": 2}}]}}}})
     managed = json.loads(json.dumps(manifests[0]).replace('"web"', '"managed"'))
     managed["metadata"]["annotations"] = {"argocd.argoproj.io/tracking-id": SECRET}
-    run("kubectl", "apply", "-f", "-", input=json.dumps({"apiVersion": "v1", "kind": "List", "items": manifests + [managed]}))
-    for name in ("web", "moving", "managed"):
-        run("kubectl", "-n", "shop", "rollout", "status", "deploy/" + name, "--timeout=300s")
+    ordered = json.loads(json.dumps(manifests[0]).replace('"web"', '"ordered"'))
+    ordered["kind"], ordered["spec"]["serviceName"] = "StatefulSet", "ordered"
+    run("kubectl", "apply", "-f", "-", input=json.dumps({"apiVersion": "v1", "kind": "List", "items": manifests + [managed, ordered]}))
+    for name in ("deploy/web", "deploy/moving", "deploy/managed", "sts/ordered"):
+        run("kubectl", "-n", "shop", "rollout", "status", name, "--timeout=300s")
 
     step("manager")
     eco = re.search(r"^OK Operating system · (.+)$", run(scve, "doctor", "--offline", "--lang", "en", ok=False).stdout, re.M).group(1)
@@ -153,7 +155,7 @@ try:
     host = cluster["host_id"]
     assert not cluster["allow_deploy"] and cluster["context"] == "kind-scve-manager", cluster
     found = {w["name"]: w for w in cluster["workloads"] if w["namespace"] == "shop"}
-    assert set(found) == {"web", "moving", "managed"} and found["web"]["available"] == 2, found
+    assert set(found) == {"web", "moving", "managed", "ordered"} and found["web"]["available"] == 2, found
     assert found["managed"]["refusal"] == "kube.reason.gitops", found
     assert start("web", NEW, status=409)["error"] == "deploy_off"
     print(run(scve, "agent", "allow-deploy", "on").stdout)
@@ -182,6 +184,28 @@ try:
     step("bad images go back alone")
     finished(start("web", "nginx:no-such-tag"), "rolled-back", "kube.reason.rollout")
     assert image("web") == OLD
+    listed("web", OLD)
+
+    step("a broken StatefulSet is repaired with another image, also when it has to wait")
+    # Kubernetes never replaces the stuck pod by itself, whatever the template says.
+    def ordered_image():
+        return run("kubectl", "-n", "shop", "get", "sts/ordered", "-o", "jsonpath={.spec.template.spec.containers[0].image}").stdout
+    run("kubectl", "-n", "shop", "set", "image", "sts/ordered", "app=nginx:no-such-tag")
+    first = start("web", NEW, soak="20s")
+    finished(first, "done")
+    wait("the refusal of the broken workload", lambda: any(w["name"] == "ordered" and w.get("refusal") == "kube.reason.unhealthy"
+         for w in api("GET", "clusters")[1][0]["workloads"]), 400)
+    broken = {"kind": "statefulset", "expected": "nginx:no-such-tag"}
+    assert start("ordered", NEW, status=409, **broken)["error"] == "workload_refused"
+    listed("web", NEW)
+    first = api("POST", f"deployments/{first['id']}/undo", {"comment": ""})[1]
+    second = start("ordered", NEW, repair=True, **broken)
+    assert second["ahead"] == 1 and second["repair"], second
+    finished(first, "rolled-back")
+    d = finished(second, "done")
+    assert ordered_image() == NEW and not d["can_undo"] and "kube.note.repair" in d["notes"], d
+    pods = json.loads(run("kubectl", "-n", "shop", "get", "pods", "-l", "app=ordered", "-o", "json").stdout)["items"]
+    assert [p["spec"]["containers"][0]["image"] for p in pods] == [NEW, NEW], pods
     listed("web", OLD)
 
     step("the agent is killed while it watches a new image")

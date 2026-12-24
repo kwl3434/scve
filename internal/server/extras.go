@@ -137,7 +137,7 @@ func (q *request) extras(p agent.Payload) extraResult {
 		complete := image.Problem == "" && (len(image.Packages) > 0 || len(image.Libraries) > 0)
 		if eco, ok := image.OS().ImageEcosystem(); ok && len(image.Packages) > 0 {
 			add(&res.used, eco)
-			pkgs := inventoryPackages(image.Packages)
+			pkgs := inventory.WithoutKernel(inventoryPackages(image.Packages))
 			found, ok := q.extraFindings(feed, eco, image.Packages, inventory.PackageNames(pkgs), func(d feedData) ([]match.Finding, error) {
 				return match.Match(image.OS(), pkgs, d.db, d.kev, nil)
 			})

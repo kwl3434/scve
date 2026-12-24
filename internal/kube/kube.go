@@ -8,6 +8,7 @@ package kube
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -41,6 +42,8 @@ const (
 // Reasons are message keys.
 const (
 	ReasonKubectl    = "kube.reason.kubectl"
+	ReasonForbidden  = "kube.reason.forbidden"
+	ReasonLogin      = "kube.reason.login"
 	ReasonWorkload   = "kube.reason.workload"
 	ReasonContainer  = "kube.reason.container"
 	ReasonImage      = "kube.reason.image"
@@ -63,6 +66,7 @@ const (
 	NoteNoReadiness  = "kube.note.no-readiness"
 	NotePinned       = "kube.note.pinned"
 	NoteOneReplica   = "kube.note.one-replica"
+	NoteRepair       = "kube.note.repair"
 	fieldManagerName = "scve"
 )
 
@@ -112,6 +116,9 @@ type Request struct {
 	Origin    string        `json:"origin,omitempty"`
 	Timeout   time.Duration `json:"timeout"`
 	Soak      time.Duration `json:"soak"`
+	// Repair accepts a workload that is not healthy now. Then there may be
+	// no healthy state to go back to.
+	Repair bool `json:"repair,omitempty"`
 }
 
 type Event struct {
@@ -240,18 +247,26 @@ type podStatus struct {
 	} `json:"state"`
 }
 
-type pods struct {
-	Items []struct {
-		Metadata struct {
-			Name, UID         string
-			DeletionTimestamp string
-		}
-		Spec   struct{ Containers []container }
-		Status struct {
-			Phase             string
-			ContainerStatuses []podStatus
-		}
+type pod struct {
+	Metadata struct {
+		Name, UID         string
+		DeletionTimestamp string
 	}
+	Spec   struct{ Containers []container }
+	Status struct {
+		Phase             string
+		ContainerStatuses []podStatus
+	}
+}
+
+type pods struct{ Items []pod }
+
+func (p pod) ready() bool {
+	return len(p.Status.ContainerStatuses) > 0 && !slices.ContainsFunc(p.Status.ContainerStatuses, func(s podStatus) bool { return !s.Ready })
+}
+
+func (p pod) runs(name, image string) bool {
+	return slices.ContainsFunc(p.Spec.Containers, func(c container) bool { return c.Name == name && c.Image == image })
 }
 
 func (w *workload) wanted(kind string) int64 {
@@ -262,6 +277,13 @@ func (w *workload) wanted(kind string) int64 {
 		return 1
 	}
 	return *w.Spec.Replicas
+}
+
+func (w *workload) available(kind string) int64 {
+	if kind == "daemonset" {
+		return w.Status.NumberAvailable
+	}
+	return w.Status.AvailableReplicas
 }
 
 // settled reports whether every wanted pod runs the current template and is
@@ -451,14 +473,22 @@ func (e *Engine) Plan(ctx context.Context, r Request) (*Tx, error) {
 	} else if r.Image == c.Image || r.Expected != "" && NormalizeImage(r.Image) == NormalizeImage(c.Image) {
 		return tx, problem(ReasonSame, c.Image)
 	}
-	if key, params := w.refusal(r.Kind); key != "" {
+	key, params := w.refusal(r.Kind)
+	broken := key == ReasonUnhealthy && r.Repair
+	if key != "" && !broken {
 		return tx, problem(key, params...)
 	}
 	p, err := e.pods(ctx, tx.Request, w)
 	if err != nil {
 		return tx, err
 	}
-	if tx.Restore = digestOf(p, r.Container, c.Image); tx.Restore == "" || r.Expected != "" && !ValidImage(tx.Restore) {
+	tx.Restore = digestOf(p, r.Container, c.Image)
+	if broken {
+		// Its pods may run different images, or none at all.
+		tx.Restore = cmp.Or(tx.Restore, c.Image)
+		tx.Notes = append(tx.Notes, NoteRepair)
+	}
+	if tx.Restore == "" || r.Expected != "" && !ValidImage(tx.Restore) {
 		return tx, problem(ReasonDigest)
 	}
 	if w.Metadata.Labels["app.kubernetes.io/managed-by"] == "Helm" || w.Metadata.Annotations["meta.helm.sh/release-name"] != "" {
@@ -526,7 +556,7 @@ func (e *Engine) change(ctx context.Context, tx *Tx, image, template string, res
 		if c := w.container(r.Container); c == nil || c.Image != expected {
 			return nil, problem(ReasonExpected)
 		}
-		if key, params := w.refusal(r.Kind); key != "" && !(tx.State == StateDone && key == ReasonUnhealthy) {
+		if key, params := w.refusal(r.Kind); key != "" && !(key == ReasonUnhealthy && (r.Repair || tx.State == StateDone)) {
 			return nil, problem(key, params...)
 		}
 	}
@@ -601,6 +631,7 @@ func (e *Engine) watch(ctx context.Context, tx *Tx, known map[string]bool, soak 
 	start := e.now()
 	var settled, lost time.Time
 	misses := 0
+	worked := map[string]bool{} // new pods that have been ready
 	for {
 		w, err := e.get(ctx, r)
 		if err != nil {
@@ -636,9 +667,15 @@ func (e *Engine) watch(ctx context.Context, tx *Tx, known map[string]bool, soak 
 		}
 		misses = 0
 		now := e.now()
+		broke := false
 		for _, pod := range p.Items {
 			if pod.Metadata.DeletionTimestamp != "" || known[pod.Metadata.UID] {
 				continue
+			}
+			if pod.ready() {
+				worked[pod.Metadata.UID] = true
+			} else if worked[pod.Metadata.UID] {
+				broke = true
 			}
 			for _, s := range pod.Status.ContainerStatuses {
 				if w := s.State.Waiting; w != nil && now.Sub(start) > 30*time.Second {
@@ -668,11 +705,18 @@ func (e *Engine) watch(ctx context.Context, tx *Tx, known map[string]bool, soak 
 			}
 		case !settled.IsZero():
 			// Pods that were available are not any more. An autoscaler that
-			// adds pods looks the same for a moment.
+			// adds pods or a pod that moves to another node looks the same
+			// for a moment.
 			if lost.IsZero() {
 				lost = now
 			}
-			if now.Sub(lost) >= time.Minute {
+			patience := time.Minute
+			if broke && w.available(r.Kind) == 0 {
+				// Nobody is served, and a pod that worked is still there
+				// but broken: every further second is an outage.
+				patience = 2 * poll
+			}
+			if now.Sub(lost) >= patience {
 				return problem(ReasonNotReady)
 			}
 		case now.Sub(start) > timeout:
@@ -720,17 +764,23 @@ func (e *Engine) Deploy(ctx context.Context, r Request) (*Tx, error) {
 	if err := e.save(tx); err != nil {
 		return tx, errors.Join(err, e.restore(tx, known, err))
 	}
+	if slices.Contains(tx.Notes, NoteRepair) && r.Kind == "statefulset" {
+		// The broken pods still have the image from before.
+		if err := e.removeStuck(ctx, tx, func(p pod) bool { return !p.runs(tx.Request.Container, tx.After) }); err != nil {
+			return tx, e.restore(tx, known, err)
+		}
+	}
 	if err := e.watch(ctx, tx, known, tx.Request.Soak); err != nil {
 		return tx, e.restore(tx, known, err)
 	}
 	return tx, e.step(tx, StateDone, "")
 }
 
-// removeStuck deletes pods of the failed deployment that are not ready. A
-// StatefulSet waits for such a pod forever, also after its template was put
-// back: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback
-// Its volumes stay, and the pod comes back with the previous image.
-func (e *Engine) removeStuck(ctx context.Context, tx *Tx, before map[string]bool) error {
+// removeStuck deletes the outdated pods that are not ready. A StatefulSet
+// waits for such a pod forever, also after its template was changed:
+// https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback
+// Its volumes stay, and the pod comes back with the image of the template.
+func (e *Engine) removeStuck(ctx context.Context, tx *Tx, outdated func(pod) bool) error {
 	w, err := e.get(ctx, tx.Request)
 	if err != nil {
 		return err
@@ -743,13 +793,7 @@ func (e *Engine) removeStuck(ctx context.Context, tx *Tx, before map[string]bool
 		return err
 	}
 	for _, pod := range p.Items {
-		if before[pod.Metadata.UID] || pod.Metadata.DeletionTimestamp != "" {
-			continue
-		}
-		if len(pod.Spec.Containers) > 0 && !slices.ContainsFunc(pod.Spec.Containers, func(c container) bool { return c.Name == tx.Request.Container && c.Image == tx.After }) {
-			continue
-		}
-		if len(pod.Status.ContainerStatuses) > 0 && !slices.ContainsFunc(pod.Status.ContainerStatuses, func(s podStatus) bool { return !s.Ready }) {
+		if pod.Metadata.DeletionTimestamp != "" || pod.ready() || !outdated(pod) {
 			continue
 		}
 		if !objectName.MatchString(pod.Metadata.Name) {

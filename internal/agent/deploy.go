@@ -170,7 +170,7 @@ func (g *gateway) start(ctx context.Context, d jobsig.Deploy) error {
 		return ctx.Err()
 	}
 	r := kube.Request{Context: g.cfg.KubeContext, Namespace: d.Namespace, Kind: d.Kind, Name: d.Name,
-		Container: d.Container, Expected: d.Expected, Image: d.Image, Origin: "deploy:" + d.ID}
+		Container: d.Container, Expected: d.Expected, Image: d.Image, Origin: "deploy:" + d.ID, Repair: d.Repair}
 	r.Timeout, _ = time.ParseDuration(d.Timeout)
 	r.Soak, _ = time.ParseDuration(d.Soak)
 	e := g.engine

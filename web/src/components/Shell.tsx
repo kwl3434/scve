@@ -228,6 +228,8 @@ export function Shell({
                   <Icon name="check" size={13} />
                   <span>{t('dbUpdated')}</span>
                 </span>
+              ) : !vulndb.data && !vulndb.error ? (
+                <span className="sidebar-status-pill">{t('loading')}</span>
               ) : (
                 <span className="sidebar-status-pill is-warn">
                   <Icon name="alert" size={13} />

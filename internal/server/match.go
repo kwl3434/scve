@@ -483,6 +483,13 @@ func (q *request) match(id int64, p agent.Payload) bool {
 		if f.Status == "fixed" || extra.unknown(f) {
 			continue
 		}
+		// Earlier versions reported the kernel headers of images. Nobody
+		// fixed these: they never were a problem of the image.
+		if f.Place == placeContainer && inventory.KernelPackage(f.Package) {
+			q.history(f, "removed")
+			q.exec("DELETE FROM findings WHERE host_id=? AND place=? AND package=? AND cve_id=?", id, f.place(), f.Package, f.CVE)
+			continue
+		}
 		f.Status = "fixed"
 		f.Fixed = &q.now
 		q.save(f, r)

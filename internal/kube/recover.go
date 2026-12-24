@@ -118,7 +118,7 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, before map[string]bool, r
 			return err
 		case err == errUnknownChange || strings.Contains(err.Error(), "Error from server (NotFound)"):
 			err = problem(ReasonChanged)
-		case recovering && (!errors.As(err, &p) || p.Key == ReasonKubectl || p.Key == ReasonInterrupt):
+		case recovering && (!errors.As(err, &p) || slices.Contains([]string{ReasonKubectl, ReasonForbidden, ReasonLogin, ReasonInterrupt}, p.Key)):
 			return err
 		}
 		return e.end(tx, StateRollbackFailed, err)
@@ -148,7 +148,9 @@ func (e *Engine) rollback(ctx context.Context, tx *Tx, before map[string]bool, r
 		return err
 	}
 	if before != nil && tx.Request.Kind == "statefulset" {
-		if err := e.removeStuck(ctx, tx, before); err != nil {
+		if err := e.removeStuck(ctx, tx, func(p pod) bool {
+			return !before[p.Metadata.UID] && (len(p.Spec.Containers) == 0 || p.runs(tx.Request.Container, tx.After))
+		}); err != nil {
 			return failed(err)
 		}
 	}

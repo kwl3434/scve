@@ -17,6 +17,24 @@ async function open(role: 'admin' | 'auditor', data: Record<string, unknown>, mo
 describe('DataNotice', () => {
   afterEach(() => vi.useRealTimers());
 
+  it('does not report missing data before the answer has arrived', async () => {
+    let answer = () => {};
+    window.history.replaceState(null, '', '/today');
+    const { fetchMock } = mockApi({ ...shellRoutes, 'GET /me': { body: session('admin') }, 'GET /vulndb': { body: vulndb } });
+    const arrived = new Promise<void>(resolve => { answer = resolve; });
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (String(input).endsWith('/vulndb')) await arrived;
+      return fetchMock(input, init as Parameters<typeof fetchMock>[1]);
+    });
+    render(<App />);
+    await screen.findByRole('heading', { level: 1, name: 'Today' });
+    const footer = document.querySelector('.sidebar-footer')!;
+    expect(footer.textContent).toContain('Loading');
+    expect(footer.textContent).not.toContain('No vulnerability data yet');
+    answer();
+    await waitFor(() => expect(footer.textContent).toContain('DB updated'));
+  });
+
   it('shows a host that arrives with its findings and stops waiting', async () => {
     let arrived = false;
     vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -83,6 +83,18 @@ func (c Config) enrollment() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(c.Server+"\x00"+c.ServerKey+"\x00"+c.Token)))
 }
 
+// kubectlAction names what was asked, such as "patch deployment", from our own
+// arguments and never from an answer.
+func kubectlAction(args []string) string {
+	var words []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") && len(words) < 2 {
+			words = append(words, a)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 func gatewayKubectl(path string, fake kube.Kubectl) kube.Kubectl {
 	return func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -101,6 +113,12 @@ func gatewayKubectl(path string, fake kube.Kubectl) kube.Kubectl {
 		if err != nil {
 			// Do not copy stderr, including output from credential plugins,
 			// into the journal. Keep only distinctions the engine needs.
+			switch text := err.Error(); {
+			case strings.Contains(text, "Error from server (Forbidden)"):
+				return nil, &kube.Problem{Key: kube.ReasonForbidden, Params: []string{kubectlAction(args)}}
+			case strings.Contains(text, "You must be logged in to the server"):
+				return nil, &kube.Problem{Key: kube.ReasonLogin}
+			}
 			detail := "kubectl failed"
 			for _, s := range []string{"Error from server (NotFound)", "Error from server (Conflict)"} {
 				if strings.Contains(err.Error(), s) {

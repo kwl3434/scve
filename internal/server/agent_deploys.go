@@ -22,9 +22,12 @@ func (q *request) agentDeploys() any {
 		for _, d := range q.rows(`SELECT * FROM deployments
 			WHERE host_id=(SELECT host_id FROM tokens WHERE id=?)
 			AND state IN ('sent','running') ORDER BY state,id`, q.token) {
-			if d["state"] == jobSent && !q.now.Before(when(d["not_after"])) {
-				q.changeDeployment(d, jobExpired, "deployment-expired")
-				continue
+			if d["state"] == jobSent {
+				if !q.now.Before(q.startDeadline(d)) {
+					q.changeDeployment(d, jobExpired, "deployment-expired")
+					continue
+				}
+				q.renewDeployment(d)
 			}
 			out = append(out, object{"id": d["job_id"], "state": d["state"], "job": []byte(d["document"]), "sig": []byte(d["signature"])})
 		}
@@ -59,7 +62,7 @@ func (q *request) claimDeployment(d row) {
 		return
 	}
 	switch {
-	case !q.now.Before(when(d["not_after"])):
+	case !q.now.Before(q.startDeadline(d)):
 		q.changeDeployment(d, jobExpired, "deployment-expired")
 	// A late result from a lost deployment can supersede a pending undo.
 	case d["action"] == "undo" && q.one("SELECT 1 FROM deployments h WHERE h.id=? AND "+latestChange, d["undo_of"]) == nil:

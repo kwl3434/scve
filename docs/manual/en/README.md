@@ -314,6 +314,7 @@ Below the table, scve prints totals by priority, totals by fix availability, and
 - **Nothing runs inside a container and no container program is needed.** scve reads the files from outside, so it works the same with Docker, Podman, containerd and CRI-O, also on a Kubernetes node, where the name of the pod is shown.
 - **Systems it can read:** Debian, Ubuntu, RHEL, AlmaLinux, Rocky Linux and Alpine, also images without a shell. Others are listed with a note.
 - **Containers with the same image are read once** and listed together. Libraries that were installed into one of them after its start are not found.
+- **Kernel packages in images are left out**, for example `linux-libc-dev`. A container runs on the kernel of its host, so their vulnerabilities do not concern it.
 - **Not searched:** volumes, stopped containers, and images without a running container.
 - **scve never changes a container.** Build or pull a newer image and start the container again from it. The table shows urgent and high findings; JSON has all of them.
 
@@ -529,7 +530,9 @@ scve k8s undo ID
 - **It waits** until all pods run the new image and are ready (`--timeout`, 10 minutes), then watches them (`--soak`, 5 minutes).
 - **It goes back** to the previous image when the new one cannot be pulled, keeps restarting, does not become ready, or stops being ready. Ctrl+C goes back too.
 - **Readiness probes decide.** Without one, Kubernetes only knows that the container runs; scve says so.
-- **Refused:** workloads of Argo CD, Flux or Fleet (change the image in Git), workloads created by an operator, unhealthy workloads, and paused or manual rollouts. For Helm it warns that the next `helm upgrade` sets the image of the chart.
+- **Refused:** workloads of Argo CD, Flux or Fleet (change the image in Git), workloads created by an operator, unhealthy workloads (see below), and paused or manual rollouts. For Helm it warns that the next `helm upgrade` sets the image of the chart.
+- **When every new pod breaks** while it watches, it goes back after about 10 seconds. When only some of them do, it waits a minute, because an autoscaler or a pod that moves looks the same for a moment.
+- **Unhealthy workloads:** if the new image is the repair, add `--repair`. If it does not help, scve puts the previous image back and tells you that this one was not healthy either.
 - **When someone else changes the workload meanwhile**, scve leaves it alone and says so.
 - The previous image is remembered by its digest. A tag that nodes pull every time is put back as a digest, because it can already point to the new image.
 
@@ -921,8 +924,9 @@ Open **Patching & rollback → Kubernetes**. Workloads are reported every 5 minu
 2. Watch the steps. The same checks and refusals apply as for `scve k8s redeploy`, and scve puts the previous image back when the new one does not stay healthy.
 3. **Put the previous image back** undoes the latest finished deployment of a workload.
 
-- A deployment that has not begun after 15 minutes expires. It can be cancelled until it begins, not afterwards.
+- **A gateway handles one deployment at a time.** The others wait and show how many come first. That time does not count, up to 4 hours; otherwise a deployment that has not begun after 15 minutes expires. It can be cancelled until it begins, not afterwards.
 - The emergency stop prevents new deployments, also of a previous image.
+- **If putting the previous image back failed**, or a workload is not healthy for another reason, choose **Deploy image** there, enter an image that works and confirm that it is a repair. The scve of the gateway must be v0.9 or later. A repair cannot be undone, because the image before it was broken.
 - If somebody changed the image after the last report, the gateway refuses and changes nothing.
 - If the agent is interrupted, it puts the previous image back when it starts again. If it finds a change that is not its own, it leaves the workload alone and asks a person to look.
 
