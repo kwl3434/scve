@@ -218,6 +218,40 @@ INSERT INTO owner_urgent(delivery_id,host_id,package,cve_id,first_seen) SELECT *
 DROP TABLE owner_urgent_old;
 ALTER TABLE hosts ADD COLUMN extra_ecosystems TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE hosts ADD COLUMN missing_data TEXT NOT NULL DEFAULT '[]';`,
+	// M6: a gateway reports its cluster. Keep the last owner and all
+	// deployment history when the host (and its credentials) goes away.
+	`ALTER TABLE hosts ADD COLUMN images TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE clusters(
+ host_id INTEGER PRIMARY KEY REFERENCES hosts ON DELETE CASCADE,
+ context TEXT NOT NULL, allow_deploy INTEGER NOT NULL, problem TEXT NOT NULL,
+ reported_at TEXT NOT NULL, listed_at TEXT, workloads TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE deployments(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT UNIQUE NOT NULL,
+ host_id INTEGER REFERENCES hosts ON DELETE SET NULL, hostname TEXT NOT NULL, owner_team_id INTEGER,
+ context TEXT NOT NULL, namespace TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
+ container TEXT NOT NULL, action TEXT NOT NULL, undo_of INTEGER REFERENCES deployments,
+ before_image TEXT NOT NULL, image TEXT NOT NULL, state TEXT NOT NULL,
+ reason TEXT NOT NULL DEFAULT '', params TEXT NOT NULL DEFAULT '[]', notes TEXT NOT NULL DEFAULT '[]',
+ tx TEXT NOT NULL DEFAULT '', document BLOB NOT NULL, signature BLOB NOT NULL,
+ created_by TEXT NOT NULL, created_by_uid INTEGER NOT NULL, created_at TEXT NOT NULL,
+ not_after TEXT NOT NULL, started_at TEXT, updated_at TEXT NOT NULL, comment TEXT NOT NULL
+);
+CREATE UNIQUE INDEX unfinished_deployment ON deployments(host_id,namespace,kind,name)
+ WHERE state IN ('sent','running');
+CREATE INDEX deployment_history ON deployments(host_id,namespace,kind,name,id);
+CREATE INDEX deployment_undo ON deployments(undo_of) WHERE undo_of IS NOT NULL;
+CREATE TABLE deployment_events(
+ deployment_id INTEGER NOT NULL REFERENCES deployments ON DELETE CASCADE,
+ time TEXT NOT NULL, state TEXT NOT NULL, key TEXT NOT NULL, params TEXT NOT NULL,
+ UNIQUE(deployment_id,time,state,key)
+);
+CREATE TRIGGER deployment_owner AFTER UPDATE OF owner_team_id ON hosts BEGIN
+ UPDATE deployments SET owner_team_id=NEW.owner_team_id WHERE host_id=NEW.id;
+END;
+CREATE TRIGGER deployment_lost BEFORE DELETE ON hosts BEGIN
+ UPDATE deployments SET state='lost' WHERE host_id=OLD.id AND state IN ('sent','running');
+END;`,
 }
 
 func Open(dir string) (*sql.DB, error) {

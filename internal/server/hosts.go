@@ -101,6 +101,9 @@ func (q *request) hosts() any {
 			fail(409)
 		}
 		q.exec("UPDATE plan_hosts SET state='skipped',updated_at=? WHERE host_id=? AND state='pending'", stamp(q.now), q.id)
+		for _, d := range q.rows("SELECT * FROM deployments WHERE host_id=? AND state IN ('sent','running')", q.id) {
+			q.changeDeployment(d, "lost", "deployment-lost")
+		}
 		q.exec("DELETE FROM hosts WHERE id=?", q.id)
 		q.rollout()
 		q.status = 204

@@ -51,7 +51,7 @@ describe('Patch navigation', () => {
       .toEqual(['Overview', 'Patching & rollback', 'Assets & settings']);
     const patch = nav.getByRole('group', { name: 'Patching & rollback' });
     expect(Array.from(patch.querySelectorAll('.nav-item-label'), el => el.textContent))
-      .toEqual(['Approvals', 'Rollouts', 'Rollbacks']);
+      .toEqual(['Approvals', 'Rollouts', 'Rollbacks', 'Kubernetes']);
     for (const menu of [mainNav(), mobileNav()]) {
       expect(badge('Approvals', menu)?.textContent).toBe('1');
       expect(badge('Approvals', menu)?.classList.contains('is-info')).toBe(true);

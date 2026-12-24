@@ -34,6 +34,7 @@ func manager(cmd string, args []string) int {
 	var o options
 	fs.StringVar(&o.lang, "lang", "", "")
 	var listen, cert, key, public, base, token, group, pin string
+	var kubeconfig, kubeContext string
 	var once, allowPatch bool
 	var interval time.Duration
 	if strings.HasPrefix(cmd, "serve") {
@@ -54,7 +55,10 @@ func manager(cmd string, args []string) int {
 	case "agent run":
 		fs.DurationVar(&interval, "interval", 6*time.Hour, "")
 		fs.BoolVar(&once, "once", false, "")
-	case "serve init-admin", "agent status", "agent allow-patch", "agent allow-restart", "agent install-service", "agent remove-service":
+	case "agent kubernetes":
+		fs.StringVar(&kubeconfig, "kubeconfig", "", "")
+		fs.StringVar(&kubeContext, "context", "", "")
+	case "serve init-admin", "agent status", "agent allow-patch", "agent allow-restart", "agent allow-deploy", "agent install-service", "agent remove-service":
 	default:
 		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(""), "usage"))
 		return 2
@@ -62,7 +66,15 @@ func manager(cmd string, args []string) int {
 	err := fs.Parse(args)
 	o.lang = i18n.Lang(o.lang)
 	var switchOn bool
-	if cmd == "agent allow-patch" || cmd == "agent allow-restart" {
+	if cmd == "agent kubernetes" {
+		if fs.NArg() == 1 && fs.Arg(0) == "off" {
+			if kubeconfig != "" || kubeContext != "" {
+				err = os.ErrInvalid
+			}
+		} else if fs.NArg() != 0 || kubeconfig == "" {
+			err = os.ErrInvalid
+		}
+	} else if cmd == "agent allow-patch" || cmd == "agent allow-restart" || cmd == "agent allow-deploy" {
 		// scve agent allow-patch on|off
 		if fs.NArg() != 1 || fs.Arg(0) != "on" && fs.Arg(0) != "off" {
 			err = os.ErrInvalid
@@ -102,6 +114,43 @@ func manager(cmd string, args []string) int {
 		fmt.Println(o.t("registered", c.Server))
 		if allowPatch {
 			fmt.Println(o.t("agent.allowPatchOn"))
+		}
+		return 0
+	case "agent kubernetes", "agent allow-deploy":
+		if runtime.GOOS != "linux" {
+			return failed("agent.kubeLinux")
+		}
+		if os.Geteuid() != 0 {
+			return failed("patch.notRoot")
+		}
+		if _, e := agent.Load(path); e != nil {
+			return failed("agentMissing")
+		}
+		if cmd == "agent allow-deploy" {
+			if e := agent.SetAllowDeploy(path, switchOn); errors.Is(e, agent.ErrKubeconfig) {
+				return failed("agent.kubeMissing")
+			} else if e != nil {
+				return failed("saveFailed")
+			}
+			if switchOn {
+				fmt.Println(o.t("agent.allowDeployOn"))
+			} else {
+				fmt.Println(o.t("agent.allowDeployOff"))
+			}
+			return 0
+		}
+		n, e := agent.ConfigureKubernetes(ctx, path, kubeconfig, kubeContext)
+		switch {
+		case errors.Is(e, agent.ErrKubeconfig):
+			return failed("agent.kubeUnsafe")
+		case errors.Is(e, agent.ErrWorkloads):
+			return failed("agent.kubeFailed")
+		case e != nil:
+			return failed("saveFailed")
+		case kubeconfig == "":
+			fmt.Println(o.t("agent.kubeOff"))
+		default:
+			fmt.Println(o.t("agent.kubeOn", n))
 		}
 		return 0
 	case "agent allow-patch":

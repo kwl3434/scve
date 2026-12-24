@@ -3,6 +3,7 @@ import { api, ApiError } from '../api';
 import { useRole, useToast } from '../context';
 import { errorText } from '../format';
 import { useI18n, type MessageKey } from '../i18n';
+import { DEPLOY_ERROR_KEYS, own } from '../keys';
 import { canWrite } from '../permissions';
 import type { Plan, PlanState } from '../types';
 import { FormError, Modal } from './ui';
@@ -42,7 +43,7 @@ export function ActionDialog({ title, description, confirm, danger, reason, sche
       await submit(note.trim(), schedule ? new Date(when).toISOString() : undefined);
       close();
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 409 ? t('planConflict') : errorText(e, t));
+      setError(e instanceof ApiError && e.status === 409 && !own(DEPLOY_ERROR_KEYS, e.message) ? t('planConflict') : errorText(e, t));
       setBusy(false);
     }
   }

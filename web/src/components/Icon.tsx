@@ -88,6 +88,13 @@ const PATHS: Record<string, ReactElement> = {
       <path d="M2.5 5.2L8 8L13.5 5.2M8 8V13.5" {...S} strokeWidth="1.4" />
     </>
   ),
+  cluster: (
+    <>
+      <path d="M8 1.8L13.5 5V11L8 14.2L2.5 11V5L8 1.8Z" {...S} strokeWidth="1.5" strokeLinejoin="round" />
+      <circle cx="8" cy="8" r="1.9" {...S} strokeWidth="1.4" />
+      <path d="M8 6.1V3.9M6.4 9L4.4 10.1M9.6 9L11.6 10.1" {...S} strokeWidth="1.4" strokeLinecap="round" />
+    </>
+  ),
   exceptions: (
     <path d="M3.5 14V2.5M3.5 3H12L10.4 5.9L12 8.8H3.5" {...S} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   ),

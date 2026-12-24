@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 import { I18nProvider, initialLang, isLang, storeLang, translate } from './i18n';
 import { SessionContext, ToastProvider } from './context';
+import { clearMisplaced } from './kubernetes';
 import { applyTheme, initialTheme, storeTheme, type Theme } from './theme';
 import { useRoute, type Route } from './router';
 import { canView } from './permissions';
@@ -19,6 +20,7 @@ import { ExceptionsScreen } from './screens/Exceptions';
 import { AdminScreen } from './screens/Admin';
 import { PlansScreen, RolloutDetail } from './screens/Plans';
 import { RollbacksScreen } from './screens/Rollbacks';
+import { DeploymentDetail, KubernetesScreen } from './screens/Kubernetes';
 import { PatchPolicyScreen } from './screens/PatchPolicy';
 import { AuditScreen } from './screens/Audit';
 
@@ -39,6 +41,8 @@ function ScreenFor({ route, role, lang }: { route: Route; role: string; lang: La
       return route.param ? <RolloutDetail key={route.param} id={route.param} /> : <PlansScreen key="rollouts" />;
     case 'rollbacks':
       return <RollbacksScreen />;
+    case 'kubernetes':
+      return route.param ? <DeploymentDetail key={route.param} id={route.param} /> : <KubernetesScreen />;
     case 'policy':
       return <PatchPolicyScreen />;
     case 'assets':
@@ -92,12 +96,15 @@ export default function App() {
     if (isLang(s.language)) setLangState(s.language);
   }, []);
 
+  const endSession = useCallback(() => {
+    clearMisplaced();
+    setCsrfToken('');
+    setSession(null);
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    setUnauthorizedHandler(() => {
-      setCsrfToken('');
-      setSession(null);
-    });
+    setUnauthorizedHandler(endSession);
     api
       .get<Session>('/me')
       .then((s) => {
@@ -113,17 +120,14 @@ export default function App() {
       alive = false;
       setUnauthorizedHandler(null);
     };
-  }, [accept]);
+  }, [accept, endSession]);
 
   const signOut = useCallback(() => {
     api
       .del('/session')
       .catch(() => undefined)
-      .finally(() => {
-        setCsrfToken('');
-        setSession(null);
-      });
-  }, []);
+      .finally(endSession);
+  }, [endSession]);
 
   const sessionValue = useMemo(() => (session ? { session, signOut } : null), [session, signOut]);
 
@@ -139,7 +143,7 @@ export default function App() {
   } else {
     body = (
       <SessionContext.Provider value={sessionValue}>
-        <Shell route={route} theme={theme} onToggleTheme={toggleTheme}>
+        <Shell key={sessionValue.session.name} route={route} theme={theme} onToggleTheme={toggleTheme}>
           <ScreenFor route={route} role={sessionValue.session.role} lang={lang} />
         </Shell>
       </SessionContext.Provider>

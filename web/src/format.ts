@@ -1,6 +1,6 @@
 import { ApiError } from './api';
 import type { MessageKey, Vars } from './i18n';
-import { ERROR_KEYS } from './keys';
+import { DEPLOY_ERROR_KEYS, ERROR_KEYS, own } from './keys';
 import type { Priority } from './types';
 
 type T = (key: MessageKey, vars?: Vars) => string;
@@ -112,7 +112,7 @@ export function errorText(err: unknown, t: T): string {
       case 'certificate_required': return t('certificateRequired');
       case 'email_failed': return t('enrollEmailFailed');
     }
-    const key = ERROR_KEYS[err.status];
+    const key = (err.status === 409 && own(DEPLOY_ERROR_KEYS, err.message)) || ERROR_KEYS[err.status];
     if (key) return t(key);
     return t('errServer', { status: err.status });
   }

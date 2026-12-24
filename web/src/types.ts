@@ -302,6 +302,82 @@ export interface Plan {
   audit?: AuditEvent[];
 }
 
+export interface WorkloadContainer {
+  name: string;
+  image: string;
+  /** The nodes ask for the tag at every start, so it can be pulled again. */
+  always: boolean;
+  /** null: no visible host could check this image. That is not zero. */
+  findings: Record<Priority, number> | null;
+}
+
+export interface Workload {
+  namespace: string;
+  kind: string;
+  name: string;
+  wanted: number;
+  available: number;
+  containers: WorkloadContainer[];
+  refusal?: string;
+  params?: string[] | null;
+  /** The unfinished deployment of this workload. */
+  deployment: { id: number; state: string } | null;
+}
+
+export interface Cluster {
+  host_id: number;
+  hostname: string;
+  context: string;
+  allow_deploy: boolean;
+  problem: string;
+  reported_at: string;
+  listed_at: string | null;
+  workloads: Workload[];
+}
+
+export type DeploymentState = 'sent' | 'running' | 'done' | 'refused' | 'rolled-back' | 'rollback-failed'
+  | 'cancelled' | 'expired' | 'lost';
+export type DeploymentAction = 'redeploy' | 'undo';
+
+export interface DeploymentEvent {
+  time: string;
+  state: string;
+  key?: string;
+  params?: string[] | null;
+}
+
+export interface Deployment {
+  id: number;
+  host_id: number | null;
+  hostname: string;
+  context: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  container: string;
+  action: DeploymentAction;
+  undo_of: number | null;
+  undone_by: number | null;
+  can_undo: boolean;
+  before_image: string;
+  image: string;
+  timeout: string;
+  soak: string;
+  state: DeploymentState;
+  reason: string;
+  params?: string[] | null;
+  notes?: string[] | null;
+  created_by: string;
+  created_by_uid?: number | null;
+  created_at: string;
+  not_after: string;
+  started_at: string;
+  updated_at: string;
+  comment: string;
+  /** Only in GET /deployments/{id}. */
+  events?: DeploymentEvent[];
+}
+
 export type Mode = 'auto' | 'approval' | 'off';
 export interface HealthCheck {
   kind: 'unit' | 'port' | 'http' | 'error_rate';

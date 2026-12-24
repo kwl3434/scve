@@ -10,6 +10,7 @@ import (
 
 	"github.com/kwl3434/scve/internal/agent"
 	"github.com/kwl3434/scve/internal/inventory"
+	"github.com/kwl3434/scve/internal/kube"
 	"github.com/kwl3434/scve/internal/match"
 	"github.com/kwl3434/scve/internal/risk"
 	"github.com/kwl3434/scve/internal/vulndb"
@@ -82,6 +83,7 @@ func (q *request) extraFindings(feed, ecosystem string, input any, names map[str
 
 type extraResult struct {
 	findings []finding
+	images   []inventoryImage
 	used     []string // ecosystems that need data
 	missing  []string // those without data
 	unknown  func(finding) bool
@@ -90,7 +92,7 @@ type extraResult struct {
 // extras returns the findings in containers and libraries. unknown tells which
 // places could not be judged now, so that their findings stay as they are.
 func (q *request) extras(p agent.Payload) extraResult {
-	res := extraResult{used: []string{}, missing: []string{}}
+	res := extraResult{used: []string{}, missing: []string{}, images: []inventoryImage{}}
 	add := func(list *[]string, eco string) {
 		if !slices.Contains(*list, eco) {
 			*list = append(*list, eco)
@@ -102,7 +104,8 @@ func (q *request) extras(p agent.Payload) extraResult {
 	if m, err := q.feeds.Status(); err == nil {
 		feed = jsonText(m)
 	}
-	libraries := func(list []agent.Library, place, container string) {
+	libraries := func(list []agent.Library, place, container string) bool {
+		complete := true
 		by := map[string][]match.Library{}
 		for _, l := range list {
 			by[l.Ecosystem] = append(by[l.Ecosystem], l.Match())
@@ -119,15 +122,19 @@ func (q *request) extras(p agent.Payload) extraResult {
 			if !ok {
 				add(&res.missing, eco)
 				skipped[part{place, container, eco}] = true
+				complete = false
 			}
 			for _, f := range found {
 				res.findings = append(res.findings, finding{Finding: f, Eco: eco, Place: place, Container: container})
 			}
 		}
+		return complete
 	}
 	libraries(p.Libraries, placeLibrary, "")
 	for _, image := range p.Containers {
 		name := imageName(image)
+		// A count requires data for every reported package ecosystem.
+		complete := image.Problem == "" && (len(image.Packages) > 0 || len(image.Libraries) > 0)
 		if eco, ok := image.OS().ImageEcosystem(); ok && len(image.Packages) > 0 {
 			add(&res.used, eco)
 			pkgs := inventoryPackages(image.Packages)
@@ -137,6 +144,7 @@ func (q *request) extras(p agent.Payload) extraResult {
 			if !ok {
 				add(&res.missing, eco)
 				skipped[part{placeContainer, name, eco}] = true
+				complete = false
 			}
 			for _, f := range found {
 				f.Fix = "no-fix"
@@ -145,8 +153,22 @@ func (q *request) extras(p agent.Payload) extraResult {
 				}
 				res.findings = append(res.findings, finding{Finding: f, Eco: eco, Place: placeContainer, Container: name})
 			}
+		} else if len(image.Packages) > 0 {
+			complete = false
 		}
-		libraries(image.Libraries, placeContainer, name)
+		if !libraries(image.Libraries, placeContainer, name) {
+			complete = false
+		}
+		var names []string
+		for _, c := range image.Containers {
+			if c.Image != "" {
+				names = append(names, kube.NormalizeImage(c.Image))
+			}
+		}
+		if len(names) > 0 {
+			slices.Sort(names)
+			res.images = append(res.images, inventoryImage{Container: name, Names: slices.Compact(names), Unknown: !complete})
+		}
 	}
 	res.findings = oneForEach(res.findings)
 	res.unknown = func(f finding) bool {

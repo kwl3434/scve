@@ -41,7 +41,7 @@ func readFinding(r row) finding {
 	return f
 }
 
-func (q *request) ingest() any {
+func (q *request) decodeGzip(v any, limit int64) {
 	if q.Header.Get("Content-Encoding") != "gzip" {
 		fail(400)
 	}
@@ -50,9 +50,13 @@ func (q *request) ingest() any {
 		fail(400)
 	}
 	defer gz.Close()
-	q.Body = http.MaxBytesReader(nil, gz, 32<<20)
+	q.Body = http.MaxBytesReader(nil, gz, limit)
+	q.decode(v)
+}
+
+func (q *request) ingest() any {
 	var p agent.Payload
-	q.decode(&p)
+	q.decodeGzip(&p, 32<<20)
 	p.AutoUpdates = normalizeAutoUpdates(p.AutoUpdates)
 	h := p.Host
 	eco, ok := h.OS().Ecosystem()
@@ -78,6 +82,7 @@ func (q *request) ingest() any {
 				fail(409)
 			}
 			id = number(existing["id"])
+			q.removeGateway(id)
 			q.exec("DELETE FROM tokens WHERE kind='agent' AND host_id=?", id)
 			q.record(q.actor, q.via, "agent-reenroll", "hosts/"+existing["id"], jsonText(object{"host_id": id, "revoked_previous": true}))
 		} else {
@@ -411,6 +416,11 @@ func (q *request) match(id int64, p agent.Payload) bool {
 	}
 	extra := q.extras(p)
 	q.exec("UPDATE hosts SET extra_ecosystems=?,missing_data=? WHERE id=?", jsonText(extra.used), jsonText(extra.missing), id)
+	// As for findings, an omitted list means the agent could not read it.
+	// An explicit empty list or turning discovery off clears the image names.
+	if p.Containers != nil || !cfg.Discovery.Containers {
+		q.exec("UPDATE hosts SET images=? WHERE id=?", jsonText(extra.images), id)
+	}
 	old := map[[3]string]row{}
 	for _, r := range q.rows("SELECT place,package,cve_id,data,urgent_sent,late_sent FROM findings WHERE host_id=?", id) {
 		old[[3]string{r["place"], r["package"], r["cve_id"]}] = r

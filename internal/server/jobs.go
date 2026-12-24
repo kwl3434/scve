@@ -28,6 +28,7 @@ func (q *request) queue(kind string, f finding) {
 }
 
 func (q *request) tick() {
+	q.expireDeployments()
 	q.refresh("", 0)
 	for key, v := range q.sessions {
 		if !q.now.Before(v.expires) {
@@ -86,7 +87,12 @@ func (q *request) matchVersion() string {
 		return ""
 	}
 	cfg := q.settings()
-	return auth.Hash(jsonText(m) + jsonText(cfg.Policy) + jsonText(cfg.Discovery))
+	version := jsonText(m) + jsonText(cfg.Policy) + jsonText(cfg.Discovery)
+	if cfg.Discovery.Containers {
+		// Index the images of inventories matched before migration 13.
+		version += "images/v1"
+	}
+	return auth.Hash(version)
 }
 
 // Downloads can take minutes. Do not hold the API's transaction while waiting
