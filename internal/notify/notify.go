@@ -48,6 +48,16 @@ type Delivery struct{}
 
 var failed = errors.New("delivery failed")
 
+// because adds the failed step and its reason for the log. The URL of a
+// webhook is a secret, and errors of net/http repeat it.
+func because(step string, err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		err = u.Err
+	}
+	return fmt.Errorf("%w: %s: %v", failed, step, err)
+}
+
 func (t Target) Valid() bool {
 	if t.Lang != "en" && t.Lang != "ko" && t.Lang != "ja" {
 		return false
@@ -93,7 +103,7 @@ func Title(lang, kind string) string { return labels[lang][kind] }
 
 func (Delivery) Send(ctx context.Context, t Target, e Event) error {
 	if !t.Valid() {
-		return failed
+		return because("settings", errors.New("the target is not valid"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -125,11 +135,11 @@ func (Delivery) Send(ctx context.Context, t Target, e Event) error {
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(r)
 	if err != nil {
-		return failed
+		return because("connect", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return failed
+		return because("answer", errors.New(resp.Status))
 	}
 	return nil
 }
@@ -138,7 +148,7 @@ func mail(ctx context.Context, t Target, title, msg string) error {
 	host, port, _ := net.SplitHostPort(t.SMTP)
 	conn, err := new(net.Dialer).DialContext(ctx, "tcp", t.SMTP)
 	if err != nil {
-		return failed
+		return because("connect", err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -150,29 +160,39 @@ func mail(ctx context.Context, t Target, title, msg string) error {
 	}
 	c, err := smtp.NewClient(transport, host)
 	if err != nil {
-		return failed
+		return because("connect", err)
 	}
 	defer c.Close()
-	if port != "465" && c.StartTLS(tlsConfig) != nil {
-		return failed
+	if port != "465" {
+		if err := c.StartTLS(tlsConfig); err != nil {
+			return because("STARTTLS", err)
+		}
 	}
-	if t.Username != "" && c.Auth(smtp.PlainAuth("", t.Username, t.Password, host)) != nil {
-		return failed
+	if t.Username != "" {
+		if err := c.Auth(smtp.PlainAuth("", t.Username, t.Password, host)); err != nil {
+			return because("sign in", err)
+		}
 	}
-	if c.Mail(t.From) != nil || c.Rcpt(t.To) != nil {
-		return failed
+	if err := c.Mail(t.From); err != nil {
+		return because("sender", err)
+	}
+	if err := c.Rcpt(t.To); err != nil {
+		return because("recipient", err)
 	}
 	w, err := c.Data()
 	if err != nil {
-		return failed
+		return because("message", err)
 	}
 	_, err = fmt.Fprintf(w, "Subject: scve %s\r\nFrom: %s\r\nTo: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", mime.QEncoding.Encode("UTF-8", title), t.From, t.To)
 	if err != nil {
 		return failed
 	}
 	body := quotedprintable.NewWriter(w)
-	if _, err = body.Write([]byte(msg)); err != nil || body.Close() != nil || w.Close() != nil {
+	if _, err = body.Write([]byte(msg)); err != nil || body.Close() != nil {
 		return failed
+	}
+	if err := w.Close(); err != nil {
+		return because("message", err)
 	}
 	// DATA was accepted. A failed QUIT must not duplicate the notification.
 	c.Quit()

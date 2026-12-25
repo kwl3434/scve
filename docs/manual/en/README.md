@@ -586,6 +586,27 @@ The server stores its SQLite database in `<data>/scve.db`, its Ed25519 job-signi
 scve db update --data /var/lib/scve-server/vulndb --ecosystem Ubuntu:24.04:LTS --ecosystem AlmaLinux:9
 ```
 
+### Run it as a service
+
+The Linux package brings `scve-server.service`. It runs the manager as the user `scve-server`, which has no other rights: systemd makes the whole system read-only for it, except `/var/lib/scve-server`.
+
+```sh
+sudo scve serve init-admin --data /var/lib/scve-server
+sudo systemctl enable --now scve-server
+```
+
+- **Upgrading from v0.9.0-beta.3 or earlier:** the manager ran as root before and keeps doing so until it restarts. Restart it once after the upgrade: `sudo systemctl restart scve-server`. systemd then hands the existing data over to `scve-server`. People have to sign in again.
+- **Commands of root** such as `sudo scve db update --data /var/lib/scve-server/vulndb` continue as the owner of the data folder, so the manager can still read the files.
+- **Your own TLS key** must be readable for the service: `sudo chgrp scve-server /etc/scve/server.key && sudo chmod 0640 /etc/scve/server.key`. scve reads the key when it starts.
+- **Other options** go into `sudo systemctl edit scve-server`. Another data folder also needs `ReadWritePaths=` there and must belong to `scve-server`.
+- **Errors:** `journalctl -u scve-server` shows the reason of every unexpected error with the request and the place in the program, and why a notification could not be sent. Passwords, tokens and webhook addresses are not logged.
+
+### Sign-in limits
+
+After 5 wrong passwords for a name, sign-in to that name is blocked for 15 minutes, but only from the same address. Somebody else who guesses passwords therefore cannot keep an administrator out. A browser in which a user signed in during the last 180 days is counted on its own, so it still gets in behind a proxy, where all users share one address. It always needs the right password, and a new password ends this.
+
+There are also limits of 30 wrong passwords per address and 50 per name in 15 minutes.
+
 ### Enroll and run an agent
 
 1. Sign in to the web manager (`https://<server>:8443`) as an administrator.
@@ -908,6 +929,8 @@ The manager can show the workloads of a cluster and deploy a fixed image to one 
 sudo scve agent kubernetes --kubeconfig /etc/scve/kubeconfig --context prod
 # Also let the manager change images through this host
 sudo scve agent allow-deploy on
+# Also allow images from another registry or repository
+sudo scve agent allow-deploy on --image-from registry.corp/shop
 
 # Take it back
 sudo scve agent allow-deploy off
@@ -915,6 +938,7 @@ sudo scve agent kubernetes off
 ```
 
 - **The kubeconfig** must belong to root, and only root may write to the file and its directory. Give its account no more than it needs: `get` and `list` for Deployments, StatefulSets, DaemonSets and Pods, `patch` for the three workload kinds, and `delete` for Pods if you deploy StatefulSets.
+- **Where images may come from:** without `--image-from`, only from the repository that the container already uses. The gateway checks this itself, so a manager in the wrong hands cannot bring a foreign image into the cluster. Give a registry or a path in it, without a tag: `registry.corp:5000`, `registry.corp/shop`, `docker.io/library/nginx`. Everything below it is allowed too. You can repeat the option, and later calls add to the list. `allow-deploy off` clears it. Putting the previous image back is always allowed.
 - **Enrolling again** or changing the kubeconfig or context turns deployments off until you allow them again.
 - **What leaves the host:** names, images, pod counts and states. No environment variables, secrets or annotations.
 
@@ -974,6 +998,8 @@ Common `scve doctor` failures and warnings, and how to fix them:
 - **`scve fix` refuses because of an unfinished transaction:** Run `scve tx list` to see the interrupted transaction, then run `sudo scve rollback <tx-id>` (or `sudo scve rollback --last`) to complete recovery before starting a new patch.
 - **`scve agent enroll` fails on self-signed server TLS:** Pass `--fingerprint <SHA256>` using the fingerprint printed by `scve serve` at startup.
 - **An enrolled host does not appear in the manager:** A new manager has no vulnerability data and cannot check hosts yet. The manager shows **Hosts waiting for vulnerability data** at the top of every screen: press **Update from the internet**, or **Import an archive** in an air-gapped network. The host appears within about a minute after the data arrives. If there is no such notice, `journalctl -u scve-agent` on the host says why its inventory was not delivered.
+- **`scve-server` does not start after a change:** `journalctl -u scve-server -n 20` shows the reason. `permission denied` for a certificate or key means that the user `scve-server` cannot read it: see [Run it as a service](#run-it-as-a-service).
+- **A deployment is refused because of its image source:** allow it on the gateway with `sudo scve agent allow-deploy on --image-from REGISTRY/PATH`.
 - **`scve serve` refuses to start because of `signing.key` permissions:** Restrict permissions on `<data>/signing.key` with `chmod 0600 signing.key` in the server data directory.
 
 ---

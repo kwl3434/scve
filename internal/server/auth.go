@@ -1,10 +1,15 @@
 package server
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,10 +27,87 @@ type limit struct {
 	until time.Time
 }
 
-const cookieName = "__Host-scve"
+const (
+	cookieName  = "__Host-scve"
+	browserName = "__Host-scve-browser"
+	browserLife = 180 * 24 * time.Hour
+)
 
-func cookie(v string, age int) *http.Cookie {
-	return &http.Cookie{Name: cookieName, Value: v, Path: "/", MaxAge: age, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
+func cookie(name, v string, age time.Duration) *http.Cookie {
+	c := &http.Cookie{Name: name, Value: v, Path: "/", MaxAge: int(age / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
+	if age <= 0 {
+		c.MaxAge = -1
+	}
+	return c
+}
+
+// Wrong passwords stop further attempts for 15 minutes. Attempts are counted
+// per address and name, so nobody can lock a user out from another address.
+// The two larger limits slow down somebody who tries many names, or one name
+// from many addresses.
+//
+// These could still keep a user out: behind a proxy everybody has the same
+// address. A browser that has signed in as this user before is therefore
+// counted on its own and never waits for the mistakes of others.
+const (
+	lockTime     = 15 * time.Minute
+	limitUser    = 5
+	limitAddress = 30
+	limitName    = 50
+)
+
+type counter struct {
+	key string
+	max int
+}
+
+func (q *request) counters(name string, u row) []counter {
+	if c, err := q.Cookie(browserName); err == nil && q.knownBrowser(c.Value, u) {
+		return []counter{{"browser:" + auth.Hash(c.Value), limitUser}}
+	}
+	ip := clientNetwork(q.RemoteAddr)
+	return []counter{{"user:" + ip + " " + auth.Hash(name), limitUser}, {"ip:" + ip, limitAddress}, {"name:" + auth.Hash(name), limitName}}
+}
+
+// clientNetwork is the address that attempts are counted for. One host can use
+// all addresses of its IPv6 /64.
+func clientNetwork(remote string) string {
+	host, _, _ := net.SplitHostPort(remote)
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	ip = ip.Unmap().WithZone("")
+	if ip.Is6() {
+		p, _ := ip.Prefix(64)
+		return p.String()
+	}
+	return ip.String()
+}
+
+// A browser cookie is "EXPIRY.RANDOM.MAC". The MAC covers the user and the
+// stored password hash: it is worth nothing for another user or after the
+// password was changed. It never replaces the password.
+func (q *request) newBrowser(u row) string {
+	v := strconv.FormatInt(q.now.Add(browserLife).Unix(), 10) + "." + auth.Token()
+	return v + "." + q.browserMAC(v, u)
+}
+
+func (q *request) browserMAC(v string, u row) string {
+	key := hmac.New(sha256.New, q.signer.Seed())
+	key.Write([]byte("scve browser cookie v1"))
+	m := hmac.New(sha256.New, key.Sum(nil))
+	fmt.Fprintf(m, "%s\x00%s\x00%s", v, u["id"], u["password_hash"])
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (q *request) knownBrowser(v string, u row) bool {
+	i := strings.LastIndexByte(v, '.')
+	if u == nil || i < 0 || !hmac.Equal([]byte(v[i+1:]), []byte(q.browserMAC(v[:i], u))) {
+		return false
+	}
+	expiry, _, _ := strings.Cut(v, ".")
+	return q.now.Unix() < number(expiry)
 }
 
 func (q *request) login() any {
@@ -34,23 +116,22 @@ func (q *request) login() any {
 		Password string `json:"password"`
 	}
 	q.decode(&b)
-	ip, _, _ := net.SplitHostPort(q.RemoteAddr)
-	keys := []string{"name:" + auth.Hash(b.Name), "ip:" + ip}
-	for i, k := range keys {
-		l := q.attempts[k]
+	u := q.one("SELECT * FROM users WHERE name=?", b.Name)
+	counters := q.counters(b.Name, u)
+	for _, c := range counters {
+		l := q.attempts[c.key]
 		if !q.now.Before(l.until) {
-			delete(q.attempts, k)
-		} else if l.n >= 5+25*i {
+			delete(q.attempts, c.key)
+		} else if l.n >= c.max {
 			fail(429)
 		}
 	}
-	u := q.one("SELECT * FROM users WHERE name=?", b.Name)
 	if !auth.Verify(b.Password, u["password_hash"]) || u["disabled"] != "0" {
-		for _, k := range keys {
-			l := q.attempts[k]
+		for _, c := range counters {
+			l := q.attempts[c.key]
 			l.n++
-			l.until = q.now.Add(15 * time.Minute)
-			q.attempts[k] = l
+			l.until = q.now.Add(lockTime)
+			q.attempts[c.key] = l
 		}
 		fail(401)
 	}
@@ -59,17 +140,17 @@ func (q *request) login() any {
 	token := auth.Token()
 	csrf := auth.Token()
 	q.afterCommit = func() {
-		delete(q.attempts, keys[0])
+		delete(q.attempts, counters[0].key)
 		q.sessions[auth.Hash(token)] = session{number(u["id"]), csrf, q.now.Add(7 * 24 * time.Hour)}
 	}
-	q.cookie = cookie(token, 7*86400)
+	q.cookies = []*http.Cookie{cookie(cookieName, token, 7*24*time.Hour), cookie(browserName, q.newBrowser(u), browserLife)}
 	return object{"csrf_token": csrf, "name": b.Name, "role": u["role"], "language": u["language"]}
 }
 
 func (q *request) logout() any {
 	c, _ := q.Cookie(cookieName)
 	q.afterCommit = func() { delete(q.sessions, auth.Hash(c.Value)) }
-	q.cookie = cookie("", -1)
+	q.cookies = []*http.Cookie{cookie(cookieName, "", -1)} // the browser stays known
 	q.status = 204
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ func manager(cmd string, args []string) int {
 	fs.StringVar(&o.lang, "lang", "", "")
 	var listen, cert, key, public, base, token, group, pin string
 	var kubeconfig, kubeContext string
+	var imageFrom []string
 	var once, allowPatch bool
 	var interval time.Duration
 	if strings.HasPrefix(cmd, "serve") {
@@ -58,7 +60,13 @@ func manager(cmd string, args []string) int {
 	case "agent kubernetes":
 		fs.StringVar(&kubeconfig, "kubeconfig", "", "")
 		fs.StringVar(&kubeContext, "context", "", "")
-	case "serve init-admin", "agent status", "agent allow-patch", "agent allow-restart", "agent allow-deploy", "agent install-service", "agent remove-service":
+	case "agent allow-deploy":
+		fs.Func("image-from", "", repeat(&imageFrom))
+		// The switch may come first: allow-deploy on --image-from registry.corp
+		if len(args) > 0 && (args[0] == "on" || args[0] == "off") {
+			args = append(slices.Clone(args[1:]), args[0])
+		}
+	case "serve init-admin", "agent status", "agent allow-patch", "agent allow-restart", "agent install-service", "agent remove-service":
 	default:
 		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(""), "usage"))
 		return 2
@@ -76,7 +84,7 @@ func manager(cmd string, args []string) int {
 		}
 	} else if cmd == "agent allow-patch" || cmd == "agent allow-restart" || cmd == "agent allow-deploy" {
 		// scve agent allow-patch on|off
-		if fs.NArg() != 1 || fs.Arg(0) != "on" && fs.Arg(0) != "off" {
+		if fs.NArg() != 1 || fs.Arg(0) != "on" && (fs.Arg(0) != "off" || len(imageFrom) > 0) {
 			err = os.ErrInvalid
 		}
 		switchOn = fs.Arg(0) == "on"
@@ -127,13 +135,21 @@ func manager(cmd string, args []string) int {
 			return failed("agentMissing")
 		}
 		if cmd == "agent allow-deploy" {
-			if e := agent.SetAllowDeploy(path, switchOn); errors.Is(e, agent.ErrKubeconfig) {
+			switch e := agent.SetAllowDeploy(path, switchOn, imageFrom...); {
+			case errors.Is(e, agent.ErrKubeconfig):
 				return failed("agent.kubeMissing")
-			} else if e != nil {
+			case errors.Is(e, agent.ErrImageSource):
+				return failed("agent.imageSource")
+			case e != nil:
 				return failed("saveFailed")
 			}
 			if switchOn {
 				fmt.Println(o.t("agent.allowDeployOn"))
+				if c, e := agent.Load(path); e == nil && c.ImageSources != "" {
+					fmt.Println(o.t("agent.imagesFrom", strings.ReplaceAll(c.ImageSources, " ", ", ")))
+				} else {
+					fmt.Println(o.t("agent.imagesSame"))
+				}
 			} else {
 				fmt.Println(o.t("agent.allowDeployOff"))
 			}
@@ -220,10 +236,15 @@ func manager(cmd string, args []string) int {
 	if o.data == "" {
 		return failed("dataHint")
 	}
+	// The hint says what to do, the error before it what happened.
+	stopped := func(k string, e error) int { fmt.Fprintln(os.Stderr, e); return failed(k) }
+	if e := actAsOwner(o.data); e != nil {
+		return stopped("dataHint", e)
+	}
 	if cmd == "serve init-admin" {
 		exists, e := server.HasUsers(o.data)
 		if e != nil {
-			return failed("dataHint")
+			return stopped("dataHint", e)
 		}
 		if exists {
 			return failed("adminExists")
@@ -251,19 +272,19 @@ func manager(cmd string, args []string) int {
 		case errors.Is(e, server.ErrAdminExists):
 			return failed("adminExists")
 		case e != nil:
-			return failed("dataHint")
+			return stopped("dataHint", e)
 		}
 		fmt.Println(o.t("adminReady"))
 		return 0
 	}
 	s, e := server.New(server.Config{DataDir: o.data, PublicURL: public})
 	if e != nil {
-		return failed("dataHint")
+		return stopped("dataHint", e)
 	}
 	defer s.Close()
 	pair, fp, e := s.Certificate(cert, key)
 	if e != nil {
-		return failed("tlsFailed")
+		return stopped("tlsFailed", e)
 	}
 	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}}
 	if f := handover.State(); f != nil {
@@ -274,7 +295,7 @@ func manager(cmd string, args []string) int {
 	}
 	ln, e := handover.Listen(listen)
 	if e != nil {
-		return failed("serveFailed")
+		return stopped("serveFailed", e)
 	}
 	fmt.Println(o.t("fingerprint", fp))
 	go func() { <-ctx.Done(); srv.Close() }()
@@ -294,7 +315,7 @@ func manager(cmd string, args []string) int {
 		}()
 	}
 	if err := srv.ServeTLS(ln, "", ""); err != http.ErrServerClosed {
-		return failed("serveFailed")
+		return stopped("serveFailed", err)
 	}
 	if ctx.Err() == nil {
 		<-upgraded

@@ -229,14 +229,17 @@ func (s *Server) stageImport(r *http.Request) (string, int) {
 	}
 	f, err := os.CreateTemp(s.DataDir, "upload-*")
 	if err != nil {
+		logf("cannot store an upload: %v", err)
 		return "", 500
 	}
 	_, err = io.Copy(f, src)
 	closeErr := f.Close()
 	if err != nil {
+		logf("cannot store an upload: %v", err)
 		return f.Name(), bodyError(err)
 	}
 	if closeErr != nil {
+		logf("cannot store an upload: %v", closeErr)
 		return f.Name(), 500
 	}
 	return f.Name(), 0
@@ -327,6 +330,9 @@ func (q *request) importArchive(path string) error {
 		}
 	}
 	importErr := q.feeds.Import(path, q.importEcosystems, optional...)
+	if importErr != nil {
+		logf("cannot import the uploaded vulnerability data: %v", importErr)
+	}
 	err := q.transaction(q.ctx, func(done *request) {
 		if importErr != nil {
 			done.audit(q.actor, q.via, "import-failed", q.path)

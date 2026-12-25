@@ -170,6 +170,17 @@ try:
     assert start("web", "busybox:1.36.0", status=409)["error"] == "other_repository"
     assert start("managed", NEW, status=409)["error"] == "workload_refused"
 
+    step("the gateway decides where images may come from")
+    other = "mirror.gcr.io/library/nginx:1.27.0-alpine"
+    d = finished(start("web", other, other_repository=True), "refused", "deploy.reason.image-source")
+    assert d["params"] == ["mirror.gcr.io/library/nginx"] and image("web") == OLD, d
+    # The running agent follows at once. A tag that does not exist shows that
+    # the image was allowed, without depending on another registry.
+    print(run(scve, "agent", "allow-deploy", "on", "--image-from", "mirror.gcr.io/library").stdout)
+    finished(start("web", "mirror.gcr.io/library/nginx:no-such-tag", other_repository=True), "rolled-back", "kube.reason.rollout")
+    assert image("web") == OLD
+    listed("web", OLD)
+
     step("a good image, then back by a person")
     d = finished(start("web", NEW), "done")
     assert image("web") == NEW and [e["state"] for e in d["events"]][-1] == "done"

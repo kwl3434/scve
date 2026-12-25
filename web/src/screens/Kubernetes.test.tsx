@@ -885,7 +885,7 @@ describe('image names and texts', () => {
       ...['kubectl', 'forbidden', 'login', 'workload', 'container', 'image', 'same', 'gitops', 'owned', 'paused', 'on-delete', 'unhealthy', 'empty',
         'pull-policy', 'digest', 'rollout', 'restarts', 'not-ready', 'changed', 'interrupted'].map(k => 'kube.reason.' + k),
       ...['helm', 'no-readiness', 'pinned', 'one-replica', 'repair'].map(k => 'kube.note.' + k),
-      ...['allow-deploy-off', 'kubeconfig', 'changed'].map(k => 'deploy.reason.' + k),
+      ...['allow-deploy-off', 'kubeconfig', 'image-source', 'changed'].map(k => 'deploy.reason.' + k),
       ...['malformed', 'schema', 'id', 'replayed', 'not-yet-valid', 'expired', 'lifetime', 'replay-list'].map(k => 'job.reason.' + k),
     ];
     for (const lang of ['en', 'ko', 'ja'] as const) {

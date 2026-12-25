@@ -24,6 +24,8 @@ contents:
     dst: /usr/lib/systemd/system/scve-agent.service
   - src: packaging/systemd/scve-server.service
     dst: /usr/lib/systemd/system/scve-server.service
+  - src: packaging/systemd/scve-sysusers.conf
+    dst: /usr/lib/sysusers.d/scve.conf
   - src: LICENSE
     dst: /usr/share/doc/scve/LICENSE
   - dst: /etc/scve
