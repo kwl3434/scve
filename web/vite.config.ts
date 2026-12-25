@@ -10,6 +10,8 @@ export default defineConfig({
   build: {
     outDir: '../internal/webui/dist',
     emptyOutDir: true,
+    // The browsers of Vite 5. Vite 7 would drop those older than two and a half years.
+    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
     assetsInlineLimit: 0,
     sourcemap: false,
     modulePreload: { polyfill: false },
