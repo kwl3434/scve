@@ -36,6 +36,7 @@ export function useManager() {
 export interface SessionValue {
   session: Session;
   signOut: () => void;
+  update: (change: Partial<Session>) => void;
 }
 
 export const SessionContext = createContext<SessionValue | null>(null);

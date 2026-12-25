@@ -17,10 +17,11 @@ import (
 )
 
 type session struct {
-	uid      int64
-	csrf     string
-	expires  time.Time
-	password string // hash of the password hash at the sign-in
+	uid     int64
+	csrf    string
+	expires time.Time
+	account string // accountState at the sign-in
+	secret  string // for an app that is being set up
 }
 
 type limit struct {
@@ -115,10 +116,12 @@ func (q *request) login() any {
 	var b struct {
 		Name     string `json:"name"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	q.decode(&b)
 	u := q.one("SELECT * FROM users WHERE name=?", b.Name)
-	q.checkPassword(b.Name, b.Password, u, 401)
+	counters := q.checkPassword(b.Name, b.Password, u, 401)
+	q.checkCode(u, b.Code, counters, 401)
 	return q.signIn(u)
 }
 
@@ -128,10 +131,10 @@ func (q *request) signIn(u row) object {
 	token := auth.Token()
 	csrf := auth.Token()
 	q.onCommit(func() {
-		q.sessions[auth.Hash(token)] = session{number(u["id"]), csrf, q.now.Add(7 * 24 * time.Hour), auth.Hash(u["password_hash"])}
+		q.sessions[auth.Hash(token)] = session{uid: number(u["id"]), csrf: csrf, expires: q.now.Add(7 * 24 * time.Hour), account: accountState(u)}
 	})
 	q.cookies = []*http.Cookie{cookie(cookieName, token, 7*24*time.Hour), cookie(browserName, q.newBrowser(u), browserLife)}
-	return object{"csrf_token": csrf, "name": u["name"], "role": u["role"], "language": u["language"]}
+	return object{"csrf_token": csrf, "name": u["name"], "role": u["role"], "language": u["language"], "two_factor": u["totp_secret"] != ""}
 }
 
 func (q *request) logout() any {
@@ -191,11 +194,11 @@ func (q *request) authenticate() {
 	if strings.HasPrefix(q.path, "agent/") {
 		fail(403)
 	}
-	u := q.one("SELECT name,role,password_hash FROM users WHERE id=? AND disabled=0", q.uid)
+	u := q.one("SELECT name,role,password_hash,totp_secret FROM users WHERE id=? AND disabled=0", q.uid)
 	if u == nil {
 		fail(401)
 	}
-	if q.via == "ui" && !q.samePassword(u) {
+	if q.via == "ui" && !q.sameAccount(u) {
 		fail(401)
 	}
 	q.role = u["role"]
@@ -204,17 +207,15 @@ func (q *request) authenticate() {
 	}
 }
 
-// samePassword ends sign-ins from before a change of the password, also when
-// it was changed outside this process ("scve serve reset-password").
-func (q *request) samePassword(u row) bool {
+func (q *request) sameAccount(u row) bool {
 	c, _ := q.Cookie(cookieName)
 	key := auth.Hash(c.Value)
-	s, now := q.sessions[key], auth.Hash(u["password_hash"])
-	if s.password == "" { // taken over from a version that did not save it
-		s.password = now
+	s := q.sessions[key]
+	if s.account == "" { // taken over from a version that did not save it
+		s.account = accountState(u)
 		q.sessions[key] = s
 	}
-	return s.password == now
+	return s.account == accountState(u)
 }
 
 func (q *request) issue(kind, scope, group string, expiry any) object {

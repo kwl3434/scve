@@ -64,6 +64,42 @@ paths:
           description: "Changed, with a new session cookie and CSRF token"
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}
         default: {"$ref": "#/components/responses/Error"}
+  /me/two-factor:
+    post:
+      summary: "Start to set up two-factor sign-in"
+      description: "Needs a browser session. Returns a secret for an authenticator app (TOTP, SHA-1, 6 digits, 30 seconds). Nothing changes until PUT confirms a code. 403 wrong_password, 409 when it is already on."
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"type": "object", "properties": {"current": {"type": "string", "writeOnly": true}}, "required": ["current"]}}}
+      responses:
+        '200':
+          description: "The secret, as text, as an otpauth URI and as the rows of a QR code (0 is light, 1 is dark)"
+          content: {"application/json": {"schema": {"type": "object", "properties": {"secret": {"type": "string"}, "uri": {"type": "string"}, "qr": {"type": "array", "items": {"type": "string"}}}}}}
+        default: {"$ref": "#/components/responses/Error"}
+    put:
+      summary: "Turn two-factor sign-in on with the first code from the app"
+      description: "Ends the other sessions of the account. 400 wrong_code, 409 when the setup was not started."
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"type": "object", "properties": {"code": {"type": "string", "writeOnly": true}}, "required": ["code"]}}}
+      responses:
+        '200':
+          description: "Recovery codes. They are shown only here, and each one works once instead of a code."
+          content: {"application/json": {"schema": {"type": "object", "properties": {"recovery_codes": {"type": "array", "items": {"type": "string"}}}}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /me/two-factor/off:
+    post:
+      summary: "Turn two-factor sign-in off for the own account"
+      description: "403 wrong_password, code_required or wrong_code, 409 when it is off, 429 after too many mistakes."
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"type": "object", "properties": {"current": {"type": "string", "writeOnly": true}, "code": {"type": "string", "writeOnly": true}}, "required": ["current", "code"]}}}
+      responses:
+        '204': {description: "Turned off"}
+        default: {"$ref": "#/components/responses/Error"}
   /today:
     get:
       summary: "Open finding counts and urgent upgrades"
@@ -1085,7 +1121,10 @@ components:
               ecosystem: {type: string}
     Login:
       type: "object"
-      properties: {"name": {"type": "string"}, "password": {"type": "string", "writeOnly": true}}
+      properties:
+        name: {"type": "string"}
+        password: {"type": "string", "writeOnly": true}
+        code: {"type": "string", "writeOnly": true, "description": "From the authenticator app, or a recovery code. Without it, an account with two-factor sign-in gets 401 code_required, and with a wrong one 401 wrong_code."}
       required: ["name", "password"]
     Session:
       type: "object"
@@ -1095,6 +1134,7 @@ components:
         name: {"type": "string"}
         role: {"type": "string"}
         language: {"type": "string"}
+        two_factor: {"type": "boolean"}
     Team:
       type: object
       properties:
@@ -1111,6 +1151,7 @@ components:
         language: {"type": "string", "enum": ["", "en", "ko", "ja"]}
         team_ids: {"type": "array", "items": {"type": "integer"}}
         disabled: {"type": "boolean"}
+        two_factor: {"type": "boolean", "description": "Can only be changed to false, and not for the own account, which uses /me/two-factor/off."}
     Token:
       type: "object"
       description: API tokens require a scope and may specify expiry. Enrollment tokens can fix the group and always expire in 24 hours.

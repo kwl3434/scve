@@ -6,6 +6,7 @@ import type { Theme } from '../theme';
 import type { Session } from '../types';
 import { TopControls } from '../components/Controls';
 import { BrandMark } from '../components/Shell';
+import { CodeField } from '../components/TwoFactor';
 import { FormError } from '../components/ui';
 
 export function LoginScreen({
@@ -20,6 +21,8 @@ export function LoginScreen({
   const { t } = useI18n();
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [askCode, setAskCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -29,15 +32,53 @@ export function LoginScreen({
     setBusy(true);
     setError('');
     try {
-      const s = await api.post<Session>('/session', { name, password });
+      const s = await api.post<Session>('/session', askCode ? { name, password, code } : { name, password });
       setPassword('');
       onSignedIn(s);
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 400)) setError(t('loginFailed'));
-      else setError(errorText(err, t));
+      const reason = err instanceof ApiError ? err.message : '';
+      setCode('');
+      if (reason === 'code_required') setAskCode(true);
+      else if (reason === 'wrong_code') setError(t('twoFactorWrongCode'));
+      else if (err instanceof ApiError && (err.status === 401 || err.status === 400)) {
+        setAskCode(false);
+        setError(t('loginFailed'));
+      } else setError(errorText(err, t));
       setBusy(false);
     }
   };
+
+  const fields = (
+    <>
+      <div className="form-field">
+        <label className="form-label" htmlFor="login-name">
+          {t('fieldName')}
+        </label>
+        <input
+          id="login-name"
+          className="input-field full"
+          autoComplete="username"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+        />
+      </div>
+      <div className="form-field">
+        <label className="form-label" htmlFor="login-password">
+          {t('fieldPassword')}
+        </label>
+        <input
+          id="login-password"
+          className="input-field full"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+      </div>
+    </>
+  );
 
   return (
     <div className="login-page">
@@ -58,40 +99,31 @@ export function LoginScreen({
             <span className="brand-mark">
               <BrandMark size={28} />
             </span>
-            <h1 className="page-title">{t('loginTitle')}</h1>
-            <p className="page-subtitle">{t('loginSubtitle')}</p>
+            <h1 className="page-title">{t(askCode ? 'twoFactorTitle' : 'loginTitle')}</h1>
+            <p className="page-subtitle">{askCode ? name : t('loginSubtitle')}</p>
           </div>
-          <div className="form-field">
-            <label className="form-label" htmlFor="login-name">
-              {t('fieldName')}
-            </label>
-            <input
-              id="login-name"
-              className="input-field full"
-              autoComplete="username"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </div>
-          <div className="form-field">
-            <label className="form-label" htmlFor="login-password">
-              {t('fieldPassword')}
-            </label>
-            <input
-              id="login-password"
-              className="input-field full"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
+          {askCode ? <CodeField id="login-code" value={code} onChange={setCode} hint={t('twoFactorCodeHint')} /> : fields}
           <FormError message={error} />
-          <button type="submit" className="btn btn-primary btn-block login-submit" disabled={busy || !name || !password}>
+          <button
+            type="submit"
+            className="btn btn-primary btn-block login-submit"
+            disabled={busy || !name || !password || (askCode && !code)}
+          >
             {busy ? t('signingIn') : t('btnSignIn')}
           </button>
+          {askCode ? (
+            <button
+              type="button"
+              className="btn btn-block"
+              onClick={() => {
+                setAskCode(false);
+                setPassword('');
+                setError('');
+              }}
+            >
+              {t('twoFactorBack')}
+            </button>
+          ) : null}
         </form>
       </main>
     </div>

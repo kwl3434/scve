@@ -145,7 +145,7 @@ func TestOpenAPIDocumentsEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := string(b)
-	paths := []string{"/session", "/me", "/today", "/findings", "/cves/{id}", "/upgrades", "/hosts", "/hosts/{id}",
+	paths := []string{"/session", "/me", "/me/password", "/me/two-factor", "/me/two-factor/off", "/today", "/findings", "/cves/{id}", "/upgrades", "/hosts", "/hosts/{id}",
 		"/exceptions", "/exceptions/{id}", "/trends", "/imports", "/imports.csv", "/vulndb", "/vulndb/update",
 		"/vulndb/import", "/users", "/teams", "/tokens", "/settings", "/audit", "/findings.csv", "/findings.json",
 		"/agent/enroll", "/agent/inventory"}

@@ -5,7 +5,7 @@ import { useApi, type Loaded } from '../hooks';
 import { useRole, useSession, useToast } from '../context';
 import { canAdminister } from '../permissions';
 import { navigate, pathFor } from '../router';
-import { errorText, formatBytes, formatUtc, parseTime } from '../format';
+import { copyText, errorText, formatBytes, formatUtc, parseTime } from '../format';
 import { ROLE_KEYS, SCOPE_KEYS, TARGET_KIND_KEYS, TOKEN_KIND_KEYS, UPDATE_STATUS_KEYS } from '../keys';
 import { hostLabel, useHosts } from '../lookups';
 import type {
@@ -181,6 +181,7 @@ function UsersTab({ writable }: { writable: boolean }) {
                         <Icon name={u.disabled ? 'slash' : 'check'} size={12} />
                         <span>{u.disabled ? t('stateDisabled') : t('stateActive')}</span>
                       </span>
+                      {u.two_factor ? <div className="muted small">{t('twoFactorTitle')}</div> : null}
                     </td>
                     {writable ? (
                       <td>
@@ -257,6 +258,7 @@ function UserForm({
   const [language, setLanguage] = useState<'' | Lang>(user?.language ?? '');
   const [teamIds, setTeamIds] = useState<number[]>(user?.team_ids ?? []);
   const [disabled, setDisabled] = useState(user?.disabled ?? false);
+  const [twoFactorOff, setTwoFactorOff] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const valid = name.trim() !== '' && (user !== null || password !== '');
@@ -274,6 +276,7 @@ function UserForm({
       disabled,
     };
     if (password) body.password = password;
+    if (twoFactorOff) body.two_factor = false;
     try {
       if (user) await api.patch(`/users/${user.id}`, body);
       else await api.post('/users', body);
@@ -389,6 +392,12 @@ function UserForm({
           <label className="check-item">
             <input type="checkbox" checked={disabled} onChange={(e) => setDisabled(e.target.checked)} />
             <span>{t('fieldDisabled')}</span>
+          </label>
+        ) : null}
+        {!self && user?.two_factor ? (
+          <label className="check-item">
+            <input type="checkbox" checked={twoFactorOff} onChange={(e) => setTwoFactorOff(e.target.checked)} />
+            <span>{t('fieldTwoFactorOff')}</span>
           </label>
         ) : null}
         <FormError message={error} />
@@ -612,18 +621,6 @@ function TeamForm({ team, onClose, onSaved }: { team: Team | null; onClose: () =
 }
 
 /* ----------------------------------------------------------------- Tokens */
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Clipboard blocked: the value stays selectable on screen.
-  }
-  return false;
-}
 
 function TokensTab({ writable }: { writable: boolean }) {
   const { t } = useI18n();

@@ -129,7 +129,8 @@ export default function App() {
       .finally(endSession);
   }, [endSession]);
 
-  const sessionValue = useMemo(() => (session ? { session, signOut } : null), [session, signOut]);
+  const update = useCallback((change: Partial<Session>) => setSession((s) => (s ? { ...s, ...change } : s)), []);
+  const sessionValue = useMemo(() => (session ? { session, signOut, update } : null), [session, signOut, update]);
 
   let body: ReactNode;
   if (checking) {

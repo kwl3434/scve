@@ -105,12 +105,12 @@ func (q *request) admin(base string) any {
 			return objects(q.rows("SELECT id,kind,scope,group_name AS 'group',host_id,created_by,expires_at,last_used FROM tokens ORDER BY id"), "id", "host_id", "created_by")
 		case "users":
 			out := []object{}
-			for _, u := range q.rows("SELECT id,name,role,language,disabled FROM users ORDER BY id") {
+			for _, u := range q.rows("SELECT id,name,role,language,disabled,totp_secret FROM users ORDER BY id") {
 				ids := []int64{}
 				for _, r := range q.rows("SELECT team_id FROM team_members WHERE user_id=?", u["id"]) {
 					ids = append(ids, number(r["team_id"]))
 				}
-				out = append(out, object{"id": number(u["id"]), "name": u["name"], "team_ids": ids, "role": u["role"], "language": u["language"], "disabled": u["disabled"] == "1"})
+				out = append(out, object{"id": number(u["id"]), "name": u["name"], "team_ids": ids, "role": u["role"], "language": u["language"], "disabled": u["disabled"] == "1", "two_factor": u["totp_secret"] != ""})
 			}
 			return out
 		}

@@ -2358,6 +2358,44 @@ details.panel-details summary:hover {
   color: var(--text-muted);
 }
 
+.account-two-factor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.account-two-factor .btn {
+  flex: none;
+}
+
+.qr-code {
+  align-self: center;
+  width: min(232px, 100%);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.setup-key {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  list-style: none;
+  text-align: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
