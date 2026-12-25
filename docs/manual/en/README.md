@@ -595,7 +595,7 @@ sudo scve serve init-admin --data /var/lib/scve-server
 sudo systemctl enable --now scve-server
 ```
 
-- **Upgrading from v0.9.0-beta.3 or earlier:** the manager ran as root before and keeps doing so until it restarts. Restart it once after the upgrade: `sudo systemctl restart scve-server`. systemd then hands the existing data over to `scve-server`.
+- **Upgrading from v0.9.0-beta.3 or earlier:** the manager ran as root before and keeps doing so until it restarts. Restart it once after the upgrade: `sudo systemctl restart scve-server`. systemd then hands the existing data over to `scve-server`. People have to sign in again.
 - **Commands of root** such as `sudo scve db update --data /var/lib/scve-server/vulndb` continue as the owner of the data folder, so the manager can still read the files.
 - **Your own TLS key** must be readable for the service: `sudo chgrp scve-server /etc/scve/server.key && sudo chmod 0640 /etc/scve/server.key`. scve reads the key when it starts.
 - **Other options** go into `sudo systemctl edit scve-server`. Another data folder also needs `ReadWritePaths=` there and must belong to `scve-server`.

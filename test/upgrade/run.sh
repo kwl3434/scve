@@ -101,10 +101,12 @@ systemctl restart scve-server
 for _ in $(seq 60); do curl -ksf "$url/" -o /dev/null && break; sleep 1; done
 [[ $(stat -c %U "/proc/$(pid scve-server)") == scve-server ]]
 owned
-curl -ksf -b "$tmp/jar" "$url/api/v1/me" -o /dev/null
+# Sessions are only handed over to a new version, not kept over a restart.
+curl -ksf -c "$tmp/jar" -H 'Content-Type: application/json' -d @"$tmp/login" "$url/api/v1/session" -o /dev/null
 # A command of root must not leave files that the manager cannot read.
 /usr/bin/scve db update --data /var/lib/scve-server/vulndb --ecosystem "$eco" >/dev/null
 owned
-curl -ksf -b "$tmp/jar" "$url/api/v1/hosts" | grep -q '"agent_version":"[^"]'
-echo "after a restart: user scve-server, same data, still signed in"
+curl -ksf -b "$tmp/jar" "$url/api/v1/hosts" -o "$tmp/hosts"
+grep -q '"agent_version":"[^"]' "$tmp/hosts"
+echo "after a restart: user scve-server, same password, same hosts"
 echo "UPGRADE TEST PASSED"

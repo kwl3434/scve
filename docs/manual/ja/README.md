@@ -595,7 +595,7 @@ sudo scve serve init-admin --data /var/lib/scve-server
 sudo systemctl enable --now scve-server
 ```
 
-- **v0.9.0-beta.3 以前からアップグレードする場合:** 以前の管理サーバーは root で動作しており、再起動するまでは root のままです。アップグレード後に一度再起動してください: `sudo systemctl restart scve-server`。既存データの所有者は systemd が `scve-server` に変更します。
+- **v0.9.0-beta.3 以前からアップグレードする場合:** 以前の管理サーバーは root で動作しており、再起動するまでは root のままです。アップグレード後に一度再起動してください: `sudo systemctl restart scve-server`。既存データの所有者は systemd が `scve-server` に変更します。ログインしていた人は、もう一度ログインする必要があります。
 - **root で実行したコマンド**（例: `sudo scve db update --data /var/lib/scve-server/vulndb`）は、データフォルダーの所有者の権限で続行されます。そのため、管理サーバーは引き続きファイルを読み取れます。
 - **独自の TLS 鍵**は、サービスから読み取れる必要があります: `sudo chgrp scve-server /etc/scve/server.key && sudo chmod 0640 /etc/scve/server.key`。鍵は起動時に読み込みます。
 - **その他のオプション**は `sudo systemctl edit scve-server` に記述します。データフォルダーを変える場合は、そこに `ReadWritePaths=` も記述し、フォルダーの所有者を `scve-server` にしてください。
