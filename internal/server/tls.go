@@ -19,6 +19,8 @@ import (
 	"github.com/kwl3434/scve/internal/auth"
 )
 
+const certificateFile = "server.pem"
+
 // Certificate returns the leaf fingerprint over DER. Keep a generated key and
 // certificate in one owner-only PEM file so subsequent starts use the same pin.
 func (s *Server) Certificate(cert, key string) (tls.Certificate, string, error) {
@@ -27,7 +29,7 @@ func (s *Server) Certificate(cert, key string) (tls.Certificate, string, error) 
 		return empty, "", os.ErrInvalid
 	}
 	if cert == "" {
-		cert = filepath.Join(s.DataDir, "server.pem")
+		cert = filepath.Join(s.DataDir, certificateFile)
 		key = cert
 		if _, err := os.Stat(cert); os.IsNotExist(err) {
 			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

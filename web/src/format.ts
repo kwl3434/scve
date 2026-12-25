@@ -110,6 +110,7 @@ export function errorText(err: unknown, t: T): string {
       case 'email_target_required': return t('emailTargetRequired');
       case 'public_url_required': return t('publicUrlRequired');
       case 'certificate_required': return t('certificateRequired');
+      case 'weak_password': return t('passwordWeak');
       case 'email_failed': return t('enrollEmailFailed');
     }
     const key = (err.status === 409 && own(DEPLOY_ERROR_KEYS, err.message)) || ERROR_KEYS[err.status];

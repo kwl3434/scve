@@ -119,6 +119,12 @@ const PATHS: Record<string, ReactElement> = {
       <circle cx="12.5" cy="8" r="1.3" fill="currentColor" />
     </>
   ),
+  user: (
+    <>
+      <circle cx="8" cy="5.2" r="2.7" {...S} strokeWidth="1.5" />
+      <path d="M2.8 13.6C3.4 10.9 5.4 9.6 8 9.6S12.6 10.9 13.2 13.6" {...S} strokeWidth="1.5" strokeLinecap="round" />
+    </>
+  ),
   signOut: (
     <path
       d="M6 2.5H3.5C2.9 2.5 2.5 2.9 2.5 3.5V12.5C2.5 13.1 2.9 13.5 3.5 13.5H6M10.5 11L13.5 8L10.5 5M13.5 8H6"

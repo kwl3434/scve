@@ -51,6 +51,19 @@ paths:
           description: "Current profile and CSRF token"
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}
         default: {"$ref": "#/components/responses/Error"}
+  /me/password:
+    post:
+      summary: "Change the own password"
+      description: "Needs a browser session. Ends the other sessions and the API tokens of the account. 403 wrong_password, 400 weak_password, 429 after too many wrong passwords."
+      security: [{"cookie": [], "csrf": []}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"type": "object", "properties": {"current": {"type": "string", "writeOnly": true}, "new": {"type": "string", "writeOnly": true, "minLength": 12}}, "required": ["current", "new"]}}}
+      responses:
+        '200':
+          description: "Changed, with a new session cookie and CSRF token"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}
+        default: {"$ref": "#/components/responses/Error"}
   /today:
     get:
       summary: "Open finding counts and urgent upgrades"

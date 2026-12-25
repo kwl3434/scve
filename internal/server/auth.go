@@ -17,9 +17,10 @@ import (
 )
 
 type session struct {
-	uid     int64
-	csrf    string
-	expires time.Time
+	uid      int64
+	csrf     string
+	expires  time.Time
+	password string // hash of the password hash at the sign-in
 }
 
 type limit struct {
@@ -117,34 +118,20 @@ func (q *request) login() any {
 	}
 	q.decode(&b)
 	u := q.one("SELECT * FROM users WHERE name=?", b.Name)
-	counters := q.counters(b.Name, u)
-	for _, c := range counters {
-		l := q.attempts[c.key]
-		if !q.now.Before(l.until) {
-			delete(q.attempts, c.key)
-		} else if l.n >= c.max {
-			fail(429)
-		}
-	}
-	if !auth.Verify(b.Password, u["password_hash"]) || u["disabled"] != "0" {
-		for _, c := range counters {
-			l := q.attempts[c.key]
-			l.n++
-			l.until = q.now.Add(lockTime)
-			q.attempts[c.key] = l
-		}
-		fail(401)
-	}
-	q.actor = b.Name
+	q.checkPassword(b.Name, b.Password, u, 401)
+	return q.signIn(u)
+}
+
+func (q *request) signIn(u row) object {
+	q.actor = u["name"]
 	q.via = "ui"
 	token := auth.Token()
 	csrf := auth.Token()
-	q.afterCommit = func() {
-		delete(q.attempts, counters[0].key)
-		q.sessions[auth.Hash(token)] = session{number(u["id"]), csrf, q.now.Add(7 * 24 * time.Hour)}
-	}
+	q.onCommit(func() {
+		q.sessions[auth.Hash(token)] = session{number(u["id"]), csrf, q.now.Add(7 * 24 * time.Hour), auth.Hash(u["password_hash"])}
+	})
 	q.cookies = []*http.Cookie{cookie(cookieName, token, 7*24*time.Hour), cookie(browserName, q.newBrowser(u), browserLife)}
-	return object{"csrf_token": csrf, "name": b.Name, "role": u["role"], "language": u["language"]}
+	return object{"csrf_token": csrf, "name": u["name"], "role": u["role"], "language": u["language"]}
 }
 
 func (q *request) logout() any {
@@ -204,14 +191,30 @@ func (q *request) authenticate() {
 	if strings.HasPrefix(q.path, "agent/") {
 		fail(403)
 	}
-	u := q.one("SELECT name,role FROM users WHERE id=? AND disabled=0", q.uid)
+	u := q.one("SELECT name,role,password_hash FROM users WHERE id=? AND disabled=0", q.uid)
 	if u == nil {
+		fail(401)
+	}
+	if q.via == "ui" && !q.samePassword(u) {
 		fail(401)
 	}
 	q.role = u["role"]
 	if q.via == "ui" {
 		q.actor = u["name"]
 	}
+}
+
+// samePassword ends sign-ins from before a change of the password, also when
+// it was changed outside this process ("scve serve reset-password").
+func (q *request) samePassword(u row) bool {
+	c, _ := q.Cookie(cookieName)
+	key := auth.Hash(c.Value)
+	s, now := q.sessions[key], auth.Hash(u["password_hash"])
+	if s.password == "" { // taken over from a version that did not save it
+		s.password = now
+		q.sessions[key] = s
+	}
+	return s.password == now
 }
 
 func (q *request) issue(kind, scope, group string, expiry any) object {

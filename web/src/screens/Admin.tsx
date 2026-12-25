@@ -329,8 +329,12 @@ function UserForm({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="new-password"
+            aria-describedby={`${id}-password-hint`}
             required={!user}
           />
+          <span id={`${id}-password-hint`} className="form-hint">
+            {t('passwordRule')}
+          </span>
         </div>
         <div className="form-grid">
           <div className="form-field">

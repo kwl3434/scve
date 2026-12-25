@@ -122,7 +122,10 @@ func open(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := signingKey(cfg.DataDir)
+	key, err := signingKey(cfg.DataDir, func() bool {
+		var n int
+		return db.QueryRow("SELECT count(*) FROM (SELECT 1 FROM tokens WHERE kind='agent' LIMIT 1)").Scan(&n) != nil || n != 0
+	})
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -145,6 +148,9 @@ func (s *Server) CreateAdmin(name, password string) error {
 	}
 	if password == "" {
 		return ErrEmptyPassword
+	}
+	if !strongPassword(name, password) {
+		return ErrWeakPassword
 	}
 	exists := false
 	err := s.transaction(context.Background(), func(q *request) {
@@ -183,6 +189,17 @@ type request struct {
 	assigned                                bool             // newUrgent comes from a new owner team, not from matching
 	batches                                 map[string]int64 // finding mails of this transaction, by target and kind
 	rolledBack                              map[string]int64 // host-rolled-back messages of this transaction
+}
+
+// onCommit adds something to do when the transaction is saved.
+func (q *request) onCommit(fn func()) {
+	before := q.afterCommit
+	q.afterCommit = func() {
+		if before != nil {
+			before()
+		}
+		fn()
+	}
 }
 
 type failure int
@@ -552,6 +569,9 @@ func (q *request) route() any {
 	}
 	if q.path == "session" && method == "DELETE" && q.via == "ui" {
 		return q.logout()
+	}
+	if q.path == "me/password" && method == "POST" && q.via == "ui" {
+		return q.changePassword()
 	}
 	if method != "GET" && (q.role == "auditor" || q.scope == "read") {
 		fail(403)

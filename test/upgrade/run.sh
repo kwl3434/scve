@@ -109,4 +109,26 @@ owned
 curl -ksf -b "$tmp/jar" "$url/api/v1/hosts" -o "$tmp/hosts"
 grep -q '"agent_version":"[^"]' "$tmp/hosts"
 echo "after a restart: user scve-server, same password, same hosts"
+
+# Back up the running manager, lose its data, restore it. The agent goes on.
+/usr/bin/scve serve backup "$tmp/backup.tar.gz"
+owned
+[[ $(stat -c '%U %a' "$tmp/backup.tar.gz") == "root 600" ]]
+curl -ksf -b "$tmp/jar" "$url/api/v1/me" -o /dev/null
+systemctl stop scve-server
+rm -rf /var/lib/scve-server
+/usr/bin/scve serve restore "$tmp/backup.tar.gz" --data /var/lib/scve-server
+/usr/bin/scve db update --data /var/lib/scve-server/vulndb --ecosystem "$eco" >/dev/null
+systemctl start scve-server
+for _ in $(seq 60); do curl -ksf "$url/" -o /dev/null && break; sleep 1; done
+owned
+curl -ksf -c "$tmp/jar" -H 'Content-Type: application/json' -d @"$tmp/login" "$url/api/v1/session" -o /dev/null
+curl -ksf -b "$tmp/jar" "$url/api/v1/emergency-stop" -o "$tmp/stop.json"
+grep -q '"on":true' "$tmp/stop.json"
+seen() { curl -ksf -b "$tmp/jar" "$url/api/v1/hosts" | sed -n 's/.*"last_seen":"\([^"]*\)".*/\1/p'; }
+last=$(seen)
+systemctl restart scve-agent
+for _ in $(seq 60); do [[ $(seen) != "$last" ]] && break; sleep 2; done
+[[ $(seen) != "$last" ]]
+echo "restored from a backup: same password, same agent, emergency stop on"
 echo "UPGRADE TEST PASSED"

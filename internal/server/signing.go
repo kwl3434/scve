@@ -24,10 +24,15 @@ var errSigningKey = errors.New("signing key is unreadable")
 // signingKey loads DATA/signing.key or creates it on first start. A new key
 // is written to a private temporary file and linked into place, so a crash
 // never leaves a half-written key and a concurrent start never replaces one.
-func signingKey(dir string) (ed25519.PrivateKey, error) {
+// Agents only accept jobs of the key they were enrolled with, so a new key
+// must not silently replace a lost one.
+func signingKey(dir string, enrolled func() bool) (ed25519.PrivateKey, error) {
 	path := filepath.Join(dir, SigningKeyFile)
 	if key, err := readSigningKey(path); err == nil || !errors.Is(err, os.ErrNotExist) {
 		return key, err
+	}
+	if enrolled() {
+		return nil, ErrNoSigningKey
 	}
 	_, priv, err := jobsig.GenerateKey()
 	if err != nil {

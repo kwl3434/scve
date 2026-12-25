@@ -71,7 +71,7 @@ func TestNumberedMigrations(t *testing.T) {
 	expectInt(t, db, "PRAGMA foreign_keys", 1)
 	db.SetMaxIdleConns(0) // Every statement now uses a replacement connection.
 	expectInt(t, db, "PRAGMA foreign_keys", 1)
-	expectInt(t, db, "PRAGMA busy_timeout", 5000)
+	expectInt(t, db, "PRAGMA busy_timeout", 30000)
 }
 
 func TestMigrationPreservesAgentCredentials(t *testing.T) {

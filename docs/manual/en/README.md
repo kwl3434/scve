@@ -607,6 +607,45 @@ After 5 wrong passwords for a name, sign-in to that name is blocked for 15 minut
 
 There are also limits of 30 wrong passwords per address and 50 per name in 15 minutes.
 
+### Passwords
+
+A new password needs at least 12 characters. It must not be the user name with a few additions, or a few characters repeated. Passwords from before v0.9 still work.
+
+- **Change your own password:** choose your name at the bottom left, on a phone **More → My account**. Your other sign-ins and API tokens end.
+- **Nobody can sign in any more:** an administrator of the host can set a new password while the manager runs. This also enables a disabled account.
+
+  ```sh
+  sudo scve serve reset-password --data /var/lib/scve-server
+  ```
+
+  After five wrong passwords, wait 15 minutes or sign in from another address.
+
+### Back up and restore the manager
+
+```sh
+sudo scve serve backup /root/scve-$(date +%F).tar.gz --data /var/lib/scve-server
+```
+
+The manager keeps running. **Do not copy the folder of a running manager instead:** the copy of the database can be damaged, and you would only notice when you need it.
+
+- **What is in it:** the database (hosts, plans, users, settings, audit log), the key that signs jobs and the automatic certificate. The vulnerability data is not, because the manager can load it again. Back up your own TLS certificate and unit settings separately.
+- **Keep it safe:** whoever has the file can act as your manager. Only its owner can read it. Move it to another machine.
+- **Every day:** put the command into `/etc/cron.daily/scve-backup`, together with a line that deletes old files, for example `find /root -maxdepth 1 -name 'scve-*.tar.gz' -mtime +14 -delete`.
+
+To restore it, on the same or a new host with the same or a newer version of scve:
+
+```sh
+sudo systemctl stop scve-server
+sudo mv /var/lib/scve-server /var/lib/scve-server.old      # if there is one
+sudo scve serve restore /root/scve-2026-01-31.tar.gz --data /var/lib/scve-server
+sudo systemctl start scve-server
+```
+
+1. Agents connect again on their own when the manager has the same address as before.
+2. **The emergency stop is on**, because the patch plans are as old as the backup. Check them, then lift the stop.
+3. Load the vulnerability data under **Administration → Vulnerability data**.
+4. Enroll hosts again that were enrolled after the backup.
+
 ### Enroll and run an agent
 
 1. Sign in to the web manager (`https://<server>:8443`) as an administrator.
@@ -661,7 +700,7 @@ Agents and managers of different versions work together: a manager before 0.7 do
 
 ### Upgrade the manager and the agents
 
-Back up the manager's data directory, then upgrade the package:
+[Back up the manager](#back-up-and-restore-the-manager), then upgrade the package:
 
 ```sh
 sudo apt update && sudo apt install --only-upgrade scve   # Debian, Ubuntu
@@ -1000,6 +1039,7 @@ Common `scve doctor` failures and warnings, and how to fix them:
 - **An enrolled host does not appear in the manager:** A new manager has no vulnerability data and cannot check hosts yet. The manager shows **Hosts waiting for vulnerability data** at the top of every screen: press **Update from the internet**, or **Import an archive** in an air-gapped network. The host appears within about a minute after the data arrives. If there is no such notice, `journalctl -u scve-agent` on the host says why its inventory was not delivered.
 - **`scve-server` does not start after a change:** `journalctl -u scve-server -n 20` shows the reason. `permission denied` for a certificate or key means that the user `scve-server` cannot read it: see [Run it as a service](#run-it-as-a-service).
 - **A deployment is refused because of its image source:** allow it on the gateway with `sudo scve agent allow-deploy on --image-from REGISTRY/PATH`.
+- **`scve serve` says that `signing.key` is missing:** hosts only accept jobs that are signed with this key. Take the file from a backup. Without a backup, create a new key and enroll every host again: `openssl rand -base64 32 | sudo install -m 0600 -o scve-server -g scve-server /dev/stdin /var/lib/scve-server/signing.key`.
 - **`scve serve` refuses to start because of `signing.key` permissions:** Restrict permissions on `<data>/signing.key` with `chmod 0600 signing.key` in the server data directory.
 
 ---

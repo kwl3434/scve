@@ -77,10 +77,10 @@ Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](http
 - **Rank** — marks each finding *urgent*, *high* or *normal* with a due date, using CISA KEV (exploited in the wild) and FIRST EPSS (exploit probability).
 - **Patch** — installs fixed versions with apt or dnf/yum. Internal repositories come first; official repositories are used only when the server can reach them and you allow it. It picks the smallest version that fixes the findings. When the repositories cannot reach every fix, it installs the highest fix they can reach and lists the rest as needing an import into your repository.
 - **Roll back** — checks your services before and after the patch (systemd state, ports, HTTP, your own commands) and restores the previous versions when a check fails. Database and other stateful hosts are never rolled back automatically; they are flagged for a person.
-- **Manage** — a web manager for the security team (English, Korean, Japanese) and an agent on each server. The server can never make a host run arbitrary commands.
+- **Manage** — a web manager for the security team (English, Korean, Japanese) and an agent on each server. The server can never make a host run arbitrary commands. From v0.9.0 it runs as its own user instead of root, one command [backs it up or restores it](docs/manual/en/README.md#back-up-and-restore-the-manager), and users change their own password.
 - **Roll out in stages** — define patch policies per priority and host group, review and approve plans (or schedule a start time), roll out signed jobs in rings (canary → 10% → 50% → all) inside maintenance windows, halt automatically with rollback and a hold on any failure, and stop all new jobs with an emergency stop. Patching is opt-in per host.
 - **Windows Server** — finds missing security updates on Windows Server 2016 to 2025. After a person approves, it installs the cumulative update and restarts; when a health check fails, it removes the update again. Windows cannot remove every update, so take a snapshot or backup first.
-- **Kubernetes** — deploys a fixed image to a Deployment, StatefulSet or DaemonSet, watches it, and puts the previous image back when it does not stay healthy: with `scve k8s redeploy`, or from the web manager (from v0.8.0). The manager never gets access to the cluster; one enrolled Linux host runs `kubectl` for it, and only after deployments were allowed on that host.
+- **Kubernetes** — deploys a fixed image to a Deployment, StatefulSet or DaemonSet, watches it, and puts the previous image back when it does not stay healthy: with `scve k8s redeploy`, or from the web manager (from v0.8.0). The manager never gets access to the cluster; one enrolled Linux host runs `kubectl` for it, and only after deployments were allowed on that host. From v0.9.0 that host accepts images only from the repository the container already uses, or from places you allow.
 - **Air-gapped networks** — vulnerability data can be imported from a file instead of downloaded.
 
 ## Supported Linux releases and how scve is tested
@@ -94,7 +94,7 @@ Windows Server 2016, 2019, 2022, 23H2 and 2025 (amd64): operating system updates
 Every pull request and every change to `main` runs:
 
 - **Unit tests** (`go vet`, `go test`) and the web manager tests, plus a build for Linux arm64.
-- **Packages:** the `.deb` is built, installed and removed on a GitHub Actions runner, and a running manager and agent are upgraded without a restart.
+- **Packages:** the `.deb` is built, installed and removed on a GitHub Actions runner, and a running manager and agent are upgraded without a restart. The manager is then backed up, deleted and restored.
 - **Libraries and containers:** old Python, Node.js, Go and Java libraries, and old public images in Docker and Podman, must be found.
 - **Windows Server 2022 and 2025:** missing updates are found on GitHub Actions runners, also through a manager and the agent as a service. No update is installed in this test.
 - **Kubernetes:** in a real cluster (kind), good images are deployed and undone, and bad ones must go back on their own. The same runs through a real manager and agent for a Deployment, also with the agent killed in the middle.
@@ -107,6 +107,8 @@ Latest results, updated automatically after every change to `main` and once a we
 ✓ planned, patched, rolled back by hand and rolled back automatically · – the repositories offer only one version, nothing to patch · ○ newer versions exist, but the OSV data has no advisory for the installed version, so scve correctly has nothing to fix · ✗ failed.
 
 These tests have already found and fixed real bugs: module streams on AlmaLinux 8 (nginx:1.14 vs 1.22) and RHEL-family Node.js (nodejs:26), and a dnf rollback that pulled in a new weak dependency (openssl-pkcs11 on 8). Details: [distribution tests](test/distros/README.md).
+
+Once a week, and when dependencies change, everything scve is built from and built with is checked for known vulnerabilities (`govulncheck`, `npm audit`).
 
 ### Tests on real hosts
 
@@ -166,6 +168,12 @@ sudo scve agent enroll --server https://manager:8443 --token TOKEN --allow-patch
 sudo scve agent run
 ```
 
+Back up the manager while it runs (from v0.9.0; keep the file secret, it contains the key that signs jobs):
+
+```sh
+sudo scve serve backup /root/scve-backup.tar.gz --data /var/lib/scve-server
+```
+
 Deploy a fixed image to Kubernetes, on any computer where `kubectl` works:
 
 ```sh
@@ -196,7 +204,7 @@ Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` fo
 
 ## Documents
 
-- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, Kubernetes, manager and agents, staged rollouts, Windows Server, troubleshooting.
+- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, Kubernetes, manager and agents, passwords and backup, staged rollouts, Windows Server, troubleshooting.
 
 ## License
 

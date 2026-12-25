@@ -607,6 +607,45 @@ sudo systemctl enable --now scve-server
 
 이와 별도로 15분 동안 주소 하나에서 30번, 이름 하나에 50번까지만 틀릴 수 있습니다.
 
+### 비밀번호
+
+새 비밀번호는 12자 이상이어야 합니다. 사용자 이름에 몇 글자만 붙인 것이나 몇 글자를 반복한 것은 쓸 수 없습니다. v0.9 이전에 정한 비밀번호는 그대로 쓸 수 있습니다.
+
+- **내 비밀번호 바꾸기:** 왼쪽 아래의 내 이름을 누르세요. 휴대폰에서는 **더보기 → 내 계정**입니다. 다른 곳의 로그인과 API 토큰은 모두 끝납니다.
+- **아무도 로그인할 수 없을 때:** 관리 서버가 설치된 호스트의 관리자가 새 비밀번호를 정할 수 있습니다. 관리 서버를 멈출 필요가 없고, 사용 중지된 계정도 다시 켜집니다.
+
+  ```sh
+  sudo scve serve reset-password --data /var/lib/scve-server
+  ```
+
+  이미 5번 틀렸다면 15분을 기다리거나 다른 주소에서 로그인하세요.
+
+### 관리 서버 백업과 복구
+
+```sh
+sudo scve serve backup /root/scve-$(date +%F).tar.gz --data /var/lib/scve-server
+```
+
+관리 서버를 켜 둔 채로 실행합니다. **실행 중인 관리 서버의 폴더를 그냥 복사하지 마세요.** 데이터베이스 복사본이 깨질 수 있고, 정작 필요할 때에야 알게 됩니다.
+
+- **들어 있는 것:** 데이터베이스(호스트, 계획, 사용자, 설정, 감사 로그), 작업에 서명하는 키, 자동으로 만든 인증서입니다. 취약점 데이터는 다시 받을 수 있어 넣지 않습니다. 직접 준비한 TLS 인증서와 서비스 설정은 따로 백업하세요.
+- **안전하게 보관하기:** 이 파일을 가진 사람은 관리 서버 행세를 할 수 있습니다. 파일은 소유자만 읽을 수 있게 만들어집니다. 다른 컴퓨터로 옮겨 두세요.
+- **매일 백업하기:** 이 명령을 `/etc/cron.daily/scve-backup`에 넣으세요. 오래된 파일을 지우는 줄도 함께 넣으세요. 예: `find /root -maxdepth 1 -name 'scve-*.tar.gz' -mtime +14 -delete`
+
+복구는 같은 호스트나 새 호스트에서 할 수 있습니다. scve는 백업할 때와 같거나 더 새로운 버전이어야 합니다.
+
+```sh
+sudo systemctl stop scve-server
+sudo mv /var/lib/scve-server /var/lib/scve-server.old      # 폴더가 있을 때만
+sudo scve serve restore /root/scve-2026-01-31.tar.gz --data /var/lib/scve-server
+sudo systemctl start scve-server
+```
+
+1. 관리 서버의 주소가 예전과 같으면 에이전트는 알아서 다시 연결됩니다.
+2. **긴급 중지가 켜져 있습니다.** 패치 계획이 백업한 때의 상태이기 때문입니다. 계획을 확인한 뒤 해제하세요.
+3. **관리 → 취약점 데이터**에서 데이터를 다시 받으세요.
+4. 백업한 뒤에 등록한 호스트는 다시 등록하세요.
+
 ### 에이전트 등록과 실행
 
 1. 웹 관리 화면(`https://<서버>:8443`)에 관리자로 로그인합니다.
@@ -1000,6 +1039,7 @@ sudo scve agent kubernetes off
 - **등록한 서버가 관리 화면에 나타나지 않음:** 새 관리 서버에는 취약점 데이터가 없어 아직 서버를 검사할 수 없습니다. 모든 화면 위쪽에 **취약점 데이터를 기다리는 서버** 안내가 나오면 **인터넷에서 갱신**을 누르세요. 폐쇄망에서는 **데이터 파일 반입**을 쓰세요. 데이터를 받으면 1분쯤 안에 서버가 나타납니다. 안내가 없으면 대상 서버에서 `journalctl -u scve-agent`로 보고가 전달되지 않은 이유를 확인하세요.
 - **설정을 바꾼 뒤 `scve-server`가 시작되지 않음:** `journalctl -u scve-server -n 20`에 이유가 나옵니다. 인증서나 키에 `permission denied`가 나오면 `scve-server` 사용자가 그 파일을 읽지 못하는 것입니다. [서비스로 실행하기](#서비스로-실행하기)를 보세요.
 - **이미지 출처 때문에 배포가 거부됨:** 게이트웨이에서 `sudo scve agent allow-deploy on --image-from 레지스트리/경로`로 허용하세요.
+- **`scve serve`가 `signing.key`가 없다고 함:** 등록된 호스트는 이 키로 서명한 작업만 받습니다. 백업에서 파일을 되돌리세요. 백업이 없으면 새 키를 만들고 모든 호스트를 다시 등록해야 합니다: `openssl rand -base64 32 | sudo install -m 0600 -o scve-server -g scve-server /dev/stdin /var/lib/scve-server/signing.key`
 - **`scve serve`가 `signing.key` 권한 오류로 시작되지 않음:** 서버 데이터 디렉터리에서 `chmod 0600 signing.key`로 서명 키 권한을 제한하세요.
 
 ---
