@@ -19,14 +19,18 @@ import (
 	"time"
 
 	"github.com/kwl3434/scve/internal/agent"
+	"github.com/kwl3434/scve/internal/auth"
 	"github.com/kwl3434/scve/internal/handover"
 	"github.com/kwl3434/scve/internal/i18n"
 	"github.com/kwl3434/scve/internal/server"
 	"golang.org/x/term"
 )
 
+// serviceData is the data folder of scve-server.service.
+const serviceData = "/var/lib/scve-server"
+
 func manager(cmd string, args []string) int {
-	if len(args) > 0 && (cmd == "agent" || args[0] == "init-admin") {
+	if len(args) > 0 && (cmd == "agent" || slices.Contains([]string{"init-admin", "reset-password", "backup", "restore"}, args[0])) {
 		cmd += " " + args[0]
 		args = args[1:]
 	}
@@ -66,7 +70,12 @@ func manager(cmd string, args []string) int {
 		if len(args) > 0 && (args[0] == "on" || args[0] == "off") {
 			args = append(slices.Clone(args[1:]), args[0])
 		}
-	case "serve init-admin", "agent status", "agent allow-patch", "agent allow-restart", "agent install-service", "agent remove-service":
+	case "serve backup", "serve restore":
+		// The file may come first: serve backup FILE --data DIR
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			args = append(slices.Clone(args[1:]), args[0])
+		}
+	case "serve init-admin", "serve reset-password", "agent status", "agent allow-patch", "agent allow-restart", "agent install-service", "agent remove-service":
 	default:
 		fmt.Fprintln(os.Stderr, i18n.T(i18n.Lang(""), "usage"))
 		return 2
@@ -88,6 +97,11 @@ func manager(cmd string, args []string) int {
 			err = os.ErrInvalid
 		}
 		switchOn = fs.Arg(0) == "on"
+	} else if cmd == "serve backup" || cmd == "serve restore" {
+		// Say where to restore to: there is no manager to find yet.
+		if fs.NArg() != 1 || fs.Arg(0) == "" || cmd == "serve restore" && o.data == "" {
+			err = os.ErrInvalid
+		}
 	} else if fs.NArg() != 0 {
 		err = os.ErrInvalid
 	}
@@ -230,6 +244,10 @@ func manager(cmd string, args []string) int {
 		}
 		return 0
 	}
+	needed := cmd == "serve backup" || cmd == "serve reset-password" // an existing manager
+	if o.data == "" && needed && server.HasData(serviceData) {
+		o.data = serviceData
+	}
 	if o.data == "" {
 		o.data = defaultDir()
 	}
@@ -238,46 +256,122 @@ func manager(cmd string, args []string) int {
 	}
 	// The hint says what to do, the error before it what happened.
 	stopped := func(k string, e error) int { fmt.Fprintln(os.Stderr, e); return failed(k) }
+	if needed && !server.HasData(o.data) {
+		fmt.Fprintln(os.Stderr, o.t("noManagerData", o.data))
+		return 3
+	}
+	// Open the file of a backup first: the owner of the data may not have
+	// access to the folder where the administrator keeps it.
+	var file *os.File
+	var e error
+	switch cmd {
+	case "serve backup":
+		if file, e = auth.CreatePrivate(fs.Arg(0)); errors.Is(e, os.ErrExist) {
+			fmt.Fprintln(os.Stderr, o.t("backupExists", fs.Arg(0)))
+			return 3
+		} else if e != nil {
+			return stopped("backupFailed", e)
+		}
+	case "serve restore":
+		if file, e = os.Open(fs.Arg(0)); e != nil {
+			return stopped("restoreFailed", e)
+		}
+	}
 	if e := actAsOwner(o.data); e != nil {
 		return stopped("dataHint", e)
 	}
-	if cmd == "serve init-admin" {
+	if cmd == "serve backup" {
+		e := server.Backup(o.data, file)
+		if e == nil {
+			e = file.Sync()
+		}
+		if e != nil {
+			file.Truncate(0) // nobody should take it for a backup
+		}
+		if e = errors.Join(e, file.Close()); e != nil {
+			os.Remove(fs.Arg(0))
+			return stopped("backupFailed", e)
+		}
+		fmt.Println(o.t("backupReady", fs.Arg(0)))
+		return 0
+	}
+	if cmd == "serve restore" {
+		defer file.Close()
+		switch e := server.Restore(o.data, file); {
+		case errors.Is(e, server.ErrDataExists):
+			fmt.Fprintln(os.Stderr, o.t("restoreOccupied", o.data))
+			return 3
+		case e != nil:
+			return stopped("restoreFailed", e)
+		}
+		fmt.Println(o.t("restoreReady"))
+		return 0
+	}
+	if cmd == "serve init-admin" || cmd == "serve reset-password" {
+		reset := cmd == "serve reset-password"
 		exists, e := server.HasUsers(o.data)
+		if errors.Is(e, server.ErrNoSigningKey) {
+			return failed("signingKeyLost")
+		}
 		if e != nil {
 			return stopped("dataHint", e)
 		}
-		if exists {
+		if exists && !reset {
 			return failed("adminExists")
 		}
-		fmt.Fprint(os.Stderr, o.t("adminName"))
+		prompt := "adminName"
+		if reset {
+			prompt = "resetName"
+		}
+		fmt.Fprint(os.Stderr, o.t(prompt))
 		name, e := bufio.NewReader(os.Stdin).ReadString('\n')
 		if e != nil {
 			fmt.Fprintln(os.Stderr)
 			return failed("adminTerminal")
 		}
 		name = strings.TrimSpace(name)
-		if !server.ValidUserName(name) {
+		if !reset && !server.ValidUserName(name) {
 			return failed("adminBadName")
 		}
-		fmt.Fprint(os.Stderr, o.t("adminPassword"))
+		prompt = "adminPassword"
+		if reset {
+			prompt = "resetPassword"
+		}
+		fmt.Fprint(os.Stderr, o.t(prompt))
 		pw, e := term.ReadPassword(int(os.Stdin.Fd()))
 		fmt.Fprintln(os.Stderr)
 		defer clear(pw)
 		if e != nil {
 			return failed("adminTerminal")
 		}
-		switch e = server.InitAdmin(o.data, name, string(pw)); {
+		if reset {
+			e = server.ResetPassword(o.data, name, string(pw))
+		} else {
+			e = server.InitAdmin(o.data, name, string(pw))
+		}
+		switch {
 		case errors.Is(e, server.ErrEmptyPassword):
 			return failed("adminNoPassword")
+		case errors.Is(e, server.ErrWeakPassword):
+			return failed("passwordWeak")
+		case errors.Is(e, server.ErrNoUser):
+			return failed("resetNoUser")
 		case errors.Is(e, server.ErrAdminExists):
 			return failed("adminExists")
 		case e != nil:
 			return stopped("dataHint", e)
 		}
-		fmt.Println(o.t("adminReady"))
+		if reset {
+			fmt.Println(o.t("resetReady"))
+		} else {
+			fmt.Println(o.t("adminReady"))
+		}
 		return 0
 	}
 	s, e := server.New(server.Config{DataDir: o.data, PublicURL: public})
+	if errors.Is(e, server.ErrNoSigningKey) {
+		return failed("signingKeyLost")
+	}
 	if e != nil {
 		return stopped("dataHint", e)
 	}

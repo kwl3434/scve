@@ -40,6 +40,10 @@ func (q *request) user() any {
 		fail(409)
 	}
 	if b.Password != "" {
+		if !strongPassword(b.Name, b.Password) {
+			q.errorCode = "weak_password"
+			fail(400)
+		}
 		hash = auth.Password(b.Password)
 	}
 	if hash == "" {
@@ -74,11 +78,11 @@ func (q *request) revokeUserAccess(id int64) {
 	for _, token := range q.rows("DELETE FROM tokens WHERE created_by=? AND kind!='agent' RETURNING id", id) {
 		q.audit(q.actor, q.via, "revoke", "tokens/"+token["id"])
 	}
-	q.afterCommit = func() {
+	q.onCommit(func() {
 		for key, s := range q.sessions {
 			if s.uid == id {
 				delete(q.sessions, key)
 			}
 		}
-	}
+	})
 }

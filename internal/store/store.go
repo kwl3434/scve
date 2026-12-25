@@ -12,6 +12,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// File is the name of the database in the data folder.
+const File = "scve.db"
+
 // Array positions are immutable migration numbers, starting at 1.
 var migrations = []string{
 	`CREATE TABLE teams(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE NOT NULL);
@@ -258,10 +261,7 @@ func Open(dir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	path, err := filepath.Abs(filepath.Join(dir, "scve.db"))
-	if err != nil {
-		return nil, err
-	}
+	path := filepath.Join(dir, File)
 	f, err := auth.CreatePrivate(path)
 	if err == nil {
 		err = f.Close()
@@ -270,13 +270,12 @@ func Open(dir string) (*sql.DB, error) {
 		return nil, err
 	}
 	// Foreign keys must remain enabled if database/sql replaces a connection.
-	// Percent-encode the data path separately from driver options.
-	uri := url.URL{
-		Scheme:   "file",
-		Path:     "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"),
-		RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)",
+	// Wait for "scve serve backup", which reads the whole file at once.
+	uri, err := location(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(30000)")
+	if err != nil {
+		return nil, err
 	}
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err
 	}
@@ -286,6 +285,16 @@ func Open(dir string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// location percent-encodes a path separately from the options of the driver.
+func location(path, options string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	uri := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/"), RawQuery: options}
+	return uri.String(), nil
 }
 
 func migrate(db *sql.DB) error {

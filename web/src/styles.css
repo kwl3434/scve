@@ -510,6 +510,30 @@ code {
   color: var(--warn-text);
 }
 
+.sidebar-account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px -6px -4px;
+  padding: 5px 6px;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-account:hover {
+  background: var(--bg-hover);
+}
+
+.sidebar-account .sidebar-user {
+  flex: 1;
+}
+
 .sidebar-user {
   font-weight: 600;
   color: var(--text-primary);

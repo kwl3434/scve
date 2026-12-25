@@ -9,6 +9,7 @@ import type { Misplaced } from '../kubernetes';
 import { formatUtc, parseTime } from '../format';
 import type { Theme } from '../theme';
 import type { Hold, Host, Plan, Today, VulnDB } from '../types';
+import { AccountDialog } from './Account';
 import { Icon } from './Icon';
 import { TopControls } from './Controls';
 import { DataNotice } from './DataNotice';
@@ -110,6 +111,7 @@ export function Shell({
   }, [waiting]);
   const hosts = useApi<Host[]>('/hosts', hostsExpected ? 20000 : 0);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const first = useRef(true);
   const reloadToday = today.reload;
@@ -242,12 +244,13 @@ export function Shell({
               <span>OSV · KEV · EPSS</span>
               <span className="mono tabular">{dbTime ? formatUtc(dbTime, false) : '—'}</span>
             </div>
-            <div className="sidebar-status-row">
+            <button type="button" className="sidebar-account" aria-haspopup="dialog" onClick={() => setAccountOpen(true)}>
+              <Icon name="user" size={14} />
               <span className="sidebar-user" title={session.name}>
                 {session.name}
               </span>
-              <span>{roleLabel}</span>
-            </div>
+              <span>{t('accountTitle')}</span>
+            </button>
           </div>
         </aside>
 
@@ -338,6 +341,17 @@ export function Shell({
               className="nav-item"
               onClick={() => {
                 setMoreOpen(false);
+                setAccountOpen(true);
+              }}
+            >
+              <Icon name="user" size={16} />
+              <span className="nav-item-label">{t('accountTitle')}</span>
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              onClick={() => {
+                setMoreOpen(false);
                 signOut();
               }}
             >
@@ -347,6 +361,7 @@ export function Shell({
           </div>
         </SidePanel>
       ) : null}
+      {accountOpen ? <AccountDialog onClose={() => setAccountOpen(false)} /> : null}
     </>
   );
 }

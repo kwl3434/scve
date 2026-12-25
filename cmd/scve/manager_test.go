@@ -3,7 +3,10 @@ package main_test
 import (
 	"bytes"
 	"crypto/rand"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,4 +52,49 @@ func TestInitAdminMessages(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestBackupCommands(t *testing.T) {
+	run := func(args ...string) result { t.Helper(); return scve(t, cleanEnv(t), append(args, "--lang", "en")...) }
+	data, dir := t.TempDir(), t.TempDir()
+	if err := server.InitAdmin(data, "admin", rand.Text()); err != nil {
+		t.Fatal(err)
+	}
+	file, restored := filepath.Join(dir, "backup.tar.gz"), filepath.Join(dir, "restored")
+	want := func(what string, r result, code int, text string) {
+		t.Helper()
+		if r.code != code || !strings.Contains(r.stdout+r.stderr, text) {
+			t.Errorf("%s: exit %d, %q %q; want %d and %q", what, r.code, r.stdout, r.stderr, code, text)
+		}
+	}
+	want("no manager", run("serve", "backup", file, "--data", dir), 3, "There is no manager in "+dir)
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a file was made without a manager")
+	}
+	want("reset without a manager", run("serve", "reset-password", "--data", dir), 3, "There is no manager in")
+	if list, _ := os.ReadDir(dir); len(list) != 0 {
+		t.Errorf("files were made: %v", list)
+	}
+	want("backup", run("serve", "backup", file, "--data", data), 0, "Backup saved in "+file)
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("same name again", scve(t, cleanEnv(t), "serve", "backup", "--lang", "en", "--data", data, file), 3, "already exists")
+	if after, _ := os.ReadFile(file); !bytes.Equal(before, after) {
+		t.Error("the first backup was changed")
+	}
+	want("restore", run("serve", "restore", file, "--data", restored), 0, "emergency stop on")
+	if used, err := server.HasUsers(restored); err != nil || !used {
+		t.Errorf("restored folder: %v, %v", used, err)
+	}
+	want("restore again", run("serve", "restore", file, "--data", restored), 3, "already has the data")
+	want("not a backup", run("serve", "restore", os.Args[0], "--data", filepath.Join(dir, "x")), 3, "Nothing was restored")
+	want("no such file", run("serve", "restore", file+"x", "--data", filepath.Join(dir, "x")), 3, "Nothing was restored")
+	want("no terminal", run("serve", "reset-password", "--data", data), 3, "Could not read from the terminal")
+	for _, args := range [][]string{{"serve", "backup"}, {"serve", "backup", "a", "b"}, {"serve", "reset-password", "admin"}} {
+		want("usage", run(args...), 2, "scve serve backup FILE")
+	}
+	env := slices.DeleteFunc(cleanEnv(t), func(s string) bool { return strings.HasPrefix(s, "SCVE_DATA=") })
+	want("restore to where?", scve(t, env, "serve", "restore", file, "--lang", "en"), 2, "scve serve restore FILE")
 }
