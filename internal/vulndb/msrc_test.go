@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -32,10 +33,14 @@ const monthNov = `{"ProductTree":{"FullProductName":[
 const monthDec = `{"ProductTree":{"FullProductName":[{"ProductID":"1","Value":"Windows Server 2022"}]},
  "Vulnerability":[{"CVE":"CVE-2026-0001","Remediations":[{"Type":2,"SubType":"Security Update","FixedBuild":"10.0.20348.300","Description":{"Value":"KB5000500"},"ProductID":["1"]}]}]}`
 
+// The months are downloaded in parallel.
 func fakeMSRC(t *testing.T, decRevision int, asked *[]string) func(context.Context, string, any) error {
+	var mu sync.Mutex
 	return func(_ context.Context, path string, v any) error {
 		if path != "updates" {
+			mu.Lock()
 			*asked = append(*asked, path)
+			mu.Unlock()
 		}
 		return json.Unmarshal([]byte(map[string]string{
 			"updates": fmt.Sprintf(`{"value":[{"ID":"2010-Jan","InitialReleaseDate":"2010-01-12T08:00:00Z","CurrentReleaseDate":"2010-01-12T08:00:00Z"},
