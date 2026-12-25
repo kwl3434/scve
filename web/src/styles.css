@@ -100,7 +100,7 @@
   --panel-width: 480px;
 }
 
-/* Per-language sans stack: native Korean / Japanese fonts first. */
+/* Per-language sans stack: native Korean, Japanese and Chinese fonts first. */
 :root:lang(ko),
 html[lang="ko"] {
   --font-sans: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR",
@@ -110,6 +110,12 @@ html[lang="ko"] {
 :root:lang(ja),
 html[lang="ja"] {
   --font-sans: "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP",
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:root:lang(zh-TW),
+html[lang="zh-TW"] {
+  --font-sans: "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC",
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -396,7 +402,7 @@ code {
   letter-spacing: 0.03em;
 }
 
-.nav-group-label:lang(ko), .nav-group-label:lang(ja) { letter-spacing: 0; }
+.nav-group-label:lang(ko), .nav-group-label:lang(ja), .nav-group-label:lang(zh-TW) { letter-spacing: 0; }
 
 .nav-extra {
   margin-top: 6px;
@@ -886,7 +892,8 @@ code {
 :lang(ko) .badge-kev,
 :lang(ja) .badge-kev,
 html[lang="ko"] .badge-kev,
-html[lang="ja"] .badge-kev {
+html[lang="ja"] .badge-kev,
+html[lang="zh-TW"] .badge-kev {
   letter-spacing: 0;
 }
 
@@ -2133,7 +2140,8 @@ html[lang="ja"] .badge-kev {
 :lang(ko) .panel-section-title,
 :lang(ja) .panel-section-title,
 html[lang="ko"] .panel-section-title,
-html[lang="ja"] .panel-section-title {
+html[lang="ja"] .panel-section-title,
+html[lang="zh-TW"] .panel-section-title {
   letter-spacing: 0;
   text-transform: none;
 }

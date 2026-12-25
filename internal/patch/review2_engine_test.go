@@ -174,7 +174,7 @@ func TestReview2_36_JournalIDMismatchDetailIsTranslated(t *testing.T) {
 			if got.Reason == "" {
 				t.Error("refused without a reason key")
 			}
-			for _, lang := range []string{"ko", "ja"} {
+			for _, lang := range []string{"ko", "ja", "zh-TW"} {
 				for _, ev := range got.Events {
 					text := ev.Text(lang)
 					for _, w := range english {

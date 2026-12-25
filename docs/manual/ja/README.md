@@ -46,7 +46,7 @@ scve は、システム管理者やセキュリティ担当者が Linux サー�
   - 任意: 再起動が必要なサービスを自動検出するには `needrestart`（Debian/Ubuntu）または `needs-restarting`（RHEL 系）を導入してください。未導入の場合は `/etc/scve/checks.json` に定義されたサービスのみ再起動します。
   - `/var/lib/scve` に十分な空き容量（`ダウンロードサイズ × 2 + 200 MiB`）が必要です。
 - **管理サーバー（`scve serve`）:** SQLite データベース（`scve.db`）、TLS 証明書、脆弱性データを保存する書き込み可能なディレクトリが必要です。
-- **表示言語:** CLI は英語（`en`）、韓国語（`ko`）、日本語（`ja`）に対応します。`--lang ja` を指定するか、`SCVE_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG` を設定してください。
+- **表示言語:** CLI は英語（`en`）、韓国語（`ko`）、日本語（`ja`）、繁体字中国語（`zh-TW`）に対応します。`--lang ja` を指定するか、`SCVE_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG` を設定してください。
 
 ---
 

@@ -61,7 +61,7 @@ func TestTitlesForAllEvents(t *testing.T) {
 		"daily_summary", "new_urgent", "past_due",
 		"plan-needs-approval", "rollout-halted", "host-rolled-back", "emergency-stop",
 	}
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		for _, kind := range kinds {
 			if got := notify.Title(lang, kind); got == "" {
 				t.Errorf("Title(%q, %q) is empty", lang, kind)

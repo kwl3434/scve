@@ -16,6 +16,7 @@ func TestOwnerText(t *testing.T) {
 		{"en", "Do not forward", "approve plan #5 in Approvals", "rollout in progress (plan #6)", "import curl 2", "no fix yet", "patch manually"},
 		{"ko", "전달하지 말고", "#5 계획을 승인", "계획 #6 배포 중", "curl 2 버전을 내부 저장소로 반입", "수정 버전이 아직 없습니다", "직접 패치"},
 		{"ja", "転送せず", "計画 #5 を承認", "計画 #6 を展開中", "curl 2 を内部リポジトリに", "修正版がありません", "手動でパッチ"},
+		{"zh-TW", "請勿轉寄", "核准計畫 #5", "計畫 #6 正在推出", "將 curl 2 匯入內部套件庫", "尚無修正版本", "手動修補"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			p := notify.Enrollment{Server: "https://manager.example.test", Token: "example-only", Fingerprint: "abcd",

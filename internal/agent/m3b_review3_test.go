@@ -177,7 +177,7 @@ func TestM3bReview3_DoctorAutoUpdaterWarningWithoutSystemctl(t *testing.T) {
 			t.Fatalf("doctor DetectAutoUpdates = %v, want %v", updates, want)
 		}
 		joined := strings.Join(updates, ", ")
-		for _, lang := range []string{"en", "ko", "ja"} {
+		for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 			msg := i18n.T(lang, "autoUpdates", joined)
 			if msg == "autoUpdates" || !strings.Contains(msg, "apt-daily-upgrade.timer") || !strings.Contains(msg, "unattended-upgrades") {
 				t.Errorf("i18n %s autoUpdates = %q, want formatted warning containing %q", lang, msg, joined)

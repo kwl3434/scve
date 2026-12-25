@@ -39,6 +39,8 @@ var approvalTexts = map[string]approvalText{
 		map[string]string{"urgent": "긴급", "high": "높음", "normal": "보통"}},
 	"ja": {"新規 %d件 · 承認待ち 合計 %d件", "グループ", "ホスト %d台", " ほか%d台", "悪用を確認（KEV）", "期限", "… ほか%d件は承認画面で確認してください",
 		map[string]string{"urgent": "緊急", "high": "高", "normal": "通常"}},
+	"zh-TW": {"新計畫 %d 項 · 等待核准共 %d 項", "群組", "主機 %d 台", " 及另外 %d 台", "已遭利用（KEV）", "期限", "… 另有 %d 項，請在核准畫面查看",
+		map[string]string{"urgent": "緊急", "high": "高", "normal": "一般"}},
 }
 
 func (p ApprovalReport) compose(lang string) string {

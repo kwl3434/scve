@@ -142,7 +142,7 @@ func TestLocalizedReasons(t *testing.T) {
 	e.pm.holds = []string{"openssl"}
 	tx, err := e.plan(debianRequest())
 	expectState(t, tx, err, "refused")
-	for _, lang := range []string{"ko", "ja"} {
+	for _, lang := range []string{"ko", "ja", "zh-TW"} {
 		ev := tx.Report(lang).Events[len(tx.Events)-1]
 		if !strings.Contains(ev.Detail, "openssl") || strings.Contains(ev.Detail, "held") || ev.Detail == ev.Text("en") || ev.DetailKey == "" {
 			t.Fatal(ev)
@@ -152,7 +152,7 @@ func TestLocalizedReasons(t *testing.T) {
 	e.failHTTPAfterInstall()
 	tx, err = e.apply(debianRequest())
 	expectState(t, tx, err, "rolled-back")
-	for _, lang := range []string{"ko", "ja"} {
+	for _, lang := range []string{"ko", "ja", "zh-TW"} {
 		found := false
 		for _, ev := range tx.Report(lang).Events {
 			if ev.DetailKey == "patch.event.streak" {

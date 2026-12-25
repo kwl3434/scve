@@ -31,7 +31,7 @@ func TestInitAdminMessages(t *testing.T) {
 	if err := server.InitAdmin(used, "admin", rand.Text()); err != nil {
 		t.Fatal(err)
 	}
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		namePrompt, passwordPrompt := i18n.T(lang, "adminName"), i18n.T(lang, "adminPassword")
 		for _, c := range []struct {
 			dir, input, key string

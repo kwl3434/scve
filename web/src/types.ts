@@ -1,7 +1,7 @@
 // Shapes returned by API v1 (api/openapi.yaml). Only fields the manager uses.
 
 export type Role = 'admin' | 'remediator' | 'auditor';
-export type Lang = 'en' | 'ko' | 'ja';
+export type Lang = 'en' | 'ko' | 'ja' | 'zh-TW';
 export type Priority = 'urgent' | 'high' | 'normal';
 export type Fix = 'no-fix' | 'fixable-internal' | 'fixable-external' | 'needs-import' | 'needs-rebuild';
 /** What scve does not patch. OS packages have no place. */

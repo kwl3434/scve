@@ -6,7 +6,7 @@ import (
 )
 
 func TestKubeMessages(t *testing.T) {
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		o := options{lang: lang}
 		for key, params := range map[string][]string{
 			"kube.reason.rollout": {"web-1: ImagePullBackOff"}, "kube.reason.restarts": {"web-1/app", "2"}, "kube.reason.not-ready": nil,

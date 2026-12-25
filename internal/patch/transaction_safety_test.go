@@ -125,7 +125,7 @@ func TestAllReasonParameters(t *testing.T) {
 	for _, reason := range []string{ReasonInvalidTarget, ReasonCheckNotAllowed, ReasonPackageManager, ReasonDBLocked, ReasonJournal, ReasonSpaceUnknown, ReasonPrePatch, ReasonNotRollbackable, ReasonInterrupted, ReasonUnfinished} {
 		tx := Tx{}
 		(&Engine{}).reasonEvent(&tx, StateCheckingBefore, reason, "test-123")
-		for _, lang := range []string{"ko", "ja", "en"} {
+		for _, lang := range []string{"ko", "ja", "zh-TW", "en"} {
 			ev := tx.Report(lang).Events[0]
 			if ev.DetailKey != reason || !slices.Equal(ev.Params, []string{"test-123"}) || !strings.Contains(ev.Detail, "test-123") || strings.HasPrefix(ev.Detail, "patch.") {
 				t.Fatal(reason, lang, ev)

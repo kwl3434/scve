@@ -1,15 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import en from './locales/en.json';
 import ko from './locales/ko.json';
 import ja from './locales/ja.json';
+import zhTW from './locales/zh-TW.json';
 import { ALL_DYNAMIC_KEYS } from './keys';
-import { initialLang, translate } from './i18n';
+import { browserLang, initialLang, translate } from './i18n';
 import { eventText, stepText } from './patch';
 
 // Fails when any locale misses a key, has an extra key, an empty value or a
 // different set of {placeholders}, or when the code uses a key that no locale has.
 
-const locales: Record<string, Record<string, string>> = { en, ko, ja };
+const locales: Record<string, Record<string, string>> = { en, ko, ja, 'zh-TW': zhTW };
 const enKeys = Object.keys(en).sort();
 
 function placeholders(s: string): string[] {
@@ -45,7 +46,7 @@ describe('locales', () => {
       'expired', 'lifetime', 'sources', 'soak', 'allow-patch-off', 'no-engine', 'replay-list', 'notStarted',
     ].map(suffix => 'job.reason.' + suffix);
     reasons.push('patch.invalidConfig', 'patch.reason.invalid-target', 'patch.reason.no-targets', 'patch.reason.check-not-allowed');
-    for (const lang of ['en', 'ko', 'ja'] as const) {
+    for (const lang of ['en', 'ko', 'ja', 'zh-TW'] as const) {
       const t = translate.bind(null, lang);
       expect(stepText('job', t)).toBe(locales[lang]['patch.state.job']);
       for (const key of reasons) {
@@ -56,7 +57,7 @@ describe('locales', () => {
     }
   });
 
-  for (const lang of ['ko', 'ja']) {
+  for (const lang of ['ko', 'ja', 'zh-TW']) {
     it(`${lang} has exactly the English keys`, () => {
       const keys = Object.keys(locales[lang]);
       const missing = enKeys.filter((k) => !(k in locales[lang]));
@@ -113,5 +114,21 @@ describe('translate', () => {
     expect(initialLang('')).toBe('ja');
     window.localStorage.removeItem('scve-lang');
     expect(initialLang(undefined)).toBe('en');
+    expect(initialLang('zh-TW')).toBe('zh-TW');
+  });
+
+  it('shows Traditional Chinese only to its readers', () => {
+    const languages = vi.spyOn(window.navigator, 'languages', 'get');
+    for (const [list, want] of [
+      [['zh-TW', 'zh', 'en-US'], 'zh-TW'],
+      [['zh-Hant-HK'], 'zh-TW'],
+      [['zh-CN', 'zh', 'en'], 'en'],
+      [['zh-Hans-HK', 'ja'], 'ja'],
+      [['fr', 'zh-TW'], 'zh-TW'],
+    ] as const) {
+      languages.mockReturnValue(list);
+      expect(browserLang(), list.join()).toBe(want);
+    }
+    languages.mockRestore();
   });
 });

@@ -68,7 +68,7 @@ https://m.example.test/today
 			t.Errorf("%s/%s subject %q\ngot:\n%s\nwant:\n%s", tc.kind, tc.lang, subject, body, tc.body)
 		}
 	}
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		for _, tc := range []struct{ kind, payload string }{{"rollout-halted", halted}, {"daily_summary", `{"counts":{},"urgent":[]}`}, {"plan-needs-approval", `{` + plan + `}`}} {
 			var payload any
 			json.Unmarshal([]byte(tc.payload), &payload)

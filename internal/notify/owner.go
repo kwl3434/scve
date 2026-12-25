@@ -98,6 +98,9 @@ func (p Enrollment) compose(lang string) string {
 	case "ja":
 		warning = "使用は1回限りで、%s に失効します。このメールは転送せず、使用後に削除してください。"
 		patch = "ホストの root が登録コマンドに --allow-patch を追加した場合のみ、パッチ適用を許可します。"
+	case "zh-TW":
+		warning = "只能使用一次，將於 %s 失效。請勿轉寄這封郵件，使用後請刪除。"
+		patch = "只有當主機的 root 在註冊命令中加上 --allow-patch 時，才會允許修補。"
 	}
 	cmd := "sudo scve agent enroll --server " + argument(p.Server) + " --token " + argument(p.Token) + " --fingerprint " + p.Fingerprint
 	if p.Group != "" {
@@ -134,6 +137,13 @@ var reportTexts = map[string]reportText{
 		"%s %s を内部リポジトリに取り込んでください", "修正版がありません。例外登録または緩和策を検討してください",
 		"手動でパッチを適用するか、ポリシーを有効にしてください",
 		"アプリケーションまたはイメージを更新して再度デプロイしてください", "場所",
+	},
+	"zh-TW": {
+		"主機 %d 台 · 緊急事項 %d 項 · 新增 %d 項", "群組", "期限", "待辦", "是", "否",
+		"請在核准畫面核准計畫 #%s", "計畫 #%s 正在推出，不需要其他動作",
+		"請將 %s %s 匯入內部套件庫", "尚無修正版本，請考慮設定例外或採取緩解措施",
+		"請手動修補，或啟用修補政策",
+		"請更新應用程式或映像檔後重新部署", "位置",
 	},
 }
 
