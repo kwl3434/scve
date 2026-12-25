@@ -1,19 +1,18 @@
 name: edge
 
-# Every merge to main that changes scve itself publishes the next edge
-# version (vX.Y.Z-beta.N, packaging/next-edge.sh). Changes to documents and
-# tests only do not. Stable versions stay manual: push a tag vX.Y.Z.
+# Every change of scve itself on main publishes the next edge version
+# (vX.Y.Z-beta.N, packaging/next-edge.sh), but only after all tests of that
+# commit have passed. Changes to documents and tests only do not. Stable
+# versions stay manual: push a tag vX.Y.Z.
+#
+# This runs when a test workflow ends. The first one to end finds the other
+# still running and does nothing; the last one publishes. When a test failed
+# for a reason outside scve, run its failed jobs again: that ends here too.
 on:
-  push:
+  workflow_run:
+    workflows: [ci, Linux distributions]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'cmd/**'
-      - 'internal/**'
-      - 'api/**'
-      - 'web/**'
-      - 'packaging/**'
-      - 'go.mod'
-      - 'go.sum'
   workflow_dispatch:
 
 permissions:
@@ -26,20 +25,34 @@ concurrency:
 
 jobs:
   tag:
+    # A fork can call its branch main as well. Never run anything from there.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
       - name: Next edge version
         id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          if git tag --points-at HEAD | grep -q '^v'; then
-            echo "This commit is already released: $(git tag --points-at HEAD | tr '\n' ' ')"
-            echo "tag=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          skip() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; echo "tag=" >> "$GITHUB_OUTPUT"; exit 0; }
+          git merge-base --is-ancestor HEAD origin/main || skip "This commit is not on main."
+          reason=$(sh packaging/next-edge.sh --unreleased) || skip "$reason"
+          rc=0
+          sh packaging/checks-passed.sh "$(git rev-parse HEAD)" || rc=$?
+          case $rc in
+            0) ;;
+            3) skip "Not all tests of this commit have finished. The last one publishes." ;;
+            *) skip "Not published: a test of this commit did not pass." ;;
+          esac
           tag=$(sh packaging/next-edge.sh)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Next edge version: $tag" >> "$GITHUB_STEP_SUMMARY"
