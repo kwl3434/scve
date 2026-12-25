@@ -77,7 +77,7 @@ Binaries for Linux (amd64, arm64) and Windows (amd64) are on the [Releases](http
 - **Rank** — marks each finding *urgent*, *high* or *normal* with a due date, using CISA KEV (exploited in the wild) and FIRST EPSS (exploit probability).
 - **Patch** — installs fixed versions with apt or dnf/yum. Internal repositories come first; official repositories are used only when the server can reach them and you allow it. It picks the smallest version that fixes the findings. When the repositories cannot reach every fix, it installs the highest fix they can reach and lists the rest as needing an import into your repository.
 - **Roll back** — checks your services before and after the patch (systemd state, ports, HTTP, your own commands) and restores the previous versions when a check fails. Database and other stateful hosts are never rolled back automatically; they are flagged for a person.
-- **Manage** — a web manager for the security team (English, Korean, Japanese) and an agent on each server. The server can never make a host run arbitrary commands. From v0.9.0 it runs as its own user instead of root, one command [backs it up or restores it](docs/manual/en/README.md#back-up-and-restore-the-manager), and users change their own password.
+- **Manage** — a web manager for the security team (English, Korean, Japanese) and an agent on each server. The server can never make a host run arbitrary commands. From v0.9.0 it runs as its own user instead of root, one command [backs it up or restores it](docs/manual/en/README.md#back-up-and-restore-the-manager), and users change their own password and can turn on [two-factor sign-in](docs/manual/en/README.md#two-factor-sign-in) with an authenticator app.
 - **Roll out in stages** — define patch policies per priority and host group, review and approve plans (or schedule a start time), roll out signed jobs in rings (canary → 10% → 50% → all) inside maintenance windows, halt automatically with rollback and a hold on any failure, and stop all new jobs with an emergency stop. Patching is opt-in per host.
 - **Windows Server** — finds missing security updates on Windows Server 2016 to 2025. After a person approves, it installs the cumulative update and restarts; when a health check fails, it removes the update again. Windows cannot remove every update, so take a snapshot or backup first.
 - **Kubernetes** — deploys a fixed image to a Deployment, StatefulSet or DaemonSet, watches it, and puts the previous image back when it does not stay healthy: with `scve k8s redeploy`, or from the web manager (from v0.8.0). The manager never gets access to the cluster; one enrolled Linux host runs `kubectl` for it, and only after deployments were allowed on that host. From v0.9.0 that host accepts images only from the repository the container already uses, or from places you allow.
@@ -204,7 +204,7 @@ Run `scve` with no arguments for every option. Add `--lang ko` or `--lang ja` fo
 
 ## Documents
 
-- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, Kubernetes, manager and agents, passwords and backup, staged rollouts, Windows Server, troubleshooting.
+- [User manual](docs/manual/en/README.md): install, vulnerability data, scanning, patching and rollback, Kubernetes, manager and agents, passwords, two-factor sign-in and backup, staged rollouts, Windows Server, troubleshooting.
 
 ## License
 
