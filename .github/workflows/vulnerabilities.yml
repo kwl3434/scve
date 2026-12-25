@@ -1,0 +1,35 @@
+name: Known vulnerabilities
+
+# Looks once a week for published vulnerabilities in what scve is built from
+# and built with. It is not part of the release check: a new report about a
+# development tool must not hold back a fix. GitHub mails a failed run to the
+# owner of the repository.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [web/package-lock.json, go.sum, .github/workflows/vulnerabilities.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm audit --package-lock-only
+        working-directory: web
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
