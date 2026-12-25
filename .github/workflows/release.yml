@@ -2,7 +2,8 @@ name: release
 
 # Tags vX.Y.Z are stable releases; tags with a suffix (vX.Y.Z-beta.1,
 # -rc.1) are pre-releases for the edge channel. Run by hand (no tag) to
-# rebuild and re-sign the package repository without a new version.
+# rebuild and re-sign the package repository without a new version. A tag is
+# only released when all tests of its commit have passed on main.
 on:
   push:
     tags: ["v*"]
@@ -20,6 +21,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - name: All tests of this commit have passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh packaging/checks-passed.sh "$(git rev-parse HEAD)"
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -43,7 +48,10 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
 
   # Adds the release's .deb/.rpm to the signed apt/yum repository on GitHub
-  # Pages. The tree is kept on the pkg-repo branch so older versions stay.
+  # Pages. The tree is kept on the pkg-repo branch, with the newest versions of
+  # each channel (packaging/update-repo.sh). The branch has a single commit:
+  # its history would keep every package forever. All versions stay on the
+  # Releases page.
   repo:
     needs: release
     # Also on a manual run from main, when release is skipped.
@@ -64,12 +72,21 @@ jobs:
         run: gh release download "$GITHUB_REF_NAME" -p '*.deb' -p '*.rpm' -D "$RUNNER_TEMP/pkgs"
       - name: Repository tree
         run: |
-          git fetch origin pkg-repo:pkg-repo 2>/dev/null || true
-          if git rev-parse --verify -q pkg-repo >/dev/null; then
-            git worktree add "$RUNNER_TEMP/site" pkg-repo
+          set -eu
+          site=$RUNNER_TEMP/site
+          # Not finding the branch and not reaching GitHub are different: a
+          # new, empty repository must never replace the published one.
+          old=$(git ls-remote origin refs/heads/pkg-repo)
+          old=${old%%[!0-9a-f]*}
+          if [ -n "$old" ]; then
+            git fetch -q --depth 1 origin "$old"
+            git worktree add -q --detach "$site" "$old"
           else
-            git worktree add --detach "$RUNNER_TEMP/site" && git -C "$RUNNER_TEMP/site" checkout --orphan pkg-repo && git -C "$RUNNER_TEMP/site" rm -rqf .
+            git worktree add -q --detach "$site"
+            git -C "$site" checkout -q --orphan pkg-repo-new
+            git -C "$site" rm -rqf .
           fi
+          echo "OLD=$old" >> "$GITHUB_ENV"
       - name: Add and sign
         env:
           PKG_GPG_FPR: ${{ secrets.PKG_GPG_FPR }}
@@ -79,12 +96,15 @@ jobs:
           sh packaging/update-repo.sh "$channel" "$RUNNER_TEMP/pkgs" "$RUNNER_TEMP/site"
       - name: Keep the tree
         run: |
+          set -eu
           cd "$RUNNER_TEMP/site"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
-          git commit -qm "Packages for $GITHUB_REF_NAME" && git push -q origin pkg-repo
+          # A commit without a parent. The lease refuses the push when another
+          # release changed the branch meanwhile: run this job again then.
+          commit=$(git commit-tree "$(git write-tree)" -m "Packages for $GITHUB_REF_NAME")
+          git push -q --force-with-lease="refs/heads/pkg-repo:$OLD" origin "$commit:refs/heads/pkg-repo"
       # Pages may only deploy from main (environment rule): publish from there.
       - name: Publish the site
         env:

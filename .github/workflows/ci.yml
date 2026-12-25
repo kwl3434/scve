@@ -20,6 +20,16 @@ jobs:
       - run: go test -count=1 ./...
       - run: GOOS=linux GOARCH=arm64 go build ./...
 
+  # Tests that fail now and then usually have a data race. This finds it at once.
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test -race -count=1 ./...
+
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -57,6 +67,11 @@ jobs:
           test "$(ls *.deb *.rpm | wc -l)" = 4
           test -z "$(ls | tr -d 'A-Za-z0-9._\n-')"
           sha256sum -c SHA256SUMS
+      - name: Package repository keeps the newest versions only
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils createrepo-c rpm >/dev/null
+          bash test/packaging/repo.sh
       - name: Install and run the .deb on the runner
         run: |
           sudo apt-get install -y "$RUNNER_TEMP"/dist/scve_*_amd64.deb
