@@ -104,6 +104,7 @@ func (q *request) sendEnrollment() error {
 	defer cancel()
 	err := q.Notifier.Send(ctx, m.target, notify.Event{Kind: notify.EnrollmentKind, Lang: m.target.Lang, Payload: m.payload})
 	if err != nil {
+		logf("cannot send the enrollment mail: %v", err)
 		if cleanup := q.transaction(context.Background(), func(tx *request) {
 			tx.exec("DELETE FROM tokens WHERE id=?", m.id)
 		}); cleanup != nil {

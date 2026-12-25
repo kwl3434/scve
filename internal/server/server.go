@@ -170,7 +170,7 @@ type request struct {
 	actor, via, role, scope, csrf, path, id string
 	uid, token                              int64
 	status                                  int
-	cookie                                  *http.Cookie
+	cookies                                 []*http.Cookie
 	rematch, queued                         bool
 	afterCommit                             func()
 	importRequired                          []string
@@ -218,19 +218,21 @@ func (s *Server) transaction(ctx context.Context, fn func(*request)) (err error)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
+		logf("cannot open the database: %v", err)
 		return err
 	}
 	defer tx.Rollback()
+	q := &request{Server: s, tx: tx, now: s.Now().UTC(), status: 200}
 	defer func() {
 		if v := recover(); v != nil {
 			if f, ok := v.(failure); ok {
 				err = f
-			} else {
-				err = errors.New("transaction failed")
+				return
 			}
+			logf("%s: %v (%s)", q.about(), v, panicPlace())
+			err = errInternal
 		}
 	}()
-	q := &request{Server: s, tx: tx, now: s.Now().UTC(), status: 200}
 	fn(q)
 	if len(q.newUrgent) != 0 {
 		q.queueOwnerMail()
@@ -238,7 +240,9 @@ func (s *Server) transaction(ctx context.Context, fn func(*request)) (err error)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err = tx.Commit(); err == nil {
+	if err = tx.Commit(); err != nil {
+		logf("%s: cannot save: %v", q.about(), err)
+	} else {
 		if q.afterCommit != nil {
 			q.afterCommit()
 		}
@@ -416,8 +420,8 @@ func (s *Server) Handler() http.Handler {
 			apiError(w, statusCode(err))
 			return
 		}
-		if req.cookie != nil {
-			http.SetCookie(w, req.cookie)
+		for _, c := range req.cookies {
+			http.SetCookie(w, c)
 		}
 		if b, ok := result.([]byte); ok {
 			h.Set("Content-Type", "text/csv; charset=utf-8")

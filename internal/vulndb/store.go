@@ -387,11 +387,21 @@ func (s Store) write(names map[string][]string, optional []string, fill func(*st
 // Import reads the data of the ecosystems from an archive or a folder. The
 // optional ones among them may have no records.
 func (s Store) Import(path string, ecosystems []string, optional ...string) error {
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	return s.ImportFile(src, ecosystems, optional...)
+}
+
+// ImportFile is Import for a file or folder that is open already.
+func (s Store) ImportFile(f *os.File, ecosystems []string, optional ...string) error {
 	names, err := buckets(ecosystems)
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(path)
+	st, err := f.Stat()
 	if err != nil {
 		return err
 	}
@@ -400,11 +410,6 @@ func (s Store) Import(path string, ecosystems []string, optional ...string) erro
 			return name == "kev.json" || name == "epss.csv" || names[name] != nil
 		}
 		if !st.IsDir() {
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
 			z, err := t.budget.open(f)
 			if err != nil {
 				return err
@@ -427,7 +432,7 @@ func (s Store) Import(path string, ecosystems []string, optional ...string) erro
 				return t.put(n, r)
 			})
 		}
-		src, err := os.OpenRoot(path)
+		src, err := os.OpenRoot(f.Name())
 		if err != nil {
 			return err
 		}

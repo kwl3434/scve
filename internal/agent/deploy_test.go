@@ -753,6 +753,23 @@ func TestDeploymentRefused(t *testing.T) {
 			g.allowDeploy(false)
 			return g.deploy(nil)
 		}, ""},
+		{"image of another repository", func(g *gatewayHost) string {
+			return g.deploy(func(d *jobsig.Deploy) { d.Image = "docker.io/evil/web:2" })
+		}, "deploy.reason.image-source"},
+		{"similar name", func(g *gatewayHost) string {
+			return g.deploy(func(d *jobsig.Deploy) { d.Image = "corp/web-evil:2" })
+		}, "deploy.reason.image-source"},
+		{"same path in another registry", func(g *gatewayHost) string {
+			return g.deploy(func(d *jobsig.Deploy) { d.Image = "evil.example/corp/web:2" })
+		}, "deploy.reason.image-source"},
+		{"image of another repository as a repair", func(g *gatewayHost) string {
+			g.web.ready = func(string) bool { return false }
+			return g.deploy(func(d *jobsig.Deploy) { d.Image, d.Repair = "evil/web:2", true })
+		}, "deploy.reason.image-source"},
+		// A manager in the wrong hands invents the image in use.
+		{"another repository, with a false image in use", func(g *gatewayHost) string {
+			return g.deploy(func(d *jobsig.Deploy) { d.Expected, d.Image = "evil/web:1", "evil/web:2" })
+		}, kube.ReasonExpected},
 		{"forbidden during the claim", func(g *gatewayHost) string {
 			g.m.onClaim = func(string) { g.allowDeploy(false) }
 			return g.deploy(nil)
@@ -775,6 +792,36 @@ func TestDeploymentRefused(t *testing.T) {
 				t.Errorf("%d patch jobs ran", n)
 			}
 		})
+	}
+}
+
+func TestDeployImageFromAllowedSource(t *testing.T) {
+	g := newGateway(t)
+	if err := agent.SetAllowDeploy(g.path(), true, "Registry.Corp:5000/shop/"); err != nil {
+		t.Fatal(err)
+	}
+	refused := g.deploy(func(d *jobsig.Deploy) { d.Image = "registry.corp:5000/shopping/web:2" })
+	g.run(g.reported(refused, 1))
+	if r := g.ends(refused, kube.StateRefused, "deploy.reason.image-source"); !slices.Equal(r.Params, []string{"registry.corp:5000/shopping/web"}) {
+		t.Errorf("params %q", r.Params)
+	}
+	moved := g.deploy(func(d *jobsig.Deploy) { d.Image = "registry.corp:5000/shop/web:2" })
+	g.run(g.reported(moved, 1))
+	tx := g.ends(moved, kube.StateDone, "").Tx
+	// The way back needs no permission: the image comes from the journal.
+	if err := agent.SetAllowDeploy(g.path(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.SetAllowDeploy(g.path(), true); err != nil {
+		t.Fatal(err)
+	}
+	back := g.deploy(func(d *jobsig.Deploy) {
+		d.Action, d.Tx, d.Expected, d.Image, d.Soak = "undo", tx, "registry.corp:5000/shop/web:2", "", "0s"
+	})
+	g.run(g.reported(back, 1))
+	g.ends(back, kube.StateRolledBack, "")
+	if got := g.web.patched(); len(got) != 2 || got[0] != "registry.corp:5000/shop/web:2" {
+		t.Errorf("patches %q", got)
 	}
 }
 
@@ -1250,6 +1297,36 @@ func TestGatewaySettings(t *testing.T) {
 		if got, err := agent.Load(path); err != nil || got.AllowDeploy != on || got.Kubeconfig != c.Kubeconfig || got.KubeContext != "prod" || got.Token != c.Token {
 			t.Errorf("allow-deploy %v: %+v, %v", on, got, err)
 		}
+	}
+	sources := func() string {
+		c, err := agent.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.ImageSources
+	}
+	for _, step := range []struct {
+		on   bool
+		add  []string
+		want string
+	}{
+		{true, []string{"registry.corp", "docker.io/library/nginx"}, "registry.corp docker.io/library/nginx"},
+		{true, nil, "registry.corp docker.io/library/nginx"},
+		{true, []string{"localhost:5000/a", "registry.corp/"}, "registry.corp docker.io/library/nginx localhost:5000/a"},
+		{false, nil, ""},
+		{true, nil, ""},
+	} {
+		if err := agent.SetAllowDeploy(path, step.on, step.add...); err != nil || sources() != step.want {
+			t.Errorf("allow-deploy %v %q: %q, %v; want %q", step.on, step.add, sources(), err, step.want)
+		}
+	}
+	for _, bad := range []string{"", "corp", "nginx:1.27", "corp/web", "registry.corp/web:1", "registry.corp/web@sha256:" + strings.Repeat("a", 64), "registry.corp/a b", "https://registry.corp", "registry.corp//a", "*.corp", "/"} {
+		if err := agent.SetAllowDeploy(path, true, "good.corp", bad); !errors.Is(err, agent.ErrImageSource) || sources() != "" {
+			t.Errorf("source %q: %v, saved %q", bad, err, sources())
+		}
+	}
+	if err := agent.SetAllowDeploy(path, false); err != nil {
+		t.Fatal(err)
 	}
 	if m := read(); m["kubeconfig"] != c.Kubeconfig || m["kube_context"] != "prod" {
 		t.Errorf("saved as %v", m)

@@ -55,6 +55,24 @@ func Repository(image string) string {
 	return "docker.io/" + repo
 }
 
+// ParseImageSource reads REGISTRY or REGISTRY/PATH, such as registry.corp:5000
+// or docker.io/library/nginx. The registry is required: without it a name like
+// "corp" could mean a registry or an account on Docker Hub.
+func ParseImageSource(s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSuffix(s, "/"))
+	first, _, _ := strings.Cut(s, "/")
+	probe := s + "/x"
+	ok := (first == "localhost" || strings.ContainsAny(first, ".:")) && ValidImage(probe) && repository(probe) == probe
+	return s, ok
+}
+
+// FromSource reports whether an image belongs to a source of ParseImageSource:
+// that repository itself or everything below it.
+func FromSource(image, source string) bool {
+	repo := strings.ToLower(Repository(image))
+	return source != "" && (repo == source || strings.HasPrefix(repo, source+"/"))
+}
+
 func NormalizeImage(image string) string {
 	suffix := image[len(repository(image)):]
 	if suffix == "" {

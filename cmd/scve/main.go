@@ -155,14 +155,30 @@ func run(args []string) int {
 			o.ecosystems = append(o.ecosystems, library.Ecosystems...)
 		}
 		if command == "db import" {
-			if store.Import(source, o.ecosystems) != nil {
+			// Open it first: the owner of the data may not read the folder
+			// where the administrator put the file.
+			src, err := os.Open(source)
+			if err == nil {
+				err = actAsOwner(o.data)
+			}
+			if err == nil {
+				err = store.ImportFile(src, o.ecosystems)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
 				failure = "importError"
 			}
 			break
 		}
+		if err := actAsOwner(o.data); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			failure = "updateError"
+			break
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		if store.Update(ctx, &http.Client{Timeout: 15 * time.Minute}, o.ecosystems) != nil {
+		if err := store.Update(ctx, &http.Client{Timeout: 15 * time.Minute}, o.ecosystems); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			failure = "updateError"
 		}
 	case "db status":

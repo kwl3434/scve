@@ -586,6 +586,27 @@ scve serve --listen :8443 --data /var/lib/scve-server \
 scve db update --data /var/lib/scve-server/vulndb --ecosystem Ubuntu:24.04:LTS --ecosystem AlmaLinux:9
 ```
 
+### サービスとして実行する
+
+Linux パッケージには `scve-server.service` が含まれています。管理サーバーをほかの権限を持たないユーザー `scve-server` で実行し、`/var/lib/scve-server` を除くシステム全体を systemd が読み取り専用にします。
+
+```sh
+sudo scve serve init-admin --data /var/lib/scve-server
+sudo systemctl enable --now scve-server
+```
+
+- **v0.9.0-beta.3 以前からアップグレードする場合:** 以前の管理サーバーは root で動作しており、再起動するまでは root のままです。アップグレード後に一度再起動してください: `sudo systemctl restart scve-server`。既存データの所有者は systemd が `scve-server` に変更します。
+- **root で実行したコマンド**（例: `sudo scve db update --data /var/lib/scve-server/vulndb`）は、データフォルダーの所有者の権限で続行されます。そのため、管理サーバーは引き続きファイルを読み取れます。
+- **独自の TLS 鍵**は、サービスから読み取れる必要があります: `sudo chgrp scve-server /etc/scve/server.key && sudo chmod 0640 /etc/scve/server.key`。鍵は起動時に読み込みます。
+- **その他のオプション**は `sudo systemctl edit scve-server` に記述します。データフォルダーを変える場合は、そこに `ReadWritePaths=` も記述し、フォルダーの所有者を `scve-server` にしてください。
+- **エラーの確認:** `journalctl -u scve-server` に、予期しないエラーの理由が、リクエストとプログラム内の位置とともに記録されます。通知を送れなかった理由も記録されます。パスワード、トークン、Webhook のアドレスは記録しません。
+
+### ログインの制限
+
+同じ名前でパスワードを 5 回間違えると、15 分間その名前でログインできなくなります。ただし、制限されるのは同じアドレスからだけです。そのため、ほかの人がパスワードを何度試しても、管理者はログインできます。過去 180 日以内にログインしたことのあるブラウザーは、回数を別に数えます。全員のアドレスが同じになるプロキシの内側でもログインできるようにするためです。この場合も正しいパスワードが必要で、パスワードを変更すると、もう一度ログインするまでこの扱いはなくなります。
+
+これとは別に、15 分間に間違えられる回数は、1 つのアドレスにつき 30 回、1 つの名前につき 50 回までです。
+
 ### エージェントの登録と実行
 
 1. 管理者アカウントで Web 管理画面（`https://<サーバー>:8443`）にログインします。
@@ -908,6 +929,8 @@ Linux と同じ計画、段階的な展開、メンテナンス時間、緊急�
 sudo scve agent kubernetes --kubeconfig /etc/scve/kubeconfig --context prod
 # 管理サーバーがこのホストを通じてイメージを変更することを許可
 sudo scve agent allow-deploy on
+# 別のレジストリやリポジトリのイメージも許可
+sudo scve agent allow-deploy on --image-from registry.corp/shop
 
 # 無効に戻す
 sudo scve agent allow-deploy off
@@ -915,6 +938,7 @@ sudo scve agent kubernetes off
 ```
 
 - **kubeconfig ファイル**は root が所有し、ファイルとディレクトリに書き込めるのは root だけでなければなりません。アカウントには必要な権限だけを与えてください。Deployment、StatefulSet、DaemonSet、Pod の `get` と `list`、3 種類のワークロードの `patch`、StatefulSet をデプロイする場合は Pod の `delete` が必要です。
+- **イメージの取得元:** `--image-from` がない場合、デプロイできるのは、コンテナがすでに使っているリポジトリのイメージだけです。この検査はゲートウェイ自身が行うため、管理サーバーが攻撃者の手に渡っても、無関係なイメージをクラスターに入れることはできません。レジストリ、またはその中のパスを、タグを付けずに指定してください: `registry.corp:5000`、`registry.corp/shop`、`docker.io/library/nginx`。その下のパスもすべて許可されます。オプションは繰り返し指定でき、後から実行すると一覧に追加されます。`allow-deploy off` で一覧は消えます。以前のイメージに戻す操作は常に許可されます。
 - **再登録**や、kubeconfig またはコンテキストの変更を行うと、デプロイは無効になり、もう一度許可が必要です。
 - **ホストの外に送る情報:** 名前、イメージ、Pod の数、状態だけです。環境変数、シークレット、アノテーションは送りません。
 
@@ -974,6 +998,8 @@ sudo scve agent kubernetes off
 - **`scve fix` が未完了トランザクションにより拒否される:** `scve tx list` で中断した処理を確認し、`sudo scve rollback <TX-ID>`（または `sudo scve rollback --last`）で先に復旧してください。
 - **自己署名証明書の管理サーバーへ `scve agent enroll` できない:** `scve serve` 起動時に表示された SHA-256 指紋を `--fingerprint <SHA256>` で指定してください。
 - **登録したサーバーが管理画面に表示されない:** 新しい管理サーバーには脆弱性データがなく、まだサーバーを検査できません。各画面の上部に **脆弱性データを待っているサーバー** と表示されたら、**インターネットから更新** を押してください。閉域網では **アーカイブを取込** を使います。データが届くと約1分以内にサーバーが表示されます。表示がない場合は、対象サーバーの `journalctl -u scve-agent` で報告が届かない理由を確認してください。
+- **設定の変更後に `scve-server` が起動しない:** `journalctl -u scve-server -n 20` に理由が表示されます。証明書や鍵に `permission denied` と出る場合は、ユーザー `scve-server` がそのファイルを読み取れません。[サービスとして実行する](#サービスとして実行する)を参照してください。
+- **イメージの取得元のためにデプロイが拒否される:** ゲートウェイで `sudo scve agent allow-deploy on --image-from レジストリ/パス` を実行して許可してください。
 - **`scve serve` が `signing.key` の権限エラーで起動しない:** サーバーのデータディレクトリで `chmod 0600 signing.key` を実行し、署名鍵のパーミッションを制限してください。
 
 ---

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,9 +15,13 @@ import (
 var (
 	ErrKubeconfig = errors.New("invalid or unsafe kubeconfig")
 	ErrWorkloads  = errors.New("cannot read Kubernetes workloads")
+	// ErrImageSource is a source without a registry, or with a tag.
+	ErrImageSource = errors.New("invalid image source")
 )
 
-func SetAllowDeploy(path string, on bool) error {
+// SetAllowDeploy changes the switch. On adds image sources to those allowed
+// before, off forgets them all.
+func SetAllowDeploy(path string, on bool, sources ...string) error {
 	c, err := Load(path)
 	if err != nil {
 		return err
@@ -24,8 +29,29 @@ func SetAllowDeploy(path string, on bool) error {
 	if on && c.Kubeconfig == "" {
 		return ErrKubeconfig
 	}
-	c.AllowDeploy = on
+	var list []string
+	if on {
+		list = strings.Fields(c.ImageSources)
+	}
+	for _, s := range sources {
+		source, ok := kube.ParseImageSource(s)
+		if !ok {
+			return ErrImageSource
+		}
+		if !slices.Contains(list, source) {
+			list = append(list, source)
+		}
+	}
+	c.AllowDeploy, c.ImageSources = on, strings.Join(list, " ")
 	return Save(path, c)
+}
+
+// allowsImage limits what a manager in the wrong hands can start in the
+// cluster. The engine changes nothing unless the workload really uses
+// expected, so the manager cannot invent the repository in use.
+func (c Config) allowsImage(image, expected string) bool {
+	return image == "" || kube.Repository(image) == kube.Repository(expected) ||
+		slices.ContainsFunc(strings.Fields(c.ImageSources), func(s string) bool { return kube.FromSource(image, s) })
 }
 
 func SetKubernetes(path, file, name string) error {
@@ -47,7 +73,7 @@ func ConfigureKubernetes(ctx context.Context, path, file, name string) (int, err
 				return 0, err
 			}
 		}
-		c.Kubeconfig, c.KubeContext, c.AllowDeploy = "", "", false
+		c.Kubeconfig, c.KubeContext, c.AllowDeploy, c.ImageSources = "", "", false, ""
 		return 0, Save(path, c)
 	}
 	file, err = checkKubeconfig(file)
@@ -67,7 +93,7 @@ func ConfigureKubernetes(ctx context.Context, path, file, name string) (int, err
 		return 0, ErrWorkloads
 	}
 	if c.Kubeconfig != file || c.KubeContext != name {
-		c.AllowDeploy = false
+		c.AllowDeploy, c.ImageSources = false, ""
 	}
 	c.Kubeconfig, c.KubeContext = file, name
 	return len(list), Save(path, c)

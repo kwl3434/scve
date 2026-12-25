@@ -586,6 +586,27 @@ scve serve --listen :8443 --data /var/lib/scve-server \
 scve db update --data /var/lib/scve-server/vulndb --ecosystem Ubuntu:24.04:LTS --ecosystem AlmaLinux:9
 ```
 
+### 서비스로 실행하기
+
+Linux 패키지에는 `scve-server.service`가 들어 있습니다. 관리 서버를 다른 권한이 없는 `scve-server` 사용자로 실행하며, systemd가 `/var/lib/scve-server`를 뺀 시스템 전체를 읽기 전용으로 막습니다.
+
+```sh
+sudo scve serve init-admin --data /var/lib/scve-server
+sudo systemctl enable --now scve-server
+```
+
+- **v0.9.0-beta.3 이하에서 업그레이드할 때:** 예전에는 관리 서버가 root로 실행됐고, 다시 시작하기 전까지는 계속 root로 돕니다. 업그레이드한 뒤 한 번 다시 시작하세요: `sudo systemctl restart scve-server`. 기존 데이터의 소유자는 systemd가 `scve-server`로 바꿉니다.
+- **root로 친 명령**(예: `sudo scve db update --data /var/lib/scve-server/vulndb`)은 데이터 폴더 소유자의 권한으로 이어서 실행됩니다. 그래서 관리 서버가 그 파일을 계속 읽을 수 있습니다.
+- **직접 준비한 TLS 키**는 서비스가 읽을 수 있어야 합니다: `sudo chgrp scve-server /etc/scve/server.key && sudo chmod 0640 /etc/scve/server.key`. 키는 시작할 때 읽습니다.
+- **다른 옵션**은 `sudo systemctl edit scve-server`에 적으세요. 데이터 폴더를 바꾸면 거기에 `ReadWritePaths=`도 적고, 폴더 소유자를 `scve-server`로 맞춰야 합니다.
+- **오류 확인:** `journalctl -u scve-server`에 예상하지 못한 오류의 이유가 요청과 프로그램 위치와 함께 남습니다. 알림을 보내지 못한 이유도 남습니다. 비밀번호, 토큰, 웹훅 주소는 기록하지 않습니다.
+
+### 로그인 제한
+
+한 이름으로 비밀번호를 5번 틀리면 15분 동안 그 이름으로 로그인할 수 없습니다. 단, 같은 주소에서만 막힙니다. 그래서 다른 사람이 비밀번호를 마구 넣어도 관리자는 로그인할 수 있습니다. 최근 180일 안에 로그인한 적이 있는 브라우저는 횟수를 따로 셉니다. 모든 사용자의 주소가 같아지는 프록시 뒤에서도 로그인할 수 있게 하기 위해서입니다. 이때도 맞는 비밀번호가 필요하며, 비밀번호를 바꾸면 다시 로그인해야 이 상태가 됩니다.
+
+이와 별도로 15분 동안 주소 하나에서 30번, 이름 하나에 50번까지만 틀릴 수 있습니다.
+
 ### 에이전트 등록과 실행
 
 1. 웹 관리 화면(`https://<서버>:8443`)에 관리자로 로그인합니다.
@@ -908,6 +929,8 @@ sudo scve agent allow-patch off
 sudo scve agent kubernetes --kubeconfig /etc/scve/kubeconfig --context prod
 # 관리 서버가 이 호스트를 통해 이미지를 바꿀 수 있게 하기
 sudo scve agent allow-deploy on
+# 다른 레지스트리나 저장소의 이미지도 허용하기
+sudo scve agent allow-deploy on --image-from registry.corp/shop
 
 # 다시 끄기
 sudo scve agent allow-deploy off
@@ -915,6 +938,7 @@ sudo scve agent kubernetes off
 ```
 
 - **kubeconfig 파일**은 root 소유여야 하고, 파일과 폴더에 root만 쓸 수 있어야 합니다. 계정에는 필요한 권한만 주세요. Deployment, StatefulSet, DaemonSet, Pod의 `get`과 `list`, 워크로드 세 종류의 `patch`, StatefulSet을 배포한다면 Pod의 `delete`가 필요합니다.
+- **이미지를 받을 수 있는 곳:** `--image-from`이 없으면 컨테이너가 이미 쓰는 저장소의 이미지만 배포할 수 있습니다. 이 검사는 게이트웨이가 직접 하므로, 관리 서버가 공격자에게 넘어가도 엉뚱한 이미지를 클러스터에 넣을 수 없습니다. 태그 없이 레지스트리나 그 안의 경로를 적으세요: `registry.corp:5000`, `registry.corp/shop`, `docker.io/library/nginx`. 그 아래 경로도 모두 허용됩니다. 옵션은 여러 번 쓸 수 있고, 나중에 다시 실행하면 목록에 추가됩니다. `allow-deploy off`를 실행하면 목록이 지워집니다. 이전 이미지로 되돌리기는 항상 할 수 있습니다.
 - **다시 등록하거나** kubeconfig나 컨텍스트를 바꾸면 배포가 꺼지며, 다시 허용해야 합니다.
 - **호스트 밖으로 보내는 정보:** 이름, 이미지, 파드 수, 상태뿐입니다. 환경 변수, 시크릿, 애너테이션은 보내지 않습니다.
 
@@ -974,6 +998,8 @@ sudo scve agent kubernetes off
 - **`scve fix`가 끝나지 않은 작업 때문에 거절됨:** `scve tx list`로 중단된 작업을 확인한 뒤 `sudo scve rollback <작업ID>`(또는 `sudo scve rollback --last`)로 복구를 먼저 마무리하세요.
 - **자체 서명 인증서를 쓰는 관리 서버에 `scve agent enroll`이 실패함:** `scve serve` 시작 시 출력된 SHA-256 지문을 `--fingerprint <SHA256>` 옵션으로 전달하세요.
 - **등록한 서버가 관리 화면에 나타나지 않음:** 새 관리 서버에는 취약점 데이터가 없어 아직 서버를 검사할 수 없습니다. 모든 화면 위쪽에 **취약점 데이터를 기다리는 서버** 안내가 나오면 **인터넷에서 갱신**을 누르세요. 폐쇄망에서는 **데이터 파일 반입**을 쓰세요. 데이터를 받으면 1분쯤 안에 서버가 나타납니다. 안내가 없으면 대상 서버에서 `journalctl -u scve-agent`로 보고가 전달되지 않은 이유를 확인하세요.
+- **설정을 바꾼 뒤 `scve-server`가 시작되지 않음:** `journalctl -u scve-server -n 20`에 이유가 나옵니다. 인증서나 키에 `permission denied`가 나오면 `scve-server` 사용자가 그 파일을 읽지 못하는 것입니다. [서비스로 실행하기](#서비스로-실행하기)를 보세요.
+- **이미지 출처 때문에 배포가 거부됨:** 게이트웨이에서 `sudo scve agent allow-deploy on --image-from 레지스트리/경로`로 허용하세요.
 - **`scve serve`가 `signing.key` 권한 오류로 시작되지 않음:** 서버 데이터 디렉터리에서 `chmod 0600 signing.key`로 서명 키 권한을 제한하세요.
 
 ---

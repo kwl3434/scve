@@ -119,7 +119,8 @@ func (s *Server) updateFeeds() {
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Minute)
 	defer cancel()
 	result := "complete"
-	if s.feeds.Update(ctx, &http.Client{Timeout: 15 * time.Minute}, ecosystems, optional...) != nil {
+	if err := s.feeds.Update(ctx, &http.Client{Timeout: 15 * time.Minute}, ecosystems, optional...); err != nil {
+		logf("cannot update the vulnerability data: %v", err)
 		result = "failed"
 	}
 	s.transaction(s.ctx, func(q *request) {
@@ -211,6 +212,9 @@ func (s *Server) deliver() {
 			ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 			deliveryErr := s.Notifier.Send(ctx, target, event)
 			cancel()
+			if deliveryErr != nil && s.ctx.Err() == nil {
+				logf("notification %s (%s, %s) is tried again later: %v", id, target.Kind, event.Kind, deliveryErr)
+			}
 			if s.transaction(s.ctx, func(q *request) {
 				if deliveryErr == nil {
 					q.exec("DELETE FROM deliveries WHERE id=?", id)

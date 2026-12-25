@@ -33,7 +33,7 @@ paths:
           description: "Sign in and receive a Secure HttpOnly session cookie and CSRF token"
           headers:
             Set-Cookie:
-              description: __Host-scve session, Secure, HttpOnly, SameSite=Strict, Path=/
+              description: "__Host-scve session and __Host-scve-browser, which marks a browser that signed in before. Both are Secure, HttpOnly, SameSite=Strict, Path=/"
               schema: {type: string}
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}
         default: {"$ref": "#/components/responses/Error"}

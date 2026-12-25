@@ -36,6 +36,10 @@ type Config struct {
 	Kubeconfig   string `json:"kubeconfig,omitempty"`
 	KubeContext  string `json:"kube_context,omitempty"`
 	AllowDeploy  bool   `json:"allow_deploy,omitempty"`
+	// ImageSources are the registries and repositories, separated by spaces,
+	// from which the manager may deploy images besides the repository that a
+	// container uses already.
+	ImageSources string `json:"image_sources,omitempty"`
 }
 
 // PublicKey decodes the pinned server key; ok is false without a valid key.

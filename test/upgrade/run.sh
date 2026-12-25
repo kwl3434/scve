@@ -5,6 +5,7 @@
 #
 # Checks: both services keep their PID and run the new version, no request to
 # the manager fails meanwhile, a sign-in survives, the agent keeps reporting.
+# After a restart the manager runs as its own user and still has its data.
 set -euo pipefail
 old=$1 new=$2 port=${PORT:-8443}
 url=https://127.0.0.1:$port drop=/etc/systemd/system/scve-server.service.d
@@ -19,6 +20,7 @@ finish() {
   systemctl disable --now scve-agent scve-server >/dev/null 2>&1 || true
   if command -v apt-get >/dev/null; then dpkg -P scve; else rpm -e scve; fi >/dev/null 2>&1 || true
   rm -rf "$tmp" "$drop" /var/lib/scve-server /var/lib/scve /etc/scve
+  userdel scve-server 2>/dev/null || true
   exit $rc
 }
 trap finish EXIT
@@ -93,4 +95,16 @@ cat "$tmp"/requests.* | awk '{n++; if ($1 != "200") {bad++; print "failed:", $0}
   END {printf "%d requests, %d failed, slowest %.2f s\n", n, bad, max; exit bad > 0 || n < 50}'
 curl -ksf -b "$tmp/jar" "$url/api/v1/me" -o /dev/null
 echo "still signed in"
+
+owned() { [[ -z $(find /var/lib/scve-server ! -user scve-server) ]] || { find /var/lib/scve-server ! -user scve-server -ls; return 1; }; }
+systemctl restart scve-server
+for _ in $(seq 60); do curl -ksf "$url/" -o /dev/null && break; sleep 1; done
+[[ $(stat -c %U "/proc/$(pid scve-server)") == scve-server ]]
+owned
+curl -ksf -b "$tmp/jar" "$url/api/v1/me" -o /dev/null
+# A command of root must not leave files that the manager cannot read.
+/usr/bin/scve db update --data /var/lib/scve-server/vulndb --ecosystem "$eco" >/dev/null
+owned
+curl -ksf -b "$tmp/jar" "$url/api/v1/hosts" | grep -q '"agent_version":"[^"]'
+echo "after a restart: user scve-server, same data, still signed in"
 echo "UPGRADE TEST PASSED"
