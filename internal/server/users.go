@@ -15,6 +15,8 @@ func (q *request) user() any {
 		Language string  `json:"language"`
 		Disabled bool    `json:"disabled"`
 		Teams    []int64 `json:"team_ids"`
+		// Only false, for somebody who lost the phone and the recovery codes.
+		TwoFactor *bool `json:"two_factor"`
 	}
 	id := number(q.id)
 	var hash, previousName, previousRole string
@@ -38,6 +40,15 @@ func (q *request) user() any {
 	}
 	if q.one("SELECT id FROM users WHERE name=? AND id<>?", b.Name, id) != nil {
 		fail(409)
+	}
+	if b.TwoFactor != nil {
+		if *b.TwoFactor || id == 0 {
+			fail(400)
+		}
+		if id == q.uid { // needs the own password and code: me/two-factor/off
+			fail(403)
+		}
+		q.clearTwoFactor(id)
 	}
 	if b.Password != "" {
 		if !strongPassword(b.Name, b.Password) {

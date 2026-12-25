@@ -570,8 +570,8 @@ func (q *request) route() any {
 	if q.path == "session" && method == "DELETE" && q.via == "ui" {
 		return q.logout()
 	}
-	if q.path == "me/password" && method == "POST" && q.via == "ui" {
-		return q.changePassword()
+	if path, ok := strings.CutPrefix(q.path, "me/"); ok && q.via == "ui" {
+		return q.account(path)
 	}
 	if method != "GET" && (q.role == "auditor" || q.scope == "read") {
 		fail(403)
@@ -642,8 +642,8 @@ func (q *request) route() any {
 		if method == "GET" && !has {
 			switch base {
 			case "me":
-				u := q.one("SELECT name,language FROM users WHERE id=?", q.uid)
-				return object{"id": q.uid, "name": u["name"], "role": q.role, "csrf_token": q.csrf, "language": u["language"]}
+				u := q.one("SELECT name,language,totp_secret FROM users WHERE id=?", q.uid)
+				return object{"id": q.uid, "name": u["name"], "role": q.role, "csrf_token": q.csrf, "language": u["language"], "two_factor": u["totp_secret"] != ""}
 			case "audit":
 				if q.role == "remediator" {
 					fail(403)

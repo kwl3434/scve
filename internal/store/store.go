@@ -255,6 +255,9 @@ END;
 CREATE TRIGGER deployment_lost BEFORE DELETE ON hosts BEGIN
  UPDATE deployments SET state='lost' WHERE host_id=OLD.id AND state IN ('sent','running');
 END;`,
+	`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE recovery_codes(user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,hash TEXT NOT NULL,PRIMARY KEY(user_id,hash));`,
 }
 
 func Open(dir string) (*sql.DB, error) {

@@ -14,6 +14,14 @@ export interface Session {
   name: string;
   role: string;
   language: string;
+  two_factor?: boolean;
+}
+
+/** What an authenticator app needs. The picture has rows of 0 and 1. */
+export interface TwoFactorSetup {
+  secret: string;
+  uri: string;
+  qr: string[];
 }
 
 export interface Finding {
@@ -170,6 +178,7 @@ export interface User {
   language: '' | Lang;
   team_ids: number[];
   disabled: boolean;
+  two_factor?: boolean;
 }
 
 export interface Team {

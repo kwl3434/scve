@@ -33,8 +33,18 @@ func strongPassword(name, password string) bool {
 
 // checkPassword counts mistakes like a sign-in does and ends the request with
 // the given status after a wrong password, or with 429 after too many.
-func (q *request) checkPassword(name, password string, u row, wrong int) {
+func (q *request) checkPassword(name, password string, u row, wrong int) []counter {
 	counters := q.counters(name, u)
+	q.checkLimits(counters)
+	if !auth.Verify(password, u["password_hash"]) || u["disabled"] != "0" {
+		q.countMistake(counters)
+		fail(wrong)
+	}
+	q.onCommit(func() { delete(q.attempts, counters[0].key) })
+	return counters
+}
+
+func (q *request) checkLimits(counters []counter) {
 	for _, c := range counters {
 		l := q.attempts[c.key]
 		if !q.now.Before(l.until) {
@@ -43,16 +53,23 @@ func (q *request) checkPassword(name, password string, u row, wrong int) {
 			fail(429)
 		}
 	}
-	if !auth.Verify(password, u["password_hash"]) || u["disabled"] != "0" {
-		for _, c := range counters {
-			l := q.attempts[c.key]
-			l.n++
-			l.until = q.now.Add(lockTime)
-			q.attempts[c.key] = l
-		}
-		fail(wrong)
+}
+
+func (q *request) countMistake(counters []counter) {
+	for _, c := range counters {
+		l := q.attempts[c.key]
+		l.n++
+		l.until = q.now.Add(lockTime)
+		q.attempts[c.key] = l
 	}
-	q.onCommit(func() { delete(q.attempts, counters[0].key) })
+}
+
+// confirmPassword asks a signed-in person for the password again.
+func (q *request) confirmPassword(u row, password string) []counter {
+	q.errorCode = "wrong_password"
+	counters := q.checkPassword(u["name"], password, u, 403)
+	q.errorCode = ""
+	return counters
 }
 
 // changePassword is POST /me/password, for the signed-in person only. All
@@ -65,9 +82,7 @@ func (q *request) changePassword() any {
 	}
 	q.decode(&b)
 	u := q.one("SELECT * FROM users WHERE id=?", q.uid)
-	q.errorCode = "wrong_password"
-	q.checkPassword(u["name"], b.Current, u, 403)
-	q.errorCode = ""
+	q.confirmPassword(u, b.Current)
 	if b.New == b.Current || !strongPassword(u["name"], b.New) {
 		q.errorCode = "weak_password"
 		fail(400)
@@ -79,9 +94,9 @@ func (q *request) changePassword() any {
 }
 
 // ResetPassword is for the person who runs the host of the manager, when
-// nobody can sign in any more. It also works while the manager runs, and it
-// enables the account again. A sign-in is bound to the password it was made
-// with, so all sign-ins of the account end.
+// nobody can sign in any more. It also works while the manager runs. It enables
+// the account again and turns two-factor sign-in off, because the phone may be
+// lost too. All sign-ins of the account end, see accountState.
 func ResetPassword(dir, name, password string) error {
 	s, err := open(Config{DataDir: dir})
 	if err != nil {
@@ -99,6 +114,7 @@ func ResetPassword(dir, name, password string) error {
 		}
 		q.exec("UPDATE users SET password_hash=?,disabled=0 WHERE id=?", auth.Password(password), u["id"])
 		q.exec("DELETE FROM tokens WHERE created_by=? AND kind!='agent'", u["id"])
+		q.clearTwoFactor(number(u["id"]))
 		q.audit("system", "api", "reset-password", "users/"+u["id"])
 	})
 	if err == nil && !found {

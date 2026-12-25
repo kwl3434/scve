@@ -11,7 +11,7 @@ func TestSessionsPassToNewVersion(t *testing.T) {
 		t.Skip("Linux only")
 	}
 	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	old := &Server{Config: Config{DataDir: t.TempDir()}, sessions: map[string]session{"h": {7, "c", until, "p"}}}
+	old := &Server{Config: Config{DataDir: t.TempDir()}, sessions: map[string]session{"h": {uid: 7, csrf: "c", expires: until, account: "p"}}}
 	f, err := old.SaveSessions()
 	if err != nil {
 		t.Fatal(err)
@@ -21,7 +21,7 @@ func TestSessionsPassToNewVersion(t *testing.T) {
 	if err := s.LoadSessions(f); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.sessions["h"]; got != (session{7, "c", until, "p"}) {
+	if got := s.sessions["h"]; got != (session{uid: 7, csrf: "c", expires: until, account: "p"}) {
 		t.Fatal(got)
 	}
 }

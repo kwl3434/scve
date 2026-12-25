@@ -103,6 +103,18 @@ export function rank(p: string): number {
   return PRIORITY_RANK[p as Priority] ?? 0;
 }
 
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Clipboard blocked: the value stays selectable on screen.
+  }
+  return false;
+}
+
 export function errorText(err: unknown, t: T): string {
   if (err instanceof ApiError) {
     switch (err.message) {
@@ -111,6 +123,8 @@ export function errorText(err: unknown, t: T): string {
       case 'public_url_required': return t('publicUrlRequired');
       case 'certificate_required': return t('certificateRequired');
       case 'weak_password': return t('passwordWeak');
+      case 'code_required':
+      case 'wrong_code': return t('twoFactorWrongCode');
       case 'email_failed': return t('enrollEmailFailed');
     }
     const key = (err.status === 409 && own(DEPLOY_ERROR_KEYS, err.message)) || ERROR_KEYS[err.status];

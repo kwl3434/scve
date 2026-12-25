@@ -4,6 +4,7 @@ import { useSession, useToast } from '../context';
 import { errorText } from '../format';
 import { useI18n } from '../i18n';
 import type { Session } from '../types';
+import { TwoFactorDialog } from './TwoFactor';
 import { FormError, Modal } from './ui';
 
 /** What the signed-in person can change about the own account. */
@@ -17,6 +18,7 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
   const [repeat, setRepeat] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [twoFactor, setTwoFactor] = useState(false);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -62,6 +64,8 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
     </div>
   );
 
+  if (twoFactor) return <TwoFactorDialog onClose={onClose} />;
+
   return (
     <Modal
       title={t('accountTitle')}
@@ -77,6 +81,15 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
+      <section className="account-two-factor" aria-label={t('twoFactorTitle')}>
+        <div>
+          <strong>{t('twoFactorTitle')}</strong>
+          <p className="form-hint">{t(session.two_factor ? 'twoFactorIsOn' : 'twoFactorIsOff')}</p>
+        </div>
+        <button type="button" className="btn btn-sm" onClick={() => setTwoFactor(true)}>
+          {t(session.two_factor ? 'twoFactorTurnOff' : 'twoFactorTurnOn')}
+        </button>
+      </section>
       <form id={id} className="modal-body-form" onSubmit={submit} noValidate>
         {/* Password managers need the name to save the new password. */}
         <input type="text" autoComplete="username" value={session.name} readOnly hidden />

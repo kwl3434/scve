@@ -104,6 +104,7 @@ func TestMigrateFromV3ToV4(t *testing.T) {
 	for _, stmt := range []string{
 		"CREATE TABLE migrations(version INTEGER PRIMARY KEY)",
 		"INSERT INTO migrations VALUES(1),(2),(3)",
+		"CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE NOT NULL)",
 		"CREATE TABLE hosts(id INTEGER PRIMARY KEY AUTOINCREMENT,machine_id TEXT UNIQUE NOT NULL,hostname TEXT)",
 		"INSERT INTO hosts(machine_id,hostname) VALUES('legacy-host','legacy.example.test')",
 	} {

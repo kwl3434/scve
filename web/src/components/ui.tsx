@@ -122,11 +122,14 @@ export function Modal({
   onClose,
   children,
   footer,
+  keepOpen,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** A click beside the dialog does not close it, for things that are shown only once. */
+  keepOpen?: boolean;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
@@ -142,7 +145,7 @@ export function Modal({
   };
   return (
     <>
-      <div className="overlay-backdrop modal-backdrop" onClick={onClose} />
+      <div className="overlay-backdrop modal-backdrop" onClick={keepOpen ? undefined : onClose} />
       <div
         ref={ref}
         className="modal-dialog"

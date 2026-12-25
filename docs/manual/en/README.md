@@ -620,6 +620,19 @@ A new password needs at least 12 characters. It must not be the user name with a
 
   After five wrong passwords, wait 15 minutes or sign in from another address.
 
+### Two-factor sign-in
+
+With it, a stolen password is not enough: signing in also needs a 6-digit code from an app on your phone. It works without an internet connection, so also in a closed network. Everybody turns it on for the own account.
+
+1. Install an authenticator app, for example Google Authenticator or Microsoft Authenticator.
+2. Open **My account** (your name at the bottom left), choose **Turn on** and enter your password.
+3. Scan the picture with the app and enter the code that it shows. Your other sign-ins end.
+4. Keep the 10 recovery codes in a safe place, not on the same phone. Each one replaces the code of the app once.
+
+The clocks of the phone and the manager must be right, within half a minute. API tokens and agents do not need a code.
+
+**Lost phone:** sign in with a recovery code, turn it off under **My account** and set it up again. Without recovery codes, another administrator can turn it off under **Administration → Users → Edit**. If nobody can sign in, use `scve serve reset-password` as above: it also turns two-factor sign-in off.
+
 ### Back up and restore the manager
 
 ```sh

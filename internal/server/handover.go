@@ -13,8 +13,8 @@ type savedSession struct {
 	UID     int64     `json:"uid"`
 	CSRF    string    `json:"csrf"`
 	Expires time.Time `json:"expires"`
-	// A hash of the password hash. Version 0.9.0-beta.4 and earlier have none.
-	Password string `json:"password,omitempty"`
+	// See accountState. Earlier versions did not save it.
+	Account string `json:"account,omitempty"`
 }
 
 // SaveSessions writes the sign-ins to a file without a name (mode 0600,
@@ -30,7 +30,7 @@ func (s *Server) SaveSessions() (*os.File, error) {
 	}
 	out := map[string]savedSession{}
 	for k, v := range s.sessions {
-		out[k] = savedSession{v.uid, v.csrf, v.expires, v.password}
+		out[k] = savedSession{v.uid, v.csrf, v.expires, v.account}
 	}
 	if err := json.NewEncoder(f).Encode(out); err != nil {
 		f.Close()
@@ -50,7 +50,7 @@ func (s *Server) LoadSessions(f *os.File) error {
 		return err
 	}
 	for k, v := range in {
-		s.sessions[k] = session{v.UID, v.CSRF, v.Expires, v.Password}
+		s.sessions[k] = session{uid: v.UID, csrf: v.CSRF, expires: v.Expires, account: v.Account}
 	}
 	return nil
 }

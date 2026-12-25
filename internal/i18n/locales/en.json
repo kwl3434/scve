@@ -124,7 +124,7 @@
   "resetName": "Name of the user ",
   "resetPassword": "New password ",
   "resetNoUser": "There is no user with that name.",
-  "resetReady": "Password changed. The account is enabled, and its earlier sign-ins and API tokens have ended.",
+  "resetReady": "Password changed. The account is enabled, two-factor sign-in is off, and its earlier sign-ins and API tokens have ended.",
   "passwordWeak": "Choose a password with at least 12 characters that is not the user name and does not repeat a few characters.",
   "signingKeyLost": "The file signing.key is missing from the data folder, but hosts are enrolled. They only accept jobs with that key. Restore it from a backup. The manual explains what to do without one.",
   "fingerprint": "Server SHA-256 fingerprint %s",
