@@ -46,7 +46,7 @@ What scve does today:
   - Optional: `needrestart` (Debian/Ubuntu) or `needs-restarting` (RHEL family) to automatically detect services that need a restart. Without them, scve restarts only services defined in `/etc/scve/checks.json`.
   - Enough free disk space in `/var/lib/scve` (`2 × download size + 200 MiB`).
 - **Manager server (`scve serve`):** Writable data directory for SQLite (`scve.db`), TLS certificate, and vulnerability data.
-- **Language:** CLI output supports English (`en`), Korean (`ko`), and Japanese (`ja`). Pass `--lang en|ko|ja`, or set `SCVE_LANG`, `LC_ALL`, `LC_MESSAGES`, or `LANG`.
+- **Language:** CLI output supports English (`en`), Korean (`ko`), Japanese (`ja`), and Traditional Chinese (`zh-TW`). Pass `--lang en|ko|ja|zh-TW`, or set `SCVE_LANG`, `LC_ALL`, `LC_MESSAGES`, or `LANG`.
 
 ---
 

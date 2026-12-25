@@ -656,7 +656,7 @@ func TestRebuildApplyAndRestore(t *testing.T) {
 		}
 		ev := assertFetchEvent(t, record, rebuildKey, "passed", "rsync:amd64 "+rsyncOld)
 		seen := map[string]bool{}
-		for _, lang := range []string{"en", "ko", "ja"} {
+		for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 			text := ev.Text(lang)
 			if seen[text] || !strings.Contains(text, "rsync") || strings.Contains(text, rebuildKey) || strings.Contains(text, "%!") {
 				t.Errorf("invalid %s event: %q", lang, text)

@@ -14,9 +14,12 @@ import (
 	netmail "net/mail"
 	"net/smtp"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kwl3434/scve/internal/i18n"
 )
 
 type Target struct {
@@ -59,7 +62,7 @@ func because(step string, err error) error {
 }
 
 func (t Target) Valid() bool {
-	if t.Lang != "en" && t.Lang != "ko" && t.Lang != "ja" {
+	if !slices.Contains(i18n.Languages, t.Lang) {
 		return false
 	}
 	if _, err := time.Parse("15:04", t.DailyTime); t.DailyTime != "" && (len(t.DailyTime) != 5 || err != nil) {
@@ -93,6 +96,9 @@ var labels = map[string]map[string]string{
 	"ja": {"daily_summary": "日次概要", "new_urgent": "新しい緊急脆弱性", "past_due": "対応期限超過",
 		EnrollmentKind: "エージェントの登録手順", UrgentKind: "担当ホストの緊急対応一覧", ApprovalsKind: "承認待ちのパッチ計画",
 		"plan-needs-approval": "パッチ計画の承認が必要", "rollout-halted": "パッチ展開の停止", "host-rolled-back": "ホストの自動ロールバック", "emergency-stop": "緊急停止"},
+	"zh-TW": {"daily_summary": "每日摘要", "new_urgent": "新的緊急漏洞", "past_due": "已超過處理期限",
+		EnrollmentKind: "代理程式註冊說明", UrgentKind: "您負責主機的緊急處理清單", ApprovalsKind: "待核准的修補計畫",
+		"plan-needs-approval": "修補計畫需要核准", "rollout-halted": "修補推出已中止", "host-rolled-back": "主機已自動復原", "emergency-stop": "緊急停止"},
 	"en": {"daily_summary": "Daily summary", "new_urgent": "New urgent finding", "past_due": "Past due",
 		EnrollmentKind: "Agent enrollment instructions", UrgentKind: "Urgent actions for your hosts", ApprovalsKind: "Patch plans to approve",
 		"plan-needs-approval": "Patch plan needs approval", "rollout-halted": "Rollout halted", "host-rolled-back": "Host rolled back", "emergency-stop": "Emergency stop"},

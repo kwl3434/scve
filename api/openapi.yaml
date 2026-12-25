@@ -1148,7 +1148,7 @@ components:
         name: {"type": "string"}
         password: {"type": "string", "writeOnly": true}
         role: {"type": "string", "enum": ["admin", "auditor", "remediator"]}
-        language: {"type": "string", "enum": ["", "en", "ko", "ja"]}
+        language: {"type": "string", "enum": ["", "en", "ko", "ja", "zh-TW"]}
         team_ids: {"type": "array", "items": {"type": "integer"}}
         disabled: {"type": "boolean"}
         two_factor: {"type": "boolean", "description": "Can only be changed to false, and not for the own account, which uses /me/two-factor/off."}
@@ -1329,7 +1329,7 @@ components:
       type: "object"
       properties:
         kind: {"type": "string", "enum": ["email", "slack", "webhook"]}
-        lang: {"type": "string", "enum": ["en", "ko", "ja"]}
+        lang: {"type": "string", "enum": ["en", "ko", "ja", "zh-TW"]}
         url: {"type": "string", "writeOnly": true}
         daily_time: {"type": "string", "description": "HH:mm UTC"}
         smtp: {"type": "string", "description": "host:port, implicit TLS on 465 and STARTTLS on other ports"}

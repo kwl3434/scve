@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         We can help with installation, health checks and your first rollouts.
-        You can write in English, Korean or Japanese. / 한국어로 쓰셔도 됩니다. / 日本語でも大丈夫です。
+        You can write in English, Korean, Japanese or Traditional Chinese. / 한국어로 쓰셔도 됩니다. / 日本語でも大丈夫です。/ 也可以使用繁體中文。
 
         **This issue is public.** Do not post passwords, tokens, internal host names, IP addresses or company names you want to keep private.
   - type: dropdown

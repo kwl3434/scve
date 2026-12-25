@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kwl3434/scve/internal/auth"
+	"github.com/kwl3434/scve/internal/i18n"
 )
 
 func (q *request) user() any {
@@ -35,7 +36,7 @@ func (q *request) user() any {
 	}
 	q.decode(&b)
 	// An account stored with a bad name can still be disabled or renamed.
-	if b.Name != previousName && !ValidUserName(b.Name) || strings.TrimSpace(b.Name) == "" || !slices.Contains([]string{"admin", "remediator", "auditor"}, b.Role) || !slices.Contains([]string{"", "en", "ko", "ja"}, b.Language) {
+	if b.Name != previousName && !ValidUserName(b.Name) || strings.TrimSpace(b.Name) == "" || !slices.Contains([]string{"admin", "remediator", "auditor"}, b.Role) || b.Language != "" && !slices.Contains(i18n.Languages, b.Language) {
 		fail(400)
 	}
 	if q.one("SELECT id FROM users WHERE name=? AND id<>?", b.Name, id) != nil {

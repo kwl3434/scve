@@ -121,7 +121,7 @@ func TestLocalConfigurationDiagnostics(t *testing.T) {
 		if err == nil {
 			t.Fatal("invalid configuration accepted")
 		}
-		for _, lang := range []string{"ko", "ja"} {
+		for _, lang := range []string{"ko", "ja", "zh-TW"} {
 			got := ErrorText(lang, err)
 			if got == "" || strings.Contains(got, "patch.") || strings.Contains(got, "%!") || got == ErrorText("en", err) {
 				t.Fatal(lang, got)

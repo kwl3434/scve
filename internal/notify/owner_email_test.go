@@ -65,7 +65,7 @@ func TestOwnerEmailComposeIsWhatDeliverySends(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = old })
 	escape := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		for _, kind := range existingKinds {
 			e := notify.Event{Kind: kind, Lang: lang, Payload: map[string]any{"cve_id": "CVE-2026-90002", "package": "a<b&c>"}}
 			subject, body := notify.Compose(e)

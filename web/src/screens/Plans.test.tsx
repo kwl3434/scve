@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from '../App';
 import { messages } from '../i18n';
+import type { Lang } from '../types';
 import { mockApi, type Route } from '../test/mockApi';
 import { CSRF, hosts, session, shellRoutes, today, urgentFindings } from '../test/fixtures';
 import done from '../test/plan-36.json';
@@ -184,14 +185,14 @@ describe('Rollouts', () => {
         'GET /holds': { body: [{ ...holds[0], reason: 'refused' }] },
       });
       const verify = async (selector: string, step: boolean) => {
-        for (const lang of ['en', 'ko', 'ja'] as const) {
-          change(screen.getByLabelText(messages[document.documentElement.lang as 'en' | 'ko' | 'ja'].langLabel), lang);
+        for (const lang of ['en', 'ko', 'ja', 'zh-TW'] as const) {
+          change(screen.getByLabelText(messages[document.documentElement.lang as Lang].langLabel), lang);
           await waitFor(() => expect(document.querySelector(selector)?.textContent).toContain(messages[lang][key]));
           const text = document.querySelector(selector)!.textContent!;
           if (step) expect(text).toContain(messages[lang]['patch.state.job']);
           expect(text).not.toContain(key);
         }
-        change(screen.getByLabelText(messages.ja.langLabel), 'en');
+        change(screen.getByLabelText(messages['zh-TW'].langLabel), 'en');
       };
       await screen.findByRole('alert');
       await verify('.rollout-failure-detail', false);

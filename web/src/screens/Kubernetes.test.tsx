@@ -635,7 +635,7 @@ describe('Deploy dialog', () => {
     fireEvent.click(deploy);
     expect((await dialog.findByRole('alert')).textContent).toMatch(words);
     expect(deploy.disabled).toBe(false);
-    for (const lang of ['ko', 'ja'] as const) expect(messages[lang][DEPLOY_ERROR_KEYS[code]]).toBeTruthy();
+    for (const lang of ['ko', 'ja', 'zh-TW'] as const) expect(messages[lang][DEPLOY_ERROR_KEYS[code]]).toBeTruthy();
   });
 
   it.each([[400, 'invalid deployment'], [409, 'constructor']] as const)('keeps the input after the answer %s %s', async (status, error) => {
@@ -888,7 +888,7 @@ describe('image names and texts', () => {
       ...['allow-deploy-off', 'kubeconfig', 'image-source', 'changed'].map(k => 'deploy.reason.' + k),
       ...['malformed', 'schema', 'id', 'replayed', 'not-yet-valid', 'expired', 'lifetime', 'replay-list'].map(k => 'job.reason.' + k),
     ];
-    for (const lang of ['en', 'ko', 'ja'] as const) {
+    for (const lang of ['en', 'ko', 'ja', 'zh-TW'] as const) {
       const t = translate.bind(null, lang);
       for (const key of keys) expect(kubeText(key, t, ['one', 'two']), lang).not.toContain(key);
       expect(kubeText('kube.reason.future', t)).toContain('kube.reason.future');

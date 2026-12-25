@@ -369,7 +369,7 @@ func TestReview3_66_TranslatedVariableRefusal(t *testing.T) {
 				if key != "patch.dnfVariables" {
 					t.Fatal("wrong refusal key")
 				}
-				for _, lang := range []string{"en", "ko", "ja"} {
+				for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 					got := ErrorText(lang, err)
 					if !strings.Contains(got, "DNF_VAR_") || strings.Contains(got, "private-marker") {
 						t.Fatal("missing or unsafe diagnostic", lang)

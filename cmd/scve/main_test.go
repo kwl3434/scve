@@ -429,16 +429,17 @@ func TestScanTableSortedAndLocalized(t *testing.T) {
 	data := dataDir(t)
 	h := hostCases[0]
 	outputs := map[string]string{}
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		r := scve(t, cleanEnv(t), scanArgs(h, data, "--lang", lang)...)
 		if r.code != 0 {
 			t.Fatalf("%s: exit %d stderr %s", lang, r.code, r.stderr)
 		}
 		outputs[lang] = r.stdout
 		wantSummary := map[string]string{
-			"en": "Upgrades needed: 7 for 5 CVEs",
-			"ko": "업그레이드 7건으로 CVE 5개 해결",
-			"ja": "7 件のアップグレードで 5 件の CVE を修正",
+			"en":    "Upgrades needed: 7 for 5 CVEs",
+			"ko":    "업그레이드 7건으로 CVE 5개 해결",
+			"ja":    "7 件のアップグレードで 5 件の CVE を修正",
+			"zh-TW": "需要升級 7 項，可修正 5 個 CVE",
 		}
 		if !strings.Contains(r.stdout, wantSummary[lang]) {
 			t.Errorf("%s: missing %q in %s", lang, wantSummary[lang], r.stdout)
@@ -499,7 +500,7 @@ func TestDoctorOfflineAllLanguages(t *testing.T) {
 	data := dataDir(t)
 	root := filepath.Join(hostsRoot, "debian12")
 	counts := map[string]int{}
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		r := scve(t, cleanEnv(t), "doctor", "--offline", "--root", root, "--data", data, "--lang", lang)
 		if r.code == 2 {
 			t.Fatalf("%s: usage error: %s", lang, r.stderr)
@@ -533,7 +534,7 @@ func TestDoctorOfflineAllLanguages(t *testing.T) {
 			t.Errorf("%s: unexpected FAIL on the debian12 fixture:\n%s", lang, out)
 		}
 	}
-	if counts["en"] != counts["ko"] || counts["en"] != counts["ja"] {
+	if counts["en"] != counts["ko"] || counts["en"] != counts["ja"] || counts["en"] != counts["zh-TW"] {
 		t.Errorf("check counts differ by language: %v", counts)
 	}
 }

@@ -84,7 +84,7 @@ func TestRefusalDetailsSurviveJournalAndJSON(t *testing.T) {
 			if tx.Reason != tc.reason {
 				t.Fatal(tx.Reason)
 			}
-			for _, lang := range []string{"en", "ko", "ja"} {
+			for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 				b, err := json.Marshal(tx.Report(lang))
 				if err != nil || strings.Contains(string(b), "private-marker") {
 					t.Fatal("invalid or unredacted diagnostic")

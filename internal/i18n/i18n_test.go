@@ -43,6 +43,12 @@ func TestLangEnvironmentOrder(t *testing.T) {
 		{map[string]string{"LANG": "ko_KR.UTF-8"}, "ko"},
 		{map[string]string{"LANG": "ja_JP.eucJP"}, "ja"},
 		{map[string]string{"LANG": "fr_FR.UTF-8"}, "en"},
+		{map[string]string{"LANG": "zh_TW.UTF-8"}, "zh-TW"},
+		{map[string]string{"LANG": "zh_HK.big5hkscs"}, "zh-TW"},
+		{map[string]string{"SCVE_LANG": "zh-Hant"}, "zh-TW"},
+		{map[string]string{"SCVE_LANG": "zh"}, "zh-TW"},
+		{map[string]string{"LANG": "zh_CN.UTF-8"}, "en"},
+		{map[string]string{"SCVE_LANG": "zh-Hans-HK"}, "en"},
 		{map[string]string{"LANG": "C"}, "en"},
 		{map[string]string{"LANG": "C.UTF-8"}, "en"},
 		{map[string]string{}, "en"},
@@ -66,7 +72,7 @@ func TestLangUnsupportedFlag(t *testing.T) {
 }
 
 func TestTMissingKeyReturnsKey(t *testing.T) {
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		if got := i18n.T(lang, "no.such.key.scve-test"); got != "no.such.key.scve-test" {
 			t.Errorf("T(%s, missing) = %q", lang, got)
 		}
@@ -96,7 +102,7 @@ func countVerbs(s string) int {
 
 func TestCatalogsConsistent(t *testing.T) {
 	cats := map[string]map[string]string{}
-	for _, l := range []string{"en", "ko", "ja"} {
+	for _, l := range []string{"en", "ko", "ja", "zh-TW"} {
 		cats[l] = loadCatalog(t, l)
 		if len(cats[l]) == 0 {
 			t.Errorf("catalog %s is empty", l)
@@ -128,7 +134,7 @@ func TestCatalogsConsistent(t *testing.T) {
 			continue
 		}
 		en := countVerbs(cats["en"][k])
-		for _, l := range []string{"ko", "ja"} {
+		for _, l := range []string{"ko", "ja", "zh-TW"} {
 			if n := countVerbs(cats[l][k]); n != en {
 				t.Errorf("key %q: %s has %d %% verbs, en has %d", k, l, n, en)
 			}
@@ -137,7 +143,7 @@ func TestCatalogsConsistent(t *testing.T) {
 }
 
 func TestTUsesEmbeddedCatalogs(t *testing.T) {
-	for _, l := range []string{"en", "ko", "ja"} {
+	for _, l := range []string{"en", "ko", "ja", "zh-TW"} {
 		for k, v := range loadCatalog(t, l) {
 			if countVerbs(v) != 0 {
 				continue

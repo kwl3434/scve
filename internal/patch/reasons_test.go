@@ -21,7 +21,7 @@ func TestReasonsAndStatesTranslated(t *testing.T) {
 		keys = append(keys, "patch.state."+s)
 	}
 	for _, k := range keys {
-		for _, lang := range []string{"en", "ko", "ja"} {
+		for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 			if got := i18n.T(lang, k); got == k || got == "" {
 				t.Errorf("%s has no %s message", k, lang)
 			}

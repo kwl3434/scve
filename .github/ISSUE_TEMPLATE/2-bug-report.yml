@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        You can write in English, Korean or Japanese. / 한국어로 쓰셔도 됩니다. / 日本語でも大丈夫です。
+        You can write in English, Korean, Japanese or Traditional Chinese. / 한국어로 쓰셔도 됩니다. / 日本語でも大丈夫です。/ 也可以使用繁體中文。
 
         **This issue is public.** Remove passwords, tokens, internal host names and IP addresses from logs. Security problems: please use the private report link instead.
   - type: input

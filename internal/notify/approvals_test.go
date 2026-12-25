@@ -39,7 +39,7 @@ func TestApprovalsLongList(t *testing.T) {
 	for i := range 73 {
 		r.Rows = append(r.Rows, notify.ApprovalRow{Plan: fmt.Sprint(i + 1), Priority: "high", Package: "p", Target: "1"})
 	}
-	for lang, rest := range map[string]string{"en": "and 23 more in Approvals", "ko": "외 23건은 승인 화면", "ja": "ほか23件は承認画面"} {
+	for lang, rest := range map[string]string{"en": "and 23 more in Approvals", "ko": "외 23건은 승인 화면", "ja": "ほか23件は承認画面", "zh-TW": "另有 23 項，請在核准畫面"} {
 		_, body := notify.Compose(notify.Event{Kind: notify.ApprovalsKind, Lang: lang, Payload: r})
 		if !strings.Contains(body, "(#50)") || strings.Contains(body, "(#51)") || !strings.Contains(body, rest) || strings.Contains(body, "%!") {
 			t.Errorf("%s: long list not cut at 50:\n%s", lang, body[len(body)-200:])

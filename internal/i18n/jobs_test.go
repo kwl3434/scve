@@ -15,7 +15,7 @@ func TestJobReasonKeys(t *testing.T) {
 		"job.reason.no-engine", "job.reason.replay-list", "agent.allowPatchOn", "agent.allowPatchOff",
 		"patch.reason.no-targets", "patch.reason.invalid-target", "patch.reason.check-not-allowed",
 	}
-	for _, lang := range []string{"en", "ko", "ja"} {
+	for _, lang := range []string{"en", "ko", "ja", "zh-TW"} {
 		for _, k := range keys {
 			if i18n.T(lang, k) == k {
 				t.Errorf("%s: no text for %s", lang, k)

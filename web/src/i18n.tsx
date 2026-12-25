@@ -2,20 +2,21 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 import en from './locales/en.json';
 import ko from './locales/ko.json';
 import ja from './locales/ja.json';
+import zhTW from './locales/zh-TW.json';
 import type { Lang } from './types';
 
 export type MessageKey = keyof typeof en;
 export type Vars = Record<string, string | number>;
 
-export const LANGS: readonly Lang[] = ['ko', 'en', 'ja'];
-export const LANG_NAMES: Record<Lang, string> = { ko: '한국어', en: 'English', ja: '日本語' };
+export const LANGS: readonly Lang[] = ['ko', 'en', 'ja', 'zh-TW'];
+export const LANG_NAMES: Record<Lang, string> = { ko: '한국어', en: 'English', ja: '日本語', 'zh-TW': '繁體中文' };
 
-export const messages: Record<Lang, Record<string, string>> = { en, ko, ja };
+export const messages: Record<Lang, Record<string, string>> = { en, ko, ja, 'zh-TW': zhTW };
 
 const LANG_STORAGE_KEY = 'scve-lang';
 
 export function isLang(v: unknown): v is Lang {
-  return v === 'en' || v === 'ko' || v === 'ja';
+  return LANGS.some((l) => l === v);
 }
 
 export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
@@ -30,6 +31,8 @@ export function browserLang(): Lang {
   const list =
     navigator.languages && navigator.languages.length > 0 ? navigator.languages : [navigator.language];
   for (const l of list) {
+    // Readers of Simplified Chinese get their next language.
+    if (/^zh\b(?!.*-hans\b).*-(hant|tw|hk|mo)\b/i.test(l || '')) return 'zh-TW';
     const p = (l || '').toLowerCase().slice(0, 2);
     if (isLang(p)) return p;
   }
