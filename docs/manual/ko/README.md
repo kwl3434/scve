@@ -1,4 +1,4 @@
-[English](../en/README.md) · **한국어** · [日本語](../ja/README.md)
+[English](../en/README.md) · **한국어** · [日本語](../ja/README.md) · [繁體中文](../zh-TW/README.md)
 
 # scve 사용자 매뉴얼
 
