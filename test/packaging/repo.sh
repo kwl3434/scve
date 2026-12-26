@@ -17,7 +17,7 @@ same() { [[ $2 == "$3" ]] || fail "$1: got <$2>, want <$3>"; }
 # The real package definition with another program in it.
 mkdir -p "$tmp/src/packaging/.build"
 cp -r packaging/. "$tmp/src/packaging/"
-cp LICENSE "$tmp/src/"
+cp LICENSE NOTICE "$tmp/src/"
 echo '#!/bin/sh' > "$tmp/src/packaging/.build/scve"
 packages() { # VERSION DIR
   mkdir -p "$2"

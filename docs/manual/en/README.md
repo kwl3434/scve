@@ -1059,10 +1059,11 @@ Common `scve doctor` failures and warnings, and how to fix them:
 
 ## 10. Licence
 
-scve is licensed under the **PolyForm Internal Use License 1.0.0** (`https://polyformproject.org/licenses/internal-use/1.0.0`).
+scve is open source under the **Apache License 2.0** (`https://www.apache.org/licenses/LICENSE-2.0`).
 
 Summary:
 
-- **Permitted at no cost:** You and your company may use and modify scve for your own internal business operations.
-- **Commercial licence required:** You may not distribute scve, sell it, offer it as a service to third parties, or embed it in another product without a separate commercial licence. Contact the author through GitHub (`https://github.com/kwl3434/scve`).
+- **Permitted:** Anyone may use, modify, distribute and sell scve, also as part of another product or service.
+- **When you distribute it:** Include the licence text and the `NOTICE` file, keep the copyright notices, and mark the files that you changed. The licence gives no right to use the name scve as a trademark.
 - **Warranty:** The software is provided "as is", without warranty or liability.
+- **Earlier versions:** Releases up to v0.10.0-beta.2 were published under the PolyForm Internal Use License 1.0.0.

@@ -1059,10 +1059,11 @@ sudo scve agent kubernetes off
 
 ## 10. 授權
 
-scve 採用 **PolyForm Internal Use License 1.0.0** 授權（`https://polyformproject.org/licenses/internal-use/1.0.0`）。
+scve 是採用 **Apache License 2.0** 的開放原始碼軟體（`https://www.apache.org/licenses/LICENSE-2.0`）。
 
 摘要：
 
-- **可免費使用的範圍：** 您與您的公司可以將 scve 用於自身的內部營運，也可以自行修改。
-- **需要商業授權的情況：** 未另外取得商業授權時，不得散布或銷售 scve、以服務形式提供給第三方，或將其納入其他產品。請透過 GitHub（`https://github.com/kwl3434/scve`）與作者聯絡。
+- **允許的範圍：** 任何人都可以使用、修改、散布與銷售 scve，也可以納入其他產品或服務。
+- **散布時：** 請附上授權條款全文與 `NOTICE` 檔案，保留著作權聲明，並標示您修改過的檔案。授權不包含將 scve 名稱作為商標使用的權利。
 - **擔保：** 本軟體依「現狀」提供，不附帶任何擔保，作者也不承擔任何責任。
+- **先前的版本：** v0.10.0-beta.2 以前（含）的版本以 PolyForm Internal Use License 1.0.0 發行。

@@ -208,4 +208,4 @@ sudo scve agent allow-deploy on
 
 ## 授權
 
-[PolyForm Internal Use License 1.0.0](LICENSE)。企業可以免費將 scve 用於自身的內部營運，也可以自行修改。若要銷售 scve、以服務形式提供給他人，或將其納入其他產品，則需要另外取得商業授權，請透過 GitHub 與作者聯絡。
+[Apache License 2.0](LICENSE)。scve 是開放原始碼軟體。只要遵守授權條款，任何人都可以使用、修改、散布與銷售，也可以納入其他產品或服務。v0.10.0-beta.2 以前（含）的版本以 PolyForm Internal Use License 1.0.0 發行。
