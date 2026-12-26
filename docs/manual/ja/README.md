@@ -1059,10 +1059,11 @@ sudo scve agent kubernetes off
 
 ## 10. ライセンス
 
-scve は **PolyForm Internal Use License 1.0.0**（`https://polyformproject.org/licenses/internal-use/1.0.0`）のもとで提供されています。
+scve は **Apache License 2.0**（`https://www.apache.org/licenses/LICENSE-2.0`）で公開しているオープンソースソフトウェアです。
 
 概要:
 
-- **無料で許可される利用:** ご自身および所属企業の社内業務目的であれば、無料で使用および改変できます。
-- **商用ライセンスが必要な利用:** scve の配布・販売、第三者へのサービスとしての提供、他製品への組み込みには別途商用ライセンスが必要です。GitHub（`https://github.com/kwl3434/scve`）から作者へお問い合わせください。
+- **許可される利用:** 誰でも scve を使用、改変、配布、販売でき、他の製品やサービスにも組み込めます。
+- **配布するとき:** ライセンス全文と `NOTICE` ファイルを添付し、著作権表示を残し、変更したファイルにはその旨を明記してください。scve の名称を商標として使用する権利は含まれません。
 - **免責:** 本ソフトウェアは無保証で現状のまま提供されます。
+- **以前のバージョン:** v0.10.0-beta.2 までのリリースは PolyForm Internal Use License 1.0.0 で公開しました。

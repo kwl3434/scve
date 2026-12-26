@@ -208,4 +208,4 @@ Run `scve` with no arguments for every option. Add `--lang ko`, `--lang ja` or `
 
 ## License
 
-[PolyForm Internal Use License 1.0.0](LICENSE). Companies may use and modify scve for their own internal operations at no cost. Selling scve, offering it as a service to others, or including it in another product requires a separate commercial license — please contact the author through GitHub.
+[Apache License 2.0](LICENSE). scve is open source: anyone may use, modify, distribute and sell it, also as part of another product or service, under the terms of the license. Releases up to v0.10.0-beta.2 were published under the PolyForm Internal Use License 1.0.0.

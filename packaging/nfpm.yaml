@@ -14,7 +14,7 @@ description: |
   check fails. Includes the agent and the manager server.
 vendor: kwl3434
 homepage: https://github.com/kwl3434/scve
-license: PolyForm-Internal-Use-1.0.0
+license: Apache-2.0
 contents:
   - src: packaging/.build/scve
     dst: /usr/bin/scve
@@ -28,6 +28,8 @@ contents:
     dst: /usr/lib/sysusers.d/scve.conf
   - src: LICENSE
     dst: /usr/share/doc/scve/LICENSE
+  - src: NOTICE
+    dst: /usr/share/doc/scve/NOTICE
   - dst: /etc/scve
     type: dir
     file_info:
