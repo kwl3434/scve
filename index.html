@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>scve packages</title>
+<h1>scve packages</h1>
+<p>Two channels: <b>stable</b> (official releases) and <b>edge</b> (new features first, pre-releases).
+See <a href="https://github.com/kwl3434/scve#versions-and-channels">versions and channels</a>.</p>
+<p>Debian / Ubuntu (replace <code>stable</code> with <code>edge</code> for the edge channel):</p>
+<pre>curl -fsSL https://kwl3434.github.io/scve/scve-archive-keyring.gpg | sudo tee /usr/share/keyrings/scve-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/scve-archive-keyring.gpg] https://kwl3434.github.io/scve/apt stable main" | sudo tee /etc/apt/sources.list.d/scve.list
+sudo apt update && sudo apt install scve</pre>
+<p>RHEL / Rocky / AlmaLinux (<code>scve-edge.repo</code> for the edge channel):</p>
+<pre>sudo curl -fsSL -o /etc/yum.repos.d/scve.repo https://kwl3434.github.io/scve/scve.repo
+sudo dnf install scve</pre>
+<p>Key fingerprint: <code>B863FCB2D957221A65C0597D2ABB3705F026C00F</code> · <a href="https://github.com/kwl3434/scve">github.com/kwl3434/scve</a></p>

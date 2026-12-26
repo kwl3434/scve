@@ -1,0 +1,126 @@
+Package: scve
+Architecture: amd64
+Version: 0.10.0
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 16959
+Filename: pool/stable/scve_0.10.0_amd64.deb
+Size: 7199344
+MD5sum: 9f36ec93591943bdbe4271dc14dd1d94
+SHA1: 018cf9dcb1e740f304aa13659b91b0a75647a48b
+SHA256: 90379225eadb4844002769baa6db4e5ce42b9359195692dadeeaf7a2ee3f06e4
+SHA512: e82541a0930bea9267b500c6f2119a98dfe365d73b3e6d270c037a974b50b779af1446bb191461bbd17b413d3dd3043b90e9ca31fa06912216cfb0961bf8a27e
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: amd64
+Version: 0.4.0
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15144
+Filename: pool/stable/scve_0.4.0_amd64.deb
+Size: 6504204
+MD5sum: 4481204ce219eaf37c13debab29cb813
+SHA1: 2a0711268bd9c1b5dce47a0934557e2a12300a98
+SHA256: 775952726f2d88759156bfb46f1c6036105a50462a0b2a58e12d90ea4d99e43c
+SHA512: 09310b6ec17359b6c9f73a4d8f9838011812947192872d6bca2469763d69a0cf245aebdf03a93f1eafcc0ad2d5f6be5f0c4236fb2f582c7f5aefbbd80814fb98
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: amd64
+Version: 0.5.0
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15376
+Filename: pool/stable/scve_0.5.0_amd64.deb
+Size: 6603214
+MD5sum: 68153b27cdf352db83b79eda42f89b38
+SHA1: 40aab68530bde6018812063bdf0c93c0a705b21f
+SHA256: 30e28cfdef7c0ef417b32b5bb552f3e84ec4b596f3352fc8f71b6f1ca950ad0c
+SHA512: ef786c047d394b9bd14ec0a6c67a7487c6bcd8b52564df0291d89f9fdb8a9bc61bc604da0d0a8dde5e99087645f6f802dbd6628892f6d6834baee2bc4db9b2ef
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: amd64
+Version: 0.6.0
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15440
+Filename: pool/stable/scve_0.6.0_amd64.deb
+Size: 6624950
+MD5sum: edcf9715e715d2033b0ade7030cee0dd
+SHA1: c0427897ddf9153e682e575acece46813a420c7a
+SHA256: faf9b167bfa8f90ad77f8d97fd65ed35d8ab16afe15dcac9da2bf655d7895086
+SHA512: 0b76f6402b0183cbd2554b3bbc1ae21082e5fa620967eb74be784f786eb4a468432fa7bf6e1637355ecdf4303eb004597139f1c3a3446ca74207510712cd432f
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: amd64
+Version: 0.7.0
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 16244
+Filename: pool/stable/scve_0.7.0_amd64.deb
+Size: 6946060
+MD5sum: 6257531263d6cbca78c266f765df3897
+SHA1: 1520fe0fe20c33770e01f2464ee3f300b58a2e9c
+SHA256: 90a68440371f14dfbb4027a34960c466e6836d3fd8cd26d59a02c29aa89345f6
+SHA512: 3d2edd70504415a975448e39f1ef884d0236939f796cfa5f08a265c79bac4773efd4ed2aff27c7fe6458d980387bf4587049a4d4bc5a80720e50aad0bc48a62e
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: amd64
+Version: 0.8.0
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 16504
+Filename: pool/stable/scve_0.8.0_amd64.deb
+Size: 7040250
+MD5sum: 65faf3a52d67e8d25d1bb390a40dedae
+SHA1: 5a510c91c9751d07ab945edafa36cddb34632e34
+SHA256: edd1faef78321cdd8b8d130e9131cf54190edd26d7a259564347e5a06e77ab07
+SHA512: 71dc0891a99374f717e9d1b713e8d10a59494483084059f2c29419c998fa65e6c1d09da540bcb112c1e12fbb14ba096665abbcbbeefc72ee1947d804825bade5
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: amd64
+Version: 0.9.0
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 16745
+Filename: pool/stable/scve_0.9.0_amd64.deb
+Size: 7144532
+MD5sum: acc50a879645a1ed3af502b108d3c655
+SHA1: 8dd2f1f7fe4df779a67e8372cc0ecb42032e703a
+SHA256: 17790be1db3964603c697eb0842623729f9e520887a12c2f82b0a41b4164a479
+SHA512: 9e41ad3ff69b984a8659f9e4513506ccae8c089865110952146c60afe970079f7138972451251e9126214489e714396991414c120af5a91711ec54537396e077
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
