@@ -103,7 +103,7 @@
 <g><title>skipped (only curl 0:7.76.1-44.el9_9.1 available)</title><rect x="400" y="351" width="70" height="22" rx="4" fill="#eaeef2"/><text x="435.0" y="366" fill="#57606a" font-weight="600" text-anchor="middle">–</text></g>
 <g><title>skipped (only java-21-openjdk-headless 1:21.0.13.1.2-1.2.el9 available)</title><rect x="478" y="351" width="70" height="22" rx="4" fill="#eaeef2"/><text x="513.0" y="366" fill="#57606a" font-weight="600" text-anchor="middle">–</text></g>
 <g><title>skipped (only nodejs 1:26.15.1-2.module+el9.9.0+25661+8685f9e9 available)</title><rect x="556" y="351" width="70" height="22" rx="4" fill="#eaeef2"/><text x="591.0" y="366" fill="#57606a" font-weight="600" text-anchor="middle">–</text></g>
-<text x="18" y="398" font-size="12" fill="#57606a">Updated 2026-12-26 05:17 UTC · commit 3b2a219</text>
+<text x="18" y="398" font-size="12" fill="#57606a">Updated 2026-12-26 08:31 UTC · commit d85887f</text>
 <text x="18" y="416" font-size="12" fill="#57606a">Refused as unsupported, as expected: Fedora 44, Oracle Linux 9</text>
 <text x="18" y="434" font-size="12" fill="#57606a">✓ patched, rolled back by hand and automatically</text>
 <text x="18" y="452" font-size="12" fill="#57606a">– one version offered, nothing to patch</text>
