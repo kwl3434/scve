@@ -67,6 +67,25 @@ jobs:
           test "$(ls *.deb *.rpm | wc -l)" = 4
           test -z "$(ls | tr -d 'A-Za-z0-9._\n-')"
           sha256sum -c SHA256SUMS
+      - name: Every download contains the licences
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm >/dev/null
+          cd "$RUNNER_TEMP/dist"
+          n=0
+          for f in *.tar.gz *.zip *.deb *.rpm; do
+            case $f in
+              *.tar.gz) list=$(tar -tzf "$f");;
+              *.zip) list=$(unzip -Z1 "$f");;
+              *.deb) list=$(dpkg-deb --fsys-tarfile "$f" | tar -t);;
+              *.rpm) list=$(rpm -qpl "$f");;
+            esac
+            for name in LICENSE NOTICE THIRD_PARTY_NOTICES.txt; do
+              grep -q "/$name\$" <<< "$list" || { echo "$f: no $name"; exit 1; }
+            done
+            n=$((n + 1))
+          done
+          test "$n" = 7
       - name: Package repository keeps the newest versions only
         run: |
           sudo apt-get update -qq

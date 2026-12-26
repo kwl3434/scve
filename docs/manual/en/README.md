@@ -1065,5 +1065,6 @@ Summary:
 
 - **Permitted:** Anyone may use, modify, distribute and sell scve, also as part of another product or service.
 - **When you distribute it:** Include the licence text and the `NOTICE` file, keep the copyright notices, and mark the files that you changed. The licence gives no right to use the name scve as a trademark.
+- **Software by others:** `THIRD_PARTY_NOTICES.txt` in every download lists the open source software that scve contains, with its licences. Include it as well when you distribute scve.
 - **Warranty:** The software is provided "as is", without warranty or liability.
 - **Earlier versions:** Releases up to v0.10.0-beta.2 were published under the PolyForm Internal Use License 1.0.0.
