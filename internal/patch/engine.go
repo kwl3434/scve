@@ -1154,8 +1154,16 @@ func (e *Engine) excludeRebootOnly(tx *Tx, units []string) []string {
 		}
 	}
 	return slices.DeleteFunc(units, func(u string) bool {
-		return slices.Contains(tx.RebootOnly, u) || slices.Contains(tx.RebootOnly, u+".service")
+		return ownUnit(u) || slices.Contains(tx.RebootOnly, u) || slices.Contains(tx.RebootOnly, u+".service")
 	})
+}
+
+// ownUnit: after an upgrade the agent and the manager continue as the new
+// version in the same process, so needs-restarting lists them although they
+// use no old file. Restarting the agent would end the running transaction.
+func ownUnit(u string) bool {
+	u = strings.TrimSuffix(u, ".service")
+	return u == "scve-agent" || u == "scve-server"
 }
 
 func unitPackageChanged(unit string, diff []Change) bool {
@@ -1663,8 +1671,8 @@ func (e *Engine) Recover(ctx context.Context) ([]Tx, error) {
 		tx := list[i]
 		switch tx.State {
 		case StateCheckingBefore, StateSnapshot, StateFetching:
+			e.message(&tx, tx.State, "failed", ReasonCrash)
 			tx.State, tx.Reason = StateAborted, ReasonCrash
-			e.message(&tx, StateAborted, "passed", ReasonCrash)
 			_ = os.RemoveAll(e.oldDir(tx.ID))
 			tx.OldFiles = nil
 			tx.RebuiltFiles = nil
@@ -1684,8 +1692,8 @@ func (e *Engine) Recover(ctx context.Context) ([]Tx, error) {
 				return out, err
 			}
 			if tx.State == StateInstalling && tx.PreparingInstall {
+				e.message(&tx, tx.State, "failed", ReasonCrash)
 				tx.State, tx.Reason = StateAborted, ReasonCrash
-				e.message(&tx, StateAborted, "passed", ReasonCrash)
 				break
 			}
 			if err := e.reloadChecks(&tx); err != nil {
@@ -1703,6 +1711,8 @@ func (e *Engine) Recover(ctx context.Context) ([]Tx, error) {
 				}
 			}
 			if tx.Reason == "" {
+				// The manager shows the first failed event as the cause.
+				e.message(&tx, tx.State, "failed", ReasonCrash)
 				tx.Reason = ReasonCrash
 			}
 			if tx.State != StateRollingBack && tx.Request.Stateful {

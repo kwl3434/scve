@@ -87,6 +87,16 @@ func expectRecovered(t *testing.T, e *env, txs []patch.Tx, want string) {
 	}
 }
 
+// The manager shows and mails the first failed event as the cause.
+func expectCrashEvent(t *testing.T, txs []patch.Tx, step string) {
+	t.Helper()
+	tx, _ := findTx(txs, crashID)
+	i := slices.IndexFunc(tx.Events, func(e patch.Event) bool { return e.Status == "failed" })
+	if i < 0 || tx.Events[i].Step != step || tx.Events[i].DetailKey != patch.ReasonCrash {
+		t.Errorf("the first failed event does not say that scve stopped at %s\n%s", step, eventsText(tx))
+	}
+}
+
 func TestRecoverNothingChangedYet(t *testing.T) {
 	for _, state := range []string{"checking-before", "snapshot", "fetching"} {
 		t.Run(state, func(t *testing.T) {
@@ -97,6 +107,7 @@ func TestRecoverNothingChangedYet(t *testing.T) {
 				t.Fatal(err)
 			}
 			expectRecovered(t, e, txs, "aborted")
+			expectCrashEvent(t, txs, state)
 			expectNoPackageChange(t, e.pm)
 			expectInstalled(t, e.pm, debianInitial())
 		})
@@ -114,6 +125,7 @@ func TestRecoverHalfChanged(t *testing.T) {
 				t.Fatal(err)
 			}
 			expectRecovered(t, e, txs, "rolled-back")
+			expectCrashEvent(t, txs, state)
 			restores := e.pm.callsOf("Restore")
 			if len(restores) != 1 {
 				t.Fatalf("Restore called %d times, want once", len(restores))
