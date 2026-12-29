@@ -1,13 +1,13 @@
 # Distribution test results
 
-Updated 2026-12-28 12:17 UTC, commit `92ec029`, [test run](https://github.com/kwl3434/scve/actions/runs/52288146274).
+Updated 2026-12-29 15:10 UTC, commit `13de2ab`, [test run](https://github.com/kwl3434/scve/actions/runs/52543680542).
 
 | Release | nginx | Apache | OpenSSL | curl | Java | Node.js |
 |---|---|---|---|---|---|---|
 | Debian 12 | ✓ 1.22.1-9+deb12u9 → 1.22.1-9+deb12u12 | ✓ 2.4.68-1~deb12u1 → 2.4.72-1~deb12u1 | ✓ 3.0.17-1~deb12u2 → 3.0.22-1~deb12u2 | ✓ 7.88.1-10+deb12u5 → 7.88.1-10+deb12u15 | ✓ 17.0.19+10-1~deb12u2 → 17.0.21.1+2-1~deb12u1 | ✓ 18.20.4+dfsg-1~deb12u2 → 18.20.4+dfsg-1~deb12u3 |
 | Debian 13 | ✓ 1.26.3-3+deb13u10 → 1.26.3-3+deb13u12 | ✓ 2.4.71-1~deb13u1 → 2.4.72-1~deb13u1 | ✓ 3.5.9-1~deb13u1 → 3.5.10-1~deb13u1 | – only curl 8.14.1-2+deb13u7 | ✓ 21.0.13+9-1~deb13u2 → 21.0.13.1+2-1~deb13u1 | – only nodejs 20.19.2+dfsg-1+deb13u3 |
-| Ubuntu 22.04 | ✓ 1.18.0-6ubuntu14 → 1.18.0-6ubuntu14.25 | ✓ 2.4.52-1ubuntu4 → 2.4.52-1ubuntu4.29 | ✓ 3.0.2-0ubuntu1 → 3.0.2-0ubuntu1.31 | ✓ 7.81.0-1 → 7.81.0-1ubuntu1.32 | – only openjdk-21-jre-headless 21.0.13.1+2-1~22.04.1 | ✓ 12.22.9~dfsg-1ubuntu3 → 12.22.9~dfsg-1ubuntu3.6 |
-| Ubuntu 24.04 | ✓ 1.24.0-2ubuntu7 → 1.24.0-2ubuntu7.23 | ✓ 2.4.58-1ubuntu8 → 2.4.58-1ubuntu8.21 | ✓ 3.0.13-0ubuntu3 → 3.0.13-0ubuntu3.18 | ✓ 8.5.0-2ubuntu10 → 8.5.0-2ubuntu10.17 | ✓ 21.0.3+9-1ubuntu1 → 21.0.13.1+2-1~24.04.1 | – only nodejs 18.19.1+dfsg-6ubuntu5 |
+| Ubuntu 22.04 | ✓ 1.18.0-6ubuntu14 → 1.18.0-6ubuntu14.25 | ✓ 2.4.52-1ubuntu4 → 2.4.52-1ubuntu4.29 | ✓ 3.0.2-0ubuntu1 → 3.0.2-0ubuntu1.31 | ✓ 7.81.0-1 → 7.81.0-1ubuntu1.33 | – only openjdk-21-jre-headless 21.0.13.1+2-1~22.04.1 | ✓ 12.22.9~dfsg-1ubuntu3 → 12.22.9~dfsg-1ubuntu3.6 |
+| Ubuntu 24.04 | ✓ 1.24.0-2ubuntu7 → 1.24.0-2ubuntu7.23 | ✓ 2.4.58-1ubuntu8 → 2.4.58-1ubuntu8.21 | ✓ 3.0.13-0ubuntu3 → 3.0.13-0ubuntu3.18 | ✓ 8.5.0-2ubuntu10 → 8.5.0-2ubuntu10.18 | ✓ 21.0.3+9-1ubuntu1 → 21.0.13.1+2-1~24.04.1 | – only nodejs 18.19.1+dfsg-6ubuntu5 |
 | Ubuntu 26.04 | ✓ 1.28.3-2ubuntu1 → 1.28.3-2ubuntu1.16 | ✓ 2.4.66-2ubuntu2 → 2.4.66-2ubuntu2.10 | ✓ 3.5.5-1ubuntu3 → 3.5.5-1ubuntu3.8 | ✓ 8.18.0-1ubuntu2 → 8.18.0-1ubuntu2.9 | ✓ 21.0.11~8ea-1 → 21.0.13.1+2-1~26.04.1 | – only nodejs 22.22.1+dfsg+~cs22.19.15-1ubuntu1 |
 | AlmaLinux 8 | ✓ 1:1.14.1-9.module_el8.3.0+2165+af250afe.alma → 1:1.14.1-9.module_el8.10.0+4171+d7eec01b.alma.1 | ✓ 0:2.4.37-64.module_el8.10.0+3761+75f8c656 → 0:2.4.37-65.module_el8.10.0+4409+62f892d0.14 | ✓ 1:1.1.1k-12.el8_9 → 1:1.1.1k-19.el8_10 | ✓ 0:7.61.1-34.el8 → 0:7.61.1-34.el8_10.21 | ✓ 1:21.0.3.0.9-1.el8.alma.1 → 1:21.0.13.1.2-1.1.el8 | ✓ 1:26.12.1-1.module_el8.10.0+4394+94ef1078 → 1:26.15.1-2.module_el8.10.0+4437+bd924d7c |
 | AlmaLinux 9 | ✓ 2:1.20.1-32.el9_9.1.alma.2 → 2:1.20.1-32.el9_9.2.alma.2 | ✓ 0:2.4.62-13.el9_8.9 → 0:2.4.62-18.el9_9.1 | ✓ 1:3.5.9-1.el9_9 → 1:3.5.10-1.el9_9 | ✓ 0:7.76.1-43.el9 → 0:7.76.1-44.el9_9.1 | ✓ 1:21.0.13.0.9-1.2.el9.alma.1 → 1:21.0.13.1.2-1.2.el9.alma.1 | ✓ 1:26.8.2-1.module_el9.9.0+341+2184cc7b → 1:26.13.1-1.module_el9.9.0+376+d00310a3 |
