@@ -59,14 +59,14 @@ function RollbackRow({ row, host, owner, reload }: {
   const { failure, changes, seconds } = rollbackInfo(hostEvents(data, id));
   const cause = failure ? eventText(failure, t) : reasonText(member?.reason || '', t);
   const close = () => setAction(undefined);
-  return <tr>
-    <th scope="row">
+  return <tr role="row">
+    <th scope="row" role="rowheader" className="rollback-cell-host">
       <button className="link-btn mono" onClick={() => navigate(pathFor('assets', id))}>{hostname}</button>
       <div className="cell-sub">{[data?.group || host?.group, owner].filter(Boolean).join(' · ')}</div>
       <div className="cell-sub mono">{time}</div>
       {seconds !== undefined && <div className="cell-sub">{t('restoreTime', { seconds })}</div>}
     </th>
-    <td><strong className="mono">{pkg}</strong>
+    <td role="cell" className="rollback-cell-pkg" data-label={t('versionChain')}><strong className="mono">{pkg}</strong>
       {changes.map(({ name, from, to }) => <div className="version-chain" key={name}>
         <span>{name}</span><span className="ver-pill">{from}</span> →
         <span className="ver-pill is-failed">{to}</span>
@@ -76,16 +76,16 @@ function RollbackRow({ row, host, owner, reload }: {
       {!changes.length && member?.targets?.map(v =>
         <div key={v.name + v.arch} className="mono small">{v.name}:{v.arch} → {v.version}</div>)}
     </td>
-    <td><div className="cause-summary">
+    <td role="cell" className="rollback-cell-cause" data-label={t('failedCheck')}><div className="cause-summary">
       {failure && <span className="badge badge-urgent">{stepText(failure.step, t)}</span>}
       <span className="cause-output">{cause || t('dash')}</span>
       {detail.error && <ErrorState error={detail.error} onRetry={detail.reload} />}
     </div></td>
-    <td>
+    <td role="cell" className="rollback-cell-status" data-label={t('colStatus')}>
       <StateBadge state={state} />
       <div className="cell-sub">{t(hold ? 'held' : 'holdCleared')}</div>
     </td>
-    <td><div className="rollback-actions">
+    <td role="cell" className="rollback-cell-actions"><div className="rollback-actions">
       {retry && <PlanActions key={retry.id} retry plan={retry} refresh={reload} />}
       {hold && canAdminister(role) && <button className="btn btn-sm" onClick={() => setAction('clear')}>{t('clearHold')}</button>}
       {host && canWrite(role) && <button className="btn btn-sm" onClick={() => setAction('exception')}>{t('btnMarkException')}</button>}
@@ -125,13 +125,13 @@ export function RollbacksScreen() {
     {plans.error || holds.error ? <ErrorState error={plans.error || holds.error} onRetry={reload} /> :
       !plans.data || !holds.data ? <Loading /> : <section className="surface-card">
         <div className="card-header">
-          <label><input type="checkbox" checked={onlyHeld} onChange={e => setOnlyHeld(e.target.checked)} /> {t('onlyHeld')}</label>
+          <label className="rollback-filter-check"><input type="checkbox" checked={onlyHeld} onChange={e => setOnlyHeld(e.target.checked)} /> {t('onlyHeld')}</label>
         </div>
-        {!rows.length ? <EmptyState>{t('emptyRollbacks')}</EmptyState> : <div className="table-wrap">
-          <table className="data-table rollback-table">
-            <thead><tr><th scope="col">{t('colHost')}</th><th scope="col">{t('versionChain')}</th><th scope="col">{t('failedCheck')}</th>
-              <th scope="col">{t('colStatus')}</th><th scope="col">{t('colAction')}</th></tr></thead>
-            <tbody>{rows.slice(0, limit).map(row => {
+        {!rows.length ? <EmptyState>{t('emptyRollbacks')}</EmptyState> : <div className="table-wrap rollback-table-wrap">
+          <table className="data-table rollback-table" role="table">
+            <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{t('colHost')}</th><th scope="col" role="columnheader">{t('versionChain')}</th><th scope="col" role="columnheader">{t('failedCheck')}</th>
+              <th scope="col" role="columnheader">{t('colStatus')}</th><th scope="col" role="columnheader">{t('colAction')}</th></tr></thead>
+            <tbody role="rowgroup">{rows.slice(0, limit).map(row => {
               const host = hosts.byId.get(row.member?.host_id ?? row.hold!.host_id);
               return <RollbackRow key={row.plan ? row.plan.id + '/' + row.member!.host_id : 'hold' + row.hold!.id}
                 row={row} host={host} owner={host ? teamLabel(host.owner_team_id, teams.names, t) : ''} reload={reload} />;

@@ -396,7 +396,7 @@ func apiError(w http.ResponseWriter, code int) {
 
 func (s *Server) Handler() http.Handler {
 	assets, _ := fs.Sub(webui.Files, "dist")
-	ui := http.FileServerFS(assets)
+	ui := webFiles(assets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -442,13 +442,16 @@ func (s *Server) Handler() http.Handler {
 		}
 		if b, ok := result.([]byte); ok {
 			h.Set("Content-Type", "text/csv; charset=utf-8")
-			w.Write(b)
+			req.writeBody(w, 200, b)
 			return
 		}
-		w.WriteHeader(req.status)
-		if req.status != 204 {
-			json.NewEncoder(w).Encode(result)
+		if req.status == 204 {
+			w.WriteHeader(204)
+			return
 		}
+		var body bytes.Buffer
+		json.NewEncoder(&body).Encode(result)
+		req.writeBody(w, req.status, body.Bytes())
 	})
 }
 
