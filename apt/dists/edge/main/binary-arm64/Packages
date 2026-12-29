@@ -1,0 +1,90 @@
+Package: scve
+Architecture: arm64
+Version: 0.10.0~beta.2
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15621
+Filename: pool/edge/scve_0.10.0.beta.2_arm64.deb
+Size: 6565556
+MD5sum: c8beba36185ea426646578b030811346
+SHA1: 5f1a342ed375d361a081dc1701f3cc9dbfe3e568
+SHA256: 66c0ba769d10798ca9fd04a3d0e466d39e6357ee9feea5d59a881c0097d9c29f
+SHA512: f0a9f18ba66faf38ed51d31f84c7ddb6f885496292af4e278c7044702709974c823ca09179a18433c305a91f09e0fc76ae97917bebe359dd6fafec8630c90471
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: arm64
+Version: 0.10.0~beta.3
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15629
+Filename: pool/edge/scve_0.10.0.beta.3_arm64.deb
+Size: 6568686
+MD5sum: e6d33c9c9259610f114f68e826e109b1
+SHA1: f121ae6541a74a00c964a63cfc6cbadbc52fb889
+SHA256: 41dcecbf454d726028540d21ed6396a3d9a5409de86029edc2b265c7129b2a8b
+SHA512: b80396f4117fadd11ad755c86675f1771d0de58fc9a340c357c6f609808b9d24e4dde7ed52634ba4d384628703b9fa3b3596060baae5c35b5c6762af43e2c827
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: arm64
+Version: 0.10.0~beta.4
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15751
+Filename: pool/edge/scve_0.10.0.beta.4_arm64.deb
+Size: 6590844
+MD5sum: 17a30658ffee31975dc623fe0fbbe8fc
+SHA1: 3bf26da851fb5c8f4ab7240432ed8a7605457939
+SHA256: 6cd3e4189955d067b55f2d5bf48c830011f6010608290478a35bf2290228e701
+SHA512: a9f27aeb51d987185e96a1a2dfd1fe8634d9e22480c70f8dbe73017b71934f162db20c55c98c0d75f14f3c57accfca3869b3962c39c206a5c5527eb2f5566100
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: arm64
+Version: 0.11.0~beta.1
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15751
+Filename: pool/edge/scve_0.11.0.beta.1_arm64.deb
+Size: 6591220
+MD5sum: 0ca41ff5e97c5b1096a356bcb45164e3
+SHA1: cdba29164b13cee3681d83005b07767feebcd352
+SHA256: 732fd3bcbc7adbbf3d30e808bc1016d53b87f1d869362fdcd1b58848205c66cd
+SHA512: 33140cd5aa0150849150e04b4471acbbb8ef86a2df5b1aca27cdc44b2eddba8dfc099f773af2f0a125c0ef28995231536229d7273c69ad8ea9b5bbb4b076ff7a
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
+Package: scve
+Architecture: arm64
+Version: 0.12.0~beta.1
+Priority: optional
+Section: admin
+Maintainer: kwl3434 <https://github.com/kwl3434/scve>
+Installed-Size: 15751
+Filename: pool/edge/scve_0.12.0.beta.1_arm64.deb
+Size: 6599756
+MD5sum: 5947419c03540975ed57188018f731c8
+SHA1: 2635202720e2b2da884126ef1f4bebfb67581599
+SHA256: c5aa9b09044c35a2458d2ca18f60c715f5e9fb8eef2abcf7ad717b0c0423f1a1
+SHA512: 4bdaf2fef9928d568649f4f19f1c2ac354e5f708c82b09acd94116741bd86cd56e05ce051b0de6535b615e379603e30c08cb7e7f4b7b7ffda643a487dd2866a3
+Homepage: https://github.com/kwl3434/scve
+Description: Finds vulnerable packages on Linux servers, ranks them, patches them from the
+ repositories the servers already use and rolls back on its own when a service
+ check fails. Includes the agent and the manager server.
+
