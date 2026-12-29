@@ -132,6 +132,39 @@ describe('Approvals', () => {
     expect(call?.body).toEqual({});
   });
 
+  it('folds a long CVE list and keeps what matters outside the phone details', async () => {
+    const list = (n: number) => Array.from({ length: n }, (_, i) =>
+      ({ ...urgentFindings[0], cve_id: `CVE-2026-100${i}`, id: `CVE-2026-100${i}` }));
+    open('/approvals', { 'GET /findings.json': { body: list(6) } });
+    const more = await button('Show 3 more');
+    const card = more.closest<HTMLElement>('.approval-card')!;
+    const shown = () => within(card).getAllByRole('button', { name: /^CVE-/ }).length;
+    expect(shown()).toBe(3);
+    fireEvent.click(more);
+    expect(shown()).toBe(6);
+    fireEvent.click(await button('Show fewer'));
+    expect(shown()).toBe(3);
+
+    const details = await button('Details');
+    expect(details.getAttribute('aria-expanded')).toBe('false');
+    expect(card.contains(document.getElementById(details.getAttribute('aria-controls')!))).toBe(true);
+    // Phones hide .approval-more until the card is open.
+    for (const text of [/This priority requires approval/, 'CVEs: 6', 'KEV · Exploited', 'Maintenance window']) {
+      expect(within(card).getByText(text).closest('.approval-more')).toBeNull();
+    }
+    expect(within(card).getByRole('button', { name: 'Approve' }).closest('.approval-more')).toBeNull();
+    fireEvent.click(details);
+    expect(details.getAttribute('aria-expanded')).toBe('true');
+    expect(card.classList.contains('is-open')).toBe(true);
+  });
+
+  it('shows four CVEs without a button', async () => {
+    open('/approvals', { 'GET /findings.json': { body: [0, 1, 2, 3].map(i =>
+      ({ ...urgentFindings[0], cve_id: `CVE-2026-100${i}`, id: `CVE-2026-100${i}` })) } });
+    expect(await button('CVE-2026-1003')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Show \d+ more$/ })).toBeNull();
+  });
+
   it('sends scheduled approval as UTC and blocks past times', async () => {
     const calls = open('/approvals', { 'POST /plans/12/approve': { body: pending } });
     fireEvent.click(await button('Change schedule'));

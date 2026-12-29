@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useApi } from '../hooks';
 import { useManager, useRole } from '../context';
 import { useI18n } from '../i18n';
@@ -43,6 +43,93 @@ function Heading({ plan: p, from }: { plan: Plan; from?: string }) {
   </div>;
 }
 
+function CveList({ cves }: { cves: string[] }) {
+  const { t } = useI18n();
+  const [all, setAll] = useState(false);
+  if (!cves.length) return <>{t('dash')}</>;
+  const shown = cves.length > 4 && !all ? cves.slice(0, 3) : cves;
+  return <div className="cve-link-list">
+    {shown.map(id =>
+      <button type="button" className="link-btn mono" key={id} onClick={() => navigate(pathFor('cve', id))}>{id}</button>)}
+    {cves.length > 4 && <button type="button" className="btn btn-sm cve-toggle-btn" aria-expanded={all}
+      onClick={() => setAll(v => !v)}>
+      {all ? t('fewerCves') : t('moreCves', { n: cves.length - 3 })}
+    </button>}
+  </div>;
+}
+
+// On phones .approval-more is hidden until the card is open. What a person must
+// know before approving stays outside it.
+function ApprovalCard({ plan: p, members, risks, windowText, owner, reasonNote, reboot, tone, refresh }: {
+  plan: Plan;
+  members: Host[];
+  risks: Finding[];
+  windowText: string;
+  owner: string;
+  reasonNote: string;
+  reboot: boolean;
+  tone: string;
+  refresh: () => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const cves = [...new Set(risks.map(f => f.cve_id))];
+  return <article className={`approval-card is-${tone}${open ? ' is-open' : ''}`}>
+    <div className="approval-card-body">
+      <div className="approval-top">
+        <Heading plan={p} from={unique(risks.map(f => f.installed_version))} />
+        <div className="upgrade-badges">
+          {risks.some(f => f.kev) && <KevBadge />}
+          {[...new Set(risks.map(f => f.fix))].map(fix => <FixBadge key={fix} fix={fix} />)}
+          {members.some(h => h.patch) && <span className="badge badge-neutral">
+            {unique(members.flatMap(h => h.patch ? [h.patch.engine === 'none' ? t('noEngine') : h.patch.engine] : []))}
+          </span>}
+          {reboot && <span className="badge badge-warn">{t('rebootRequired')}</span>}
+        </div>
+      </div>
+      {p.state === 'needs-approval' && <div className="policy-rule-note">
+        <Icon name="info" />{reasonNote}
+      </div>}
+      <div className="approval-meta-grid">
+        <div className="meta-item"><span className="meta-label">{t('window')}</span>{windowText}</div>
+        <div className="meta-item approval-more"><span className="meta-label">{t('colOwner')}</span>{owner}</div>
+        <div className="meta-item"><span className="meta-label">{t('relatedCves')}</span>
+          <span className="approval-cve-count">{t('cveCount', { n: cves.length })}</span>
+          <div className="approval-more" id={detailsId}><CveList cves={cves} /></div>
+        </div>
+        <div className="meta-item approval-more"><span className="meta-label">{t('impact')}</span>
+          {unique(p.hosts.flatMap(h => h.targets?.map(v => v.name) ?? [])) || p.package}
+        </div>
+      </div>
+      <div className="approval-more approval-extra">
+        <Rings plan={p} preview />
+        {p.hosts.some(h => h.targets?.length) && <details>
+          <summary>{t('hostTargets')}</summary>
+          {p.hosts.map(h => <div key={h.host_id} className="panel-item">
+            <strong>{h.hostname}</strong>
+            {h.targets?.map(v => <span className="mono small" key={v.name + ':' + v.arch}>
+              {v.name}:{v.arch} → {v.version}
+            </span>)}
+            {h.reason && <span>{reasonText(h.reason, t)}</span>}
+          </div>)}
+        </details>}
+      </div>
+    </div>
+    <div className="approval-footer">
+      <div className="approval-footer-links">
+        <button type="button" className="btn btn-sm approval-details-toggle"
+          aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(v => !v)}>
+          <span>{t('cardDetails')}</span>
+          <Icon name={open ? 'chevUp' : 'chevDown'} size={14} />
+        </button>
+        <PlanLink id={p.id} />
+      </div>
+      <div className="approval-actions"><PlanActions plan={p} refresh={refresh} /></div>
+    </div>
+  </article>;
+}
+
 function Approvals({ plans, refresh }: { plans: Plan[]; refresh: () => void }) {
   const { t } = useI18n();
   const [filter, setFilter] = useState<'awaitingApproval' | 'prioUrgent' | 'rebootRequired' | 'decided'>('awaitingApproval');
@@ -60,7 +147,7 @@ function Approvals({ plans, refresh }: { plans: Plan[]; refresh: () => void }) {
   };
   const shown = groups[filter];
   return <>
-    <div className="filter-pills">
+    <div className="filter-pills approval-filter-pills">
       {(Object.keys(groups) as (keyof typeof groups)[]).map(key =>
         <button key={key} className="pill-btn" aria-pressed={filter === key} onClick={() => setFilter(key)}>
           {t(key)} ({groups[key].length})
@@ -84,55 +171,11 @@ function Approvals({ plans, refresh }: { plans: Plan[]; refresh: () => void }) {
           held && t('ruleHold'),
         ].filter(Boolean);
         const tone = p.state !== 'needs-approval' ? 'decided' : p.priority === 'urgent' ? 'urgent' : reboot ? 'reboot' : '';
-        return <article key={p.id} className={`approval-card is-${tone}`}>
-          <div className="approval-card-body">
-            <div className="approval-top">
-              <Heading plan={p} from={unique(risks.map(f => f.installed_version))} />
-              <div className="upgrade-badges">
-                {risks.some(f => f.kev) && <KevBadge />}
-                {[...new Set(risks.map(f => f.fix))].map(fix => <FixBadge key={fix} fix={fix} />)}
-                {members.some(h => h.patch) && <span className="badge badge-neutral">
-                  {unique(members.flatMap(h => h.patch ? [h.patch.engine === 'none' ? t('noEngine') : h.patch.engine] : []))}
-                </span>}
-                {reboot && <span className="badge badge-warn">{t('rebootRequired')}</span>}
-              </div>
-            </div>
-            {p.state === 'needs-approval' && <div className="policy-rule-note">
-              <Icon name="info" />{reasons.join(' ') || t('ruleReview')}
-            </div>}
-            <div className="approval-meta-grid">
-              <div className="meta-item"><span className="meta-label">{t('window')}</span>
-                {w ? `${w.days.map(d => dayName(d, t)).join(', ')} · ${w.start}–${w.end} ${w.tz}` : policy.data ? t('anyTime') : t('dash')}
-              </div>
-              <div className="meta-item"><span className="meta-label">{t('colOwner')}</span>
-                {unique(members.map(h => teamLabel(h.owner_team_id, teams.names, t))) || t('dash')}
-              </div>
-              <div className="meta-item"><span className="meta-label">{t('relatedCves')}</span>
-                {[...new Set(risks.map(f => f.cve_id))].map(id =>
-                  <button className="link-btn mono" key={id} onClick={() => navigate(pathFor('cve', id))}>{id}</button>)}
-                {!risks.length && t('dash')}
-              </div>
-              <div className="meta-item"><span className="meta-label">{t('impact')}</span>
-                {unique(p.hosts.flatMap(h => h.targets?.map(v => v.name) ?? [])) || p.package}
-              </div>
-            </div>
-            <Rings plan={p} preview />
-            {p.hosts.some(h => h.targets?.length) && <details>
-              <summary>{t('hostTargets')}</summary>
-              {p.hosts.map(h => <div key={h.host_id} className="panel-item">
-                <strong>{h.hostname}</strong>
-                {h.targets?.map(v => <span className="mono small" key={v.name + ':' + v.arch}>
-                  {v.name}:{v.arch} → {v.version}
-                </span>)}
-                {h.reason && <span>{reasonText(h.reason, t)}</span>}
-              </div>)}
-            </details>}
-          </div>
-          <div className="approval-footer">
-            <PlanLink id={p.id} />
-            <div className="approval-actions"><PlanActions plan={p} refresh={refresh} /></div>
-          </div>
-        </article>;
+        const windowText = w ? `${w.days.map(d => dayName(d, t)).join(', ')} · ${w.start}–${w.end} ${w.tz}`
+          : policy.data ? t('anyTime') : t('dash');
+        const owner = unique(members.map(h => teamLabel(h.owner_team_id, teams.names, t))) || t('dash');
+        return <ApprovalCard key={p.id} plan={p} members={members} risks={risks} windowText={windowText}
+          owner={owner} reasonNote={reasons.join(' ') || t('ruleReview')} reboot={reboot} tone={tone} refresh={refresh} />;
       })}
     </section>
   </>;
